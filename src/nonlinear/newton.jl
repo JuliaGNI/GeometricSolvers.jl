@@ -12,14 +12,15 @@ factor that the next step reuses stores the pair ``(u, s)`` of its accepted step
 ``H_{j+1} z = H_j z`` wherever ``s^\\mathsf{H} H_j z = 0``. A step that factorises afresh steps
 along ``B_0^{-1}`` alone and clears the pairs, and so does [`start!!`](@ref). A step whose
 ``s^\\mathsf{H} H_j y`` is zero or not finite, which a step of zero length gives too, or whose `u`
-is not finite stores no pair, and the next step factorises afresh. A complex element type
-conjugates `s`.
+is not finite stores no pair, and the next step factorises afresh. A step whose direction the
+pairs leave not finite factorises afresh within the step and steps along ``B_0^{-1}`` alone. A
+complex element type conjugates `s`.
 
 `m` is a type parameter, so that the pairs of a value iterate are `NTuple`s of the iterate's
 type and its state stays `isbits`; an array iterate holds them in two `n × min(m, k - 1)` arrays,
 since one factor stores at most `k - 1` pairs. A value iterate holds all `m` pairs whatever `k`
 is, so its state and the compiled step grow with `m`, and an `m` above `k - 1` costs storage
-and compile time and adds no pair. `m < 1` raises an `ArgumentError`.
+and compile time and adds no pair. `m < 1` and `m > typemax(Int)` raise an `ArgumentError`.
 
 The rate test of [`Options`](@ref) reads a full-length step along stored pairs as it reads any
 other full-length step. A run of up to `k - 1` such secant steps can contract onto a point that
@@ -36,7 +37,13 @@ struct BroydenUpdate{M}
     end
 end
 
-BroydenUpdate(m::Integer) = BroydenUpdate{Int(m)}()
+# `m` is checked before its conversion to `Int`, which raises an `InexactError` outside that range.
+function BroydenUpdate(m::Integer)
+    m >= 1 || throw(ArgumentError("BroydenUpdate needs a memory m ≥ 1"))
+    m <= typemax(Int) ||
+        throw(ArgumentError("BroydenUpdate needs a memory m ≤ typemax(Int)"))
+    return BroydenUpdate{Int(m)}()
+end
 
 @inline update_memory(::BroydenUpdate{M}) where {M} = M
 
@@ -1023,6 +1030,12 @@ end
     return v
 end
 
+# Whether the direction `v` that the pairs gave is finite, by the norm that a line search reads; a
+# step with no pairs leaves the direction of its factor to the globalization.
+@inline paired_direction_finite(::Nothing, v) = true
+@inline paired_direction_finite(p::BroydenPairs, v) = p.count == Int32(0) ||
+                                                      isfinite(rnorm(v))
+
 # The state after a step from `(x, Fx)` to `(x₊, F₊)` along the factor of `state`: where the next
 # step reuses that factor, the pair of the step is stored, unless `sᴴ Hⱼ y` is zero or not finite,
 # which a step of zero length also gives, or `u` is not finite, which a finite `sᴴ Hⱼ y` near the
@@ -1061,12 +1074,15 @@ end
 
 # The pairs with `(u, s)`, `u = (s - Hⱼ y) / den`, as the pair `count + 1`, and whether every entry
 # of `u` is finite; where one is not, the pairs keep their count, and the column that an array
-# iterate wrote is never read. The value form takes one reciprocal of `den`: a complex division for
-# each entry makes the count kernel of `solve_batch!` on Metal too large to link. The array form
-# reads its column with `rmaxnorm`, a reduction with no scalar indexing.
+# iterate wrote is never read. The value form divides each entry by a real `den`, whose reciprocal
+# overflows where `den` is subnormal, and takes one reciprocal of a complex `den`: a complex
+# division for each entry makes the count kernel of `solve_batch!` on Metal too large to link. The
+# array form reads its column with `rmaxnorm`, a reduction with no scalar indexing.
+@inline pair_quotient(v, den::Real) = map(a -> a / den, v)
+@inline pair_quotient(v, den::Complex) = v * inv(den)
 @inline function store_pair!!(p::BroydenPairs{<:Tuple}, s, Hy, den)
     k = p.count + Int32(1)
-    u = (s - Hy) * inv(den)
+    u = pair_quotient(s - Hy, den)
     all(isfinite, u) || return p, false
     return BroydenPairs(
         Base.setindex(p.u, u, Int(k)), Base.setindex(p.s, s, Int(k)), nothing, nothing, k),
@@ -1196,8 +1212,8 @@ end
 end
 
 # Whether the steps of a solve of `prob` are least-squares steps: a `LeastSquaresProblem`, and a
-# wrapper whose solve steps on one, which `reparametrized.jl` forwards. A `BroydenUpdate` refuses
-# such a problem.
+# wrapper whose solve steps on one, which `reparametrized.jl` forwards. A `BroydenUpdate`, an LU,
+# LDLT or Cholesky factor and a refinement refuse such a problem.
 @inline least_squares_steps(prob) = prob isa LeastSquaresProblem
 
 @inline function newton_init_state(m::Newton, prob::AbstractNonlinearProblem, x, p)
@@ -1212,7 +1228,7 @@ end
         factor_eltype(m.linsolve, eltype(x)) === eltype(x) || throw(ArgumentError(
             "Newton with a BroydenUpdate needs a factor in the element type of the iterate: the pairs are formed and applied in that precision, with the solve of the factor"))
     end
-    if prob isa LeastSquaresProblem &&
+    if least_squares_steps(prob) &&
        m.linsolve isa Union{LUFactorization, LDLTFactorization, CholeskyFactorization} &&
        !(m.globalization isa LevenbergMarquardt)
         throw(ArgumentError(
@@ -1220,7 +1236,7 @@ end
     end
     # A `Refinement` drives the linear residual `J d + F` to zero, which a least-squares step with
     # more residuals than unknowns does not reach (known issue K80)
-    if prob isa LeastSquaresProblem && is_refining(m.refinement)
+    if least_squares_steps(prob) && is_refining(m.refinement)
         throw(ArgumentError("LeastSquaresProblem does not support refinement"))
     end
     check_factor_iterate(m.linsolve, x)
@@ -2006,16 +2022,20 @@ end
         # counts one step-rule failure. A reused factor can also give a direction that does not
         # descend: a line search along it that fails without a step is retried once, in the same
         # step, from a fresh factor, and from the same residual and merit. The pairs of a
-        # `BroydenUpdate` act on the direction of the factor.
+        # `BroydenUpdate` act on the direction of the factor, and a direction that they leave not
+        # finite is retried from a fresh factor in the same way, before a globalization reads it.
         d, ref_failed = newton_direction(m, state, prob, x, Fx, p, state.fac, nothing)
         if ref_failed
             failures = one(Int32)
         else
             d = apply_pairs!!(state.pairs, d)
-            x₊, F₊, info, merit = newton_line(m, state, prob, x, Fx, p, state.fac, d, false)
-            (info.code == LINESEARCH_FAILED && iszero(info.stepnorm)) ||
-                return reuse_result(
-                    state, state.fac, state.diag, x₊, F₊, info, merit, age₊, true, x, Fx)
+            if paired_direction_finite(state.pairs, d)
+                x₊, F₊, info, merit = newton_line(
+                    m, state, prob, x, Fx, p, state.fac, d, false)
+                (info.code == LINESEARCH_FAILED && iszero(info.stepnorm)) ||
+                    return reuse_result(
+                        state, state.fac, state.diag, x₊, F₊, info, merit, age₊, true, x, Fx)
+            end
         end
     end
     # a fresh factor starts with no pairs

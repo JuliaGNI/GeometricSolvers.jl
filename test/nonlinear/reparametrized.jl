@@ -248,6 +248,31 @@ end
     end
 end
 
+@testset "a chart around a LeastSquaresProblem refuses an LU, LDLT or Cholesky factor and a refinement ($T)" for T in REAL_ELTYPES
+    # the chart solve steps on the inner problem, so it refuses what the inner problem refuses,
+    # on the R1 and the R3 path; a QR factor builds the state of both
+    chart(y, p) = y
+    chart!(x, y, p) = (x .= y; nothing)
+    rect = GS.LeastSquaresProblem((x, p) -> SVector(x[1] - 1, x[1] + 1), nothing, 2)
+    rect! = GS.LeastSquaresProblem((y, x, p) -> (y .= [x[1] - 1, x[1] + 1]; nothing), nothing, 2)
+    cases = ((rect, Reparametrized(rect, chart), SVector{1, T}(3)),
+        (rect!, Reparametrized(rect!, chart!), T[3]))
+    for (lsq, rep, y0) in cases
+        for F in (LUFactorization, LDLTFactorization, GS.CholeskyFactorization)
+            phrase = Regex("^ArgumentError: LeastSquaresProblem does not support $(nameof(F))")
+            m = Newton(; linsolve = F())
+            @test_throws phrase GS.init_state(m, lsq, y0, nothing)
+            @test_throws phrase GS.init_state(m, rep, y0, nothing)
+        end
+        m_ref = Newton(; linsolve = GS.QRFactorization(), refinement = GS.Refinement())
+        refused = r"^ArgumentError: LeastSquaresProblem does not support refinement"
+        @test_throws refused GS.init_state(m_ref, lsq, y0, nothing)
+        @test_throws refused GS.init_state(m_ref, rep, y0, nothing)
+        m_qr = Newton(; linsolve = GS.QRFactorization())
+        @test GS.init_state(m_qr, rep, y0, nothing) !== nothing
+    end
+end
+
 @testset "Polar map root equivalence in R1 and R3 ($T)" for T in REAL_ELTYPES
     allowscalar(false)
     tol = T === Float64 ? 8 * eps(T) : 32 * eps(T)

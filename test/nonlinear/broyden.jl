@@ -182,10 +182,11 @@ end
     @test state.rule.age == 0
 end
 
-@testset "no pair where u overflows, and the next step factorises, $T" for T in REAL_ELTYPES
+@testset "a pair whose sᴴ H y is subnormal is stored, and the next step reaches the root, $T" for T in REAL_ELTYPES
     # `F(x) = a x` from `x₀ = √floatmin / 4` along `B₀ = 2a`, `a = 1 / √floatmin`: `s = -x₀ / 2`,
-    # `H y = -x₀ / 4` and `sᴴ H y = x₀² / 8`, finite and nonzero, but `u = -(x₀ / 4) / (x₀² / 8)`
-    # overflows; the second step factorises afresh and halves the iterate again
+    # `H y = -x₀ / 4` and `sᴴ H y = x₀² / 8`, subnormal, whose reciprocal overflows, while
+    # `u = -(x₀ / 4) / (x₀² / 8) = -2 / x₀` is finite. The secant inverse of the linear `F` is
+    # `1 / a`, so the second step, along the pair, lands on the root 0.
     a = inv(sqrt(floatmin(T)))
     x₀ = sqrt(floatmin(T)) / 4
     prob = NonlinearProblem((x, p) -> a * x)
@@ -196,14 +197,58 @@ end
     s = xs[2] - xs[1]
     Hy = (Fs[2] - Fs[1]) / (2a)
     den = s * Hy
-    @test isfinite(den) && !iszero(den) && den < inv(floatmax(T))
-    @test !isfinite((s - Hy) * inv(den))
+    @test issubnormal(den) && !isfinite(inv(den))
+    @test isfinite((s - Hy) / den)
+    @test state.pairs.count == 1
+    @test state.rule.age == 1
+    @test state.pairs.u[1] == -2 / x₀
+    xs, Fs, infos, state = run_steps(m, prob, x₀, 2)
+    @test infos[2].code == SUCCESS
+    @test abs(xs[3]) <= 8 * eps(T) * x₀
+    @test xs[3] != xs[2]
+end
+
+@testset "no pair where u overflows, and the next step factorises, $T" for T in REAL_ELTYPES
+    # `F(x) = (x₁ - δ, x₁ / δ)` from `x₀ = 0` along `B₀ = I`, `δ = √floatmin / 4`: `s = (δ, 0)`,
+    # `H y = y = (δ, 1)` and `sᴴ H y = δ²`, finite and nonzero, but the second entry of
+    # `u = (s - H y) / δ² = (0, -1 / δ²)` overflows; the second step factorises afresh and steps
+    # along `B₀` alone, by `-F(x₁) = (0, -1)`. Every value of the run is exact.
+    δ = sqrt(floatmin(T)) / 4
+    prob = NonlinearProblem((x, p) -> SVector(x[1] - δ, x[1] / δ))
+    m = Newton(;
+        jacobian = (x, p) -> SMatrix{2, 2, T}(I), globalization = Static(), reuse = 2,
+        update = BroydenUpdate(1))
+    x₀ = zero(SVector{2, T})
+    xs, Fs, infos, state = run_steps(m, prob, x₀, 1)
+    s = xs[2] - xs[1]
+    Hy = Fs[2] - Fs[1]
+    den = dot(s, Hy)
+    @test s == SVector(δ, zero(T)) && Hy == SVector(δ, one(T))
+    @test den == δ^2 && !iszero(den)
+    @test !all(isfinite, (s - Hy) / den)
     @test state.pairs.count == 0
     @test state.rule.age == 0
     xs, Fs, infos, state = run_steps(m, prob, x₀, 2)
     @test infos[2].code == SUCCESS
-    @test isfinite(xs[3])
-    @test abs(xs[3] - x₀ / 4) <= 8 * eps(T) * x₀ / 4
+    @test xs[3] - xs[2] == -Fs[2] == SVector(zero(T), -one(T))
+end
+
+@testset "the value form divides each entry by a subnormal sᴴ H y, $T" for T in REAL_ELTYPES
+    # `den = floatmin / 8` has the reciprocal `8 / floatmin`, which overflows, while each quotient
+    # of `s - H y = (den, den)` is 1; a quotient that overflows itself is refused
+    den = floatmin(T) / 8
+    @test !isfinite(inv(den))
+    for z in (zero(T), zero(SVector{2, T}))
+        pairs = GS.init_pairs(BroydenUpdate(1), 2, z)
+        one_z = z isa Number ? one(T) : SVector(one(T), one(T))
+        stored, finite = GS.store_pair!!(pairs, 2den * one_z, den * one_z, den)
+        @test finite
+        @test stored.count == 1
+        @test stored.u[1] == one_z
+        stored, finite = GS.store_pair!!(pairs, one_z, zero(z), den)
+        @test !finite
+        @test stored.count == 0
+    end
 end
 
 @testset "the array form refuses a pair whose u overflows, $T" for T in REAL_ELTYPES
@@ -341,6 +386,47 @@ end
     end
 end
 
+@testset "a direction that the pairs leave not finite is retried from a fresh factor, $T" for T in REAL_ELTYPES
+    # `F(t, z) = (t (t - 8) / 16 - 8, z - δ)` from `(0, 0)` along `B₀ = I`: step 1 reaches
+    # `(8, δ)` with `s = (8, δ)`, `y = (0, δ)` and the finite pair `u = (8 / δ², 0)`. Step 2 along
+    # the factor alone is `(8, 0)`, to the root `(16, δ)`, and the pair adds `64 u`, which
+    # overflows for `δ² = 2⁸ / 2^(e + 1)`, `2^e` the largest power of two below `floatmax`
+    δ = ldexp(one(T), -(exponent(floatmax(T)) - 7) ÷ 2)
+    prob = NonlinearProblem((x, p) -> SVector(x[1] * (x[1] - 8) / 16 - 8, x[2] - δ))
+    m = Newton(;
+        jacobian = (x, p) -> SMatrix{2, 2, T}(I), globalization = Static(), reuse = 2,
+        update = BroydenUpdate(1))
+    x₀ = zero(SVector{2, T})
+    root = SVector{2, T}(16, δ)
+    xs, Fs, infos, state = run_steps(m, prob, x₀, 1)
+    @test xs[2] == SVector{2, T}(8, δ)
+    @test state.pairs.count == 1
+    @test all(isfinite, state.pairs.u[1])
+    @test !all(isfinite, apply_inverse(state, Fs[2]))
+    xs, Fs, infos, state = run_steps(m, prob, x₀, 2)
+    @test infos[2].code == SUCCESS
+    @test xs[3] == root
+    x, st = solve(prob, x₀, m)
+    @test st.code == SUCCESS
+    @test x == root
+end
+
+@testset "a residual that is not finite at the trial point along the pairs is no pair failure, $T" for T in REAL_ELTYPES
+    # `F(x) = 3x - 1` along `B₀ = 4` from `x₀ = 1`, not finite below `x = 0.36`: step 1 reaches
+    # `1/2` and stores its pair, and the secant step 2 along it aims at the root `1/3`, where `F`
+    # is `NaN`. Its direction is finite, so the step ends with `NONFINITE` and keeps its iterate,
+    # and no fresh factor, whose step to `3/8` the residual would accept, is tried.
+    prob = NonlinearProblem((x, p) -> x < T(0.36) ? T(NaN) : 3x - 1)
+    m = Newton(;
+        jacobian = (x, p) -> T(4), globalization = Static(), reuse = 3,
+        update = BroydenUpdate(2))
+    xs, Fs, infos, state = run_steps(m, prob, one(T), 2)
+    @test infos[1].code == SUCCESS
+    @test xs[2] == T(1) / 2
+    @test infos[2].code == NONFINITE
+    @test xs[3] == xs[2]
+end
+
 @testset "the constructor refuses reuse outside 2 ≤ reuse ≤ m + 1, a refinement, a matrix-free method and KroneckerFactorization" begin
     @test Newton(; reuse = 3, update = BroydenUpdate(2)).update === BroydenUpdate(2)
     @test Newton(; reuse = 2, update = BroydenUpdate(1)).reuse === Int32(2)
@@ -366,6 +452,15 @@ end
         linsolve = KroneckerFactorization())
     @test_throws r"^ArgumentError: BroydenUpdate needs a memory m ≥ 1" BroydenUpdate(0)
     @test_throws r"^ArgumentError: BroydenUpdate needs a memory m ≥ 1" BroydenUpdate(-1)
+    # the range is checked before the conversion to `Int`, which raises an `InexactError` outside
+    # it; an `Integer` of another type in the range converts
+    @test_throws r"^ArgumentError: BroydenUpdate needs a memory m ≥ 1" BroydenUpdate(
+        big(typemin(Int)) - 1)
+    @test_throws r"^ArgumentError: BroydenUpdate needs a memory m ≤ typemax\(Int\)" BroydenUpdate(
+        big(typemax(Int)) + 1)
+    @test BroydenUpdate(Int32(2)) === BroydenUpdate(2)
+    @test BroydenUpdate(big(3)) === BroydenUpdate(3)
+    @test BroydenUpdate(UInt(typemax(Int))) === BroydenUpdate(typemax(Int))
     # the messages are constant, as a device kernel that rebuilds the method needs
     message(f) =
         try
