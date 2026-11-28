@@ -878,12 +878,17 @@ end
 
 # The state whose diagnostics measure the stationarity test at `(x, Fx)`: `solve!!` re-measures
 # them at the end of a step before it returns that iterate on the test, because a step's
-# diagnostics are those of the last fresh factorisation, at the start of that step. Every other
-# method and problem keeps its reading.
+# diagnostics are those of the last fresh factorisation, at the start of that step. A `Newton` on
+# least-squares steps (`least_squares_steps`) re-measures; every other method and problem keeps
+# its reading.
 @inline refresh_diagnostics!!(state, method, prob, x, Fx, p) = state
-@inline function refresh_diagnostics!!(
-        state::NewtonState, m::Newton{L, G, J, RF, Reg, Nothing}, prob::LeastSquaresProblem,
-        x, Fx, p) where {L, G, J, RF, Reg}
+@inline function refresh_diagnostics!!(state::NewtonState, m::Newton, prob, x, Fx, p)
+    least_squares_steps(prob) || return state
+    return refresh_lsq_diagnostics!!(state, m, prob, x, Fx, p)
+end
+@inline function refresh_lsq_diagnostics!!(
+        state::NewtonState, m::Newton{L, G, J, RF, Reg, Nothing}, prob, x, Fx,
+        p) where {L, G, J, RF, Reg}
     R = real(eltype(x))
     _, _, diag = if m.globalization isa LevenbergMarquardt
         lm_newton_factor(m, state, prob, x, Fx, p, R(rnorm(Fx)))
@@ -897,9 +902,9 @@ end
 # the state keeps it, as the retry path of `step!!` keeps the factor it recurs to. R1 drops a
 # factor that no field holds and R3 writes into the factor's storage, so without the stored factor
 # and its fresh age the two regimes continue from factors of different iterates.
-@inline function refresh_diagnostics!!(
-        state::NewtonState, m::Newton{L, G, J, RF, Reg, Int32}, prob::LeastSquaresProblem,
-        x, Fx, p) where {L, G, J, RF, Reg}
+@inline function refresh_lsq_diagnostics!!(
+        state::NewtonState, m::Newton{L, G, J, RF, Reg, Int32}, prob, x, Fx,
+        p) where {L, G, J, RF, Reg}
     _, fac, diag = newton_factor(m, state, prob, x, Fx, p)
     state = with_diag(with_factor(state, fac), diag)
     return with_rule(state, FactorAge(fresh_age(m), false, state.rule.reused))
@@ -1075,11 +1080,16 @@ end
 # The pairs with `(u, s)`, `u = (s - Hⱼ y) / den`, as the pair `count + 1`, and whether every entry
 # of `u` is finite; where one is not, the pairs keep their count, and the column that an array
 # iterate wrote is never read. The value form divides each entry by a real `den`, whose reciprocal
-# overflows for a subnormal `den` below `1 / floatmax`, and takes one reciprocal of a complex `den`:
-# a complex division for each entry makes the count kernel of `solve_batch!` on Metal too large to
-# link. The array form reads its column with `rmaxnorm`, a reduction with no scalar indexing.
+# overflows for a subnormal `den` below `1 / floatmax`. A complex `den` of such a modulus has an
+# overflowing reciprocal too, and a complex division for each entry makes the count kernel of
+# `solve_batch!` on Metal too large to link, so the value form multiplies by the unit
+# `conj(den / r)` and divides each entry by the real `r = abs(den)`. The array form reads its column
+# with `rmaxnorm`, a reduction with no scalar indexing.
 @inline pair_quotient(v, den::Real) = map(a -> a / den, v)
-@inline pair_quotient(v, den::Complex) = v * inv(den)
+@inline function pair_quotient(v, den::Complex)
+    r = abs(den)
+    return map(a -> a / r, v * conj(den / r))
+end
 @inline function store_pair!!(p::BroydenPairs{<:Tuple}, s, Hy, den)
     k = p.count + Int32(1)
     u = pair_quotient(s - Hy, den)
@@ -1213,7 +1223,9 @@ end
 
 # Whether the steps of a solve of `prob` are least-squares steps: a `LeastSquaresProblem`, and a
 # wrapper whose solve steps on one, which `reparametrized.jl` forwards. A `BroydenUpdate`, an LU,
-# LDLT or Cholesky factor without `LevenbergMarquardt`, and a refinement refuse such a problem.
+# LDLT or Cholesky factor without `LevenbergMarquardt`, and a refinement refuse such a problem;
+# its state holds residual buffers of the residual length, and its solve reads the stationarity
+# test, the step start and the step kind of a least-squares problem.
 @inline least_squares_steps(prob) = prob isa LeastSquaresProblem
 
 @inline function newton_init_state(m::Newton, prob::AbstractNonlinearProblem, x, p)
@@ -1244,7 +1256,7 @@ end
         check_lm_iterate(m.globalization, m.linsolve, prob, x)
     Fx = if x isa Union{StaticArray, Number}
         nothing
-    elseif prob isa LeastSquaresProblem
+    elseif least_squares_steps(prob)
         m_rows = output_length(prob, length(x))
         check_regularization(m, m_rows, length(x))
         check_lsq_factor_eltype(m, m_rows, x)
@@ -1259,7 +1271,7 @@ end
     diag = NewtonDiagnostics(R)
     mixed = factor_eltype(m.linsolve, eltype(x)) !== eltype(x)
     if Fx === nothing
-        if prob isa LeastSquaresProblem
+        if least_squares_steps(prob)
             Fx0 = primal_residual!!(nothing, prob, x, p)
             check_static_residual_length(prob, Fx0, x)
             check_regularization(m, length(Fx0), length(x))
@@ -1281,7 +1293,7 @@ end
                 nothing
         zero_promoted_factors!(fac_T)
         refbuf = init_refinement(m.refinement, x)
-        kept = prob isa LeastSquaresProblem ? (buffer(x), buffer(Fx)) : (nothing, nothing)
+        kept = least_squares_steps(prob) ? (buffer(x), buffer(Fx)) : (nothing, nothing)
         return NewtonState(
             jacprep, jvpprep, Fx, buffer(x), fac, init_newton_J(m, fac, fac_T, x, Fx),
             init_globalization(m.globalization, m.linsolve, x, Fx), rule, merit, R(NaN),
@@ -1481,17 +1493,17 @@ end
     end
 end
 
+# A least-squares step (`least_squares_steps`) solves `J d = -F` in the least-squares sense only,
+# so the line search measures its slope.
 @inline function newton_stepkind(
-        ::AbstractNonlinearProblem, m::Newton, ::Type{T}, fresh::Bool) where {T}
+        prob::AbstractNonlinearProblem, m::Newton, ::Type{T}, fresh::Bool) where {T}
+    least_squares_steps(prob) && return MeasuredSlope()
     return newton_stepkind(m, T, fresh)
 end
-@inline function newton_stepkind(::AbstractNonlinearProblem, m::Newton, ::Type{T},
+@inline function newton_stepkind(prob::AbstractNonlinearProblem, m::Newton, ::Type{T},
         fresh::Bool, in_working_T::Bool) where {T}
+    least_squares_steps(prob) && return MeasuredSlope()
     return newton_stepkind(m, T, fresh, in_working_T)
-end
-@inline function newton_stepkind(::LeastSquaresProblem, m::Newton, ::Type{T},
-        fresh::Bool, in_working_T::Bool = false) where {T}
-    return MeasuredSlope()
 end
 
 # `‖Fx‖` with no extra host/device reduction over `Fx` where the state holds it: from the
@@ -1886,7 +1898,7 @@ end
         return MixedNewton(
             map!!(-, state.d, d₀), Jreg, st, zero(R), true, exact_solve(fac_T), true, failures)
     end
-    lin_rel = prob isa LeastSquaresProblem && length(Fx) > length(x) ? zero(R) :
+    lin_rel = least_squares_steps(prob) && length(Fx) > length(x) ? zero(R) :
               linear_residual_ratio(state, Jreg, Fx, d, fnorm_old)
     return MixedNewton(
         d, Jreg, with_diag(stored_factor(state, fac, false, store), diag), lin_rel,

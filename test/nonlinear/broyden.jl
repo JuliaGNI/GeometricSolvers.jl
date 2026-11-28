@@ -251,6 +251,61 @@ end
     end
 end
 
+@testset "the value form divides by a complex sᴴ H y of modulus below 1 / floatmax, $T" for T in complex.(REAL_ELTYPES)
+    # Each `den` has a modulus below `1 / floatmax`, so `inv(den)` overflows, while each quotient
+    # of `s - H y = (den, den)` is 1; a quotient that overflows itself is refused. In the normal
+    # range the quotient is that of a complex division of each entry.
+    R = real(T)
+    for den in (T(floatmin(R) / 8), T(floatmin(R) / 8, floatmin(R) / 16))
+        @test !isfinite(inv(den))
+        for z in (zero(T), zero(SVector{2, T}))
+            pairs = GS.init_pairs(BroydenUpdate(1), 2, z)
+            one_z = z isa Number ? one(T) : SVector(one(T), one(T))
+            stored, finite = GS.store_pair!!(pairs, 2den * one_z, den * one_z, den)
+            @test finite
+            @test stored.count == 1
+            @test isapprox(stored.u[1], one_z; rtol = 8 * eps(R))
+            stored, finite = GS.store_pair!!(pairs, one_z, zero(z), den)
+            @test !finite
+            @test stored.count == 0
+        end
+    end
+    den = T(3, -4) / 7
+    for v in (T(1, 2), SVector(T(1, 2), T(-3, 1) / 2))
+        pairs = GS.init_pairs(BroydenUpdate(1), 2, zero(v))
+        stored, finite = GS.store_pair!!(pairs, 2v, v, den)
+        @test finite
+        @test isapprox(stored.u[1], map(a -> a / den, v); rtol = 8 * eps(R))
+    end
+end
+
+@testset "a pair whose complex sᴴ H y has a modulus below 1 / floatmax is stored, and the next step reaches the root, $T" for T in complex.(REAL_ELTYPES)
+    # `F(x) = a x` with a complex `a` of modulus `1 / √floatmin`, from `x₀` of modulus
+    # `√floatmin / 4` along `B₀ = 2a`: `s = -x₀ / 2`, `H y ≈ s / 2` and `sᴴ H y ≈ |x₀|² / 8`, whose
+    # reciprocal overflows, while `u ≈ 1 / conj(s)` is finite. The secant inverse of the linear `F`
+    # is `1 / a`, so the second step, along the pair, lands on the root 0.
+    R = real(T)
+    a = T(3, 4) / (5 * sqrt(floatmin(R)))
+    x₀ = T(4, -3) * sqrt(floatmin(R)) / 20
+    prob = NonlinearProblem((x, p) -> a * x)
+    m = Newton(;
+        jacobian = (x, p) -> 2a, globalization = Static(), reuse = 2,
+        update = BroydenUpdate(1))
+    xs, Fs, infos, state = run_steps(m, prob, x₀, 1)
+    s = xs[2] - xs[1]
+    Hy = (Fs[2] - Fs[1]) / (2a)
+    den = conj(s) * Hy
+    @test !isfinite(inv(den))
+    @test isfinite((s - Hy) / den)
+    @test state.pairs.count == 1
+    @test state.rule.age == 1
+    @test isapprox(state.pairs.u[1], inv(conj(s)); rtol = 8 * eps(R))
+    xs, Fs, infos, state = run_steps(m, prob, x₀, 2)
+    @test infos[2].code == SUCCESS
+    @test abs(xs[3]) <= 8 * eps(R) * abs(x₀)
+    @test xs[3] != xs[2]
+end
+
 @testset "the array form refuses a pair whose u overflows, $T" for T in REAL_ELTYPES
     pairs = GS.init_pairs(BroydenUpdate(1), 2, zeros(T, 2))
     ε = floatmin(T) / 8
@@ -596,10 +651,11 @@ end
     @test newton_type.parameters[7] isa TypeVar
     @test newton_type.parameters[8] isa TypeVar
     st = init_state(m, prob, x, nothing)
-    @test which(GS.refresh_diagnostics!!,
-        Tuple{typeof(st), typeof(m), LeastSquaresProblem, typeof(x), typeof(x), Nothing}) ===
-          which(GS.refresh_diagnostics!!,
-        Tuple{typeof(st), typeof(m6), LeastSquaresProblem, typeof(x), typeof(x), Nothing})
+    refresh_method(mm) = which(GS.refresh_lsq_diagnostics!!,
+        Tuple{typeof(st), typeof(mm), LeastSquaresProblem, typeof(x), typeof(x), Nothing})
+    @test refresh_method(m) === refresh_method(m6)
+    @test Base.unwrap_unionall(Base.unwrap_unionall(refresh_method(m).sig).parameters[3]).parameters[6] ===
+          Int32
 end
 
 @kernel function broyden_solve_kernel!(codes, xs, prob, method, state₀, opt, @Const(x₀))
