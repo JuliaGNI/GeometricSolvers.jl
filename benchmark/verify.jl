@@ -267,6 +267,11 @@ end
 # `Broyden` and `Newton reuse 3 Broyden Backtracking LU`, the fields of `correctness.csv` and the
 # chunk count of the shared Jacobian of each row.
 const BROYDEN_COLUMNS = ["Broyden", "Newton reuse 3 Broyden Backtracking LU"]
+# The method label of each column: the report's pairing for `Broyden`, and the label of
+# `Newton(; reuse = 3, update = BroydenUpdate(2), globalization = Backtracking())`.
+const BROYDEN_METHODS = Dict(
+    "Broyden" => pairing[("Broyden", "GeometricSolvers")],
+    "Newton reuse 3 Broyden Backtracking LU" => "Newton(3)+Backtracking+LUFactorization+BroydenUpdate(2)")
 const N_BROYDEN = 2 * 79 * length(BROYDEN_COLUMNS)
 
 blines = readlines(joinpath(DIR, "broyden_update.csv"))
@@ -284,6 +289,8 @@ for c in bcells
     where = "broyden_update.csv: cell $(join(c[1:5], ","))"
     check(pkg == "GeometricSolvers" && status == "ran" && column in BROYDEN_COLUMNS,
         "$where: package $pkg, status $status, column $column")
+    check(method == get(BROYDEN_METHODS, column, nothing),
+        "$where: method $method, not $(get(BROYDEN_METHODS, column, nothing))")
     check(join(c[1:4], ",") in correctness_rows,
         "$where: a row that correctness.csv does not hold")
     check(iscount(fe) && iscount(de) && iscount(chunks) && parse(Int, chunks) ≥ 1,
