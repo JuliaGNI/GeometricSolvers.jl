@@ -386,29 +386,40 @@ end
     end
 end
 
-@testset "a direction that the pairs leave not finite is retried from a fresh factor, $T" for T in REAL_ELTYPES
+@testset "a direction that the pairs leave not finite is retried from a fresh factor, $T on $V" for T in REAL_ELTYPES,
+    V in BACKENDS
+
     # `F(t, z) = (t (t - 8) / 16 - 8, z - δ)` from `(0, 0)` along `B₀ = I`: step 1 reaches
     # `(8, δ)` with `s = (8, δ)`, `y = (0, δ)` and the finite pair `u = (8 / δ², 0)`. Step 2 along
     # the factor alone is `(8, 0)`, to the root `(16, δ)`, and the pair adds `64 u`, which
     # overflows for `δ² = 2⁸ / 2^(e + 1)`, `2^e` the largest power of two below `floatmax`
     δ = ldexp(one(T), -(exponent(floatmax(T)) - 7) ÷ 2)
-    prob = NonlinearProblem((x, p) -> SVector(x[1] * (x[1] - 8) / 16 - 8, x[2] - δ))
-    m = Newton(;
-        jacobian = (x, p) -> SMatrix{2, 2, T}(I), globalization = Static(), reuse = 2,
-        update = BroydenUpdate(1))
-    x₀ = zero(SVector{2, T})
-    root = SVector{2, T}(16, δ)
+    if V <: SVector
+        prob = NonlinearProblem((x, p) -> SVector(x[1] * (x[1] - 8) / 16 - 8, x[2] - δ))
+        jacobian = (x, p) -> SMatrix{2, 2, T}(I)
+        u₁ = pairs -> pairs.u[1]
+    else
+        # the same residual in place, through the unit vectors, with no scalar indexing
+        e₁, e₂, B₀ = V(T[1, 0]), V(T[0, 1]), V(Matrix{T}(I, 2, 2))
+        prob = NonlinearProblem(
+            (y, x, p) -> (y .= (x .* (x .- 8) ./ 16 .- 8) .* e₁ .+ (x .- δ) .* e₂; nothing))
+        jacobian = (J, x, p) -> copyto!(J, B₀)
+        u₁ = pairs -> pairs.u
+    end
+    m = Newton(; jacobian, globalization = Static(), reuse = 2, update = BroydenUpdate(1))
+    x₀ = storage(V, zeros(T, 2))
+    root = T[16, δ]
     xs, Fs, infos, state = run_steps(m, prob, x₀, 1)
-    @test xs[2] == SVector{2, T}(8, δ)
+    @test Array(xs[2]) == T[8, δ]
     @test state.pairs.count == 1
-    @test all(isfinite, state.pairs.u[1])
-    @test !all(isfinite, apply_inverse(state, Fs[2]))
+    @test all(isfinite, Array(u₁(state.pairs)))
+    @test !all(isfinite, Array(apply_inverse(state, Fs[2])))
     xs, Fs, infos, state = run_steps(m, prob, x₀, 2)
     @test infos[2].code == SUCCESS
-    @test xs[3] == root
+    @test Array(xs[3]) == root
     x, st = solve(prob, x₀, m)
     @test st.code == SUCCESS
-    @test x == root
+    @test Array(x) == root
 end
 
 @testset "a residual that is not finite at the trial point along the pairs is no pair failure, $T" for T in REAL_ELTYPES

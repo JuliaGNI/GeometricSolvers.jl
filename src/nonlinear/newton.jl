@@ -37,7 +37,7 @@ struct BroydenUpdate{M}
     end
 end
 
-# `m` is checked before its conversion to `Int`, which raises an `InexactError` outside that range.
+# `m` is checked first: its conversion to `Int` raises an `InexactError` outside the range of `Int`.
 function BroydenUpdate(m::Integer)
     m >= 1 || throw(ArgumentError("BroydenUpdate needs a memory m ≥ 1"))
     m <= typemax(Int) ||
@@ -1039,7 +1039,7 @@ end
 # The state after a step from `(x, Fx)` to `(x₊, F₊)` along the factor of `state`: where the next
 # step reuses that factor, the pair of the step is stored, unless `sᴴ Hⱼ y` is zero or not finite,
 # which a step of zero length also gives, or `u` is not finite, which a finite `sᴴ Hⱼ y` near the
-# underflow gives; the next step then factorises afresh. Where the next step factorises, the pair
+# underflow can give; the next step then factorises afresh. Where the next step factorises, the pair
 # would serve no step, and none is formed. On the host the check of `u` also refuses a zero
 # `sᴴ Hⱼ y`; the zero test keeps the status kernel of `solve_batch!` on Metal small enough to link
 # for a complex element type.
@@ -1075,9 +1075,9 @@ end
 # The pairs with `(u, s)`, `u = (s - Hⱼ y) / den`, as the pair `count + 1`, and whether every entry
 # of `u` is finite; where one is not, the pairs keep their count, and the column that an array
 # iterate wrote is never read. The value form divides each entry by a real `den`, whose reciprocal
-# overflows where `den` is subnormal, and takes one reciprocal of a complex `den`: a complex
-# division for each entry makes the count kernel of `solve_batch!` on Metal too large to link. The
-# array form reads its column with `rmaxnorm`, a reduction with no scalar indexing.
+# overflows for a subnormal `den` below `1 / floatmax`, and takes one reciprocal of a complex `den`:
+# a complex division for each entry makes the count kernel of `solve_batch!` on Metal too large to
+# link. The array form reads its column with `rmaxnorm`, a reduction with no scalar indexing.
 @inline pair_quotient(v, den::Real) = map(a -> a / den, v)
 @inline pair_quotient(v, den::Complex) = v * inv(den)
 @inline function store_pair!!(p::BroydenPairs{<:Tuple}, s, Hy, den)
@@ -1213,7 +1213,7 @@ end
 
 # Whether the steps of a solve of `prob` are least-squares steps: a `LeastSquaresProblem`, and a
 # wrapper whose solve steps on one, which `reparametrized.jl` forwards. A `BroydenUpdate`, an LU,
-# LDLT or Cholesky factor and a refinement refuse such a problem.
+# LDLT or Cholesky factor without `LevenbergMarquardt`, and a refinement refuse such a problem.
 @inline least_squares_steps(prob) = prob isa LeastSquaresProblem
 
 @inline function newton_init_state(m::Newton, prob::AbstractNonlinearProblem, x, p)

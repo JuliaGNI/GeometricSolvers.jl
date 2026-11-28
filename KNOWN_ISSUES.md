@@ -1447,3 +1447,31 @@
 - **kind:** defect
 - **found:** #146, the limit of the decided rule that a composite step whose net displacement is
   shorter than its longest sub-step is `shortened` (CodeRabbit comment 4723565190)
+
+### K166 · An R3 solve of a `Reparametrized` around a `LeastSquaresProblem` with more residuals than unknowns raises a `DimensionMismatch`
+
+- **location:** `src/nonlinear/newton.jl:1247` (the residual buffer of `newton_init_state`), also
+  `:1262`, `:1284` and `:1889`
+- **evidence:** these lines test `prob isa LeastSquaresProblem`, and the chart solve passes its
+  inner wrapper, which is no `LeastSquaresProblem`, so the residual buffer gets `n` entries where
+  the residual writes `m > n`. With
+  `rect! = LeastSquaresProblem((y, x, p) -> (y .= [x[1] - 1, x[1] + 1]; nothing), nothing, 2)`
+  and `chart!(x, y, p) = (x .= y; nothing)`,
+  `solve(Reparametrized(rect!, chart!), [3.0], Newton(; linsolve = QRFactorization()))` raises
+  `DimensionMismatch: array could not be broadcast to match destination` in `_inner_res_r3!`,
+  while `solve(rect!, [3.0], m)` returns `SUCCESS` after 2 iterations. The same on `main` before
+  the fix of K161.
+- **kind:** defect
+- **found:** the pre-PR verification of the follow-up to #148
+
+### K167 · An R1 solve of a `Reparametrized` around a `LeastSquaresProblem` with a nonzero residual at its minimum never takes the stationarity stop
+
+- **location:** `src/nonlinear/solver.jl:152` (`stationary_converged`), `:183` (`keeps_step_start`)
+- **evidence:** both dispatch on `::LeastSquaresProblem`, and the chart solve passes its inner
+  wrapper, which is no `LeastSquaresProblem`. With
+  `rect = LeastSquaresProblem((x, p) -> SVector(x[1] - 1, x[1] + 1), nothing, 2)` and
+  `chart(y, p) = y`, `solve(Reparametrized(rect, chart), SVector(3.0),
+  Newton(; linsolve = QRFactorization()))` returns `x = -2.6e-16` with `MAXITERS` after 100
+  iterations, while `solve(rect, SVector(3.0), m)` returns `SUCCESS` after 2. The same on `main`.
+- **kind:** defect
+- **found:** the pre-PR verification of the follow-up to #148

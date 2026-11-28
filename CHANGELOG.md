@@ -419,13 +419,13 @@ so that a compat-only bump can be told apart from an interface change.
 - **Four defects found in the review of #148 are fixed: `BroydenUpdate(m)` with an `m` that does
   not fit an `Int`, a subnormal `sᴴ H y`, a reused factor whose Broyden direction is not finite,
   and the refusals of a `Reparametrized` least-squares problem (K161).** `BroydenUpdate(m)`
-  checks `m` before it converts it to `Int`: an `m < 1` of any `Integer` type, including
+  checks `m` before it converts it to `Int`, so an `m < 1` outside the range of `Int`, such as
   `big(typemin(Int)) - 1`, raises the documented `ArgumentError` (`BroydenUpdate needs a memory m
-  ≥ 1`), where it raised an `InexactError`, and an `m > typemax(Int)` raises the new
+  ≥ 1`) where it raised an `InexactError`, and an `m > typemax(Int)` raises the new
   `ArgumentError` `BroydenUpdate needs a memory m ≤ typemax(Int)`. The value form (a `Number` or
   `StaticVector` iterate) of the pair divides each entry of `s - H y` by a real `sᴴ H y`, in
-  place of multiplying by its reciprocal: a subnormal `sᴴ H y`, whose reciprocal overflows, gave
-  a `u` that is not finite, so a valid pair was refused and the next step factorised afresh; a
+  place of multiplying by its reciprocal: a subnormal `sᴴ H y` below `1 / floatmax`, whose
+  reciprocal overflows, gave a `u` that is not finite, so a valid pair was refused and the next step factorised afresh; a
   complex `sᴴ H y` keeps the single reciprocal, for the size of the Metal kernel. A step along a
   reused factor whose direction the Broyden pairs leave not finite is retried in the same step
   from a fresh factor, as a line search along a reused factor that fails without a step already
