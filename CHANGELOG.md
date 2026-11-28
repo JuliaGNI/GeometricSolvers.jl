@@ -189,6 +189,30 @@ which closes `K94` in `KNOWN_ISSUES.md`.
   in `Float32` and `Float64`. `Backtracking` with `regularization` is not fixed: it still reads
   the residual ratio of the regularized system as `InexactStep` (K147).
 
+- **Four defects found in the review of #148 are fixed: `BroydenUpdate(m)` with an `m` that does
+  not fit an `Int`, a subnormal `sᴴ H y`, a reused factor whose Broyden direction is not finite,
+  and the refusals of a `Reparametrized` least-squares problem (K161).** `BroydenUpdate(m)`
+  checks `m` before it converts it to `Int`, so an `m < 1` outside the range of `Int`, such as
+  `big(typemin(Int)) - 1`, raises the documented `ArgumentError` (`BroydenUpdate needs a memory m
+  ≥ 1`) where it raised an `InexactError`, and an `m > typemax(Int)` raises the new
+  `ArgumentError` `BroydenUpdate needs a memory m ≤ typemax(Int)`. The value form (a `Number` or
+  `StaticVector` iterate) of the pair divides each entry of `s - H y` by a real `sᴴ H y`, in
+  place of multiplying by its reciprocal: a subnormal `sᴴ H y` below `1 / floatmax`, whose
+  reciprocal overflows, gave a `u` that is not finite, so a valid pair was refused and the next
+  step factorised afresh; a complex `sᴴ H y` keeps the single reciprocal, for the size of the Metal
+  kernel, so one with a modulus below `1 / floatmax` still refuses the pair (K168). A step along a
+  reused factor whose direction the Broyden pairs leave not finite is retried in the same step
+  from a fresh factor, as a line search along a reused factor that fails without a step already
+  is; `Static()` returned `NONFINITE` there and the solve stopped. A residual that is not finite
+  at the trial point along a finite direction is not retried, and still ends the step with
+  `NONFINITE`. The refusals of an LU, LDLT or Cholesky factor (without `LevenbergMarquardt`) and
+  of a refinement for a `LeastSquaresProblem` also act on a `Reparametrized` around a
+  `LeastSquaresProblem`, since they test `least_squares_steps(prob)` (K161). `benchmark/verify.jl`
+  checks the method label of each cell of `broyden_update.csv` against the expected label of its
+  column, where a mislabelled row passed; `benchmark/selftest.jl` has a testset for it.
+  `benchmark/results/broyden_update.csv` and the reference table of the standard test set do not
+  change.
+
 - **The README describes the package and gives five examples.** It states the three regimes and
   how the storage of the initial iterate selects one, the matrix-free regime, the families of
   methods, the problem types and the package extensions, with links to the documentation, and
