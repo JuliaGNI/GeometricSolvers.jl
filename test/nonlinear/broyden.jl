@@ -420,7 +420,7 @@ end
     m = Newton(;
         jacobian = (x, p) -> T(4), globalization = Static(), reuse = 3,
         update = BroydenUpdate(2))
-    xs, Fs, infos, state = run_steps(m, prob, one(T), 2)
+    xs, _, infos, _ = run_steps(m, prob, one(T), 2)
     @test infos[1].code == SUCCESS
     @test xs[2] == T(1) / 2
     @test infos[2].code == NONFINITE
