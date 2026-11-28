@@ -473,7 +473,7 @@ which closes `K94` in `KNOWN_ISSUES.md`.
   place of multiplying by its reciprocal: a subnormal `sᴴ H y` below `1 / floatmax`, whose
   reciprocal overflows, gave a `u` that is not finite, so a valid pair was refused and the next
   step factorised afresh; a complex `sᴴ H y` keeps the single reciprocal, for the size of the Metal
-  kernel. A step along a
+  kernel, so one with a modulus below `1 / floatmax` still refuses the pair (K168). A step along a
   reused factor whose direction the Broyden pairs leave not finite is retried in the same step
   from a fresh factor, as a line search along a reused factor that fails without a step already
   is; `Static()` returned `NONFINITE` there and the solve stopped. A residual that is not finite

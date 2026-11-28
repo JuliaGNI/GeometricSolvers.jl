@@ -1322,7 +1322,7 @@
   `fnorm = 1.3e-4`, and `GMRES`, `BiCGStab` and `DQGMRES` with `FixedForcing(1e-12)` each end
   `STALLED` after 2 iterations at `fnorm = √3`, the residual of `x₀` (Julia 1.13.4). `main` at
   907d20b gives the same for the dense `Newton` and `GMRES`. The line searches that evaluate the
-  slope take the product of `J` alone (`merit_jvp`, `:1601`), so `Bisection` and `StrongWolfe` do
+  slope take the product of `J` alone (`merit_jvp`, `:1617`), so `Bisection` and `StrongWolfe` do
   not have this limit. A fix chooses the step kind of a regularized direction, such as the measured
   slope or the attained ratio of `J` at one more product, and is a choice for all four methods
   together with K144.
@@ -1526,5 +1526,27 @@
   `chart(y, p) = y`, `solve(Reparametrized(rect, chart), SVector(3.0),
   Newton(; linsolve = QRFactorization()))` returns `x = -2.6e-16` with `MAXITERS` after 100
   iterations, while `solve(rect, SVector(3.0), m)` returns `SUCCESS` after 2. The same on `main`.
+  Three methods of `src/nonlinear/newton.jl` dispatch on `::LeastSquaresProblem` in the same way,
+  so they do not act on the wrapper either: `refresh_diagnostics!!` (`:884` and `:900`), which
+  re-measures the diagnostics before the stationarity stop returns an iterate, and
+  `newton_stepkind` (`:1492`), which gives a least-squares step `MeasuredSlope` (read, not run).
 - **kind:** defect
-- **found:** the pre-PR verification of the follow-up to #148
+- **found:** the pre-PR verification of the follow-up to #148; the three `newton.jl` methods in
+  the review of #151
+
+### K168 · The value form of a `BroydenUpdate` pair refuses a valid pair where a complex `sᴴ Hⱼ y` has a modulus below `1 / floatmax`, because it multiplies by the reciprocal
+
+- **location:** `src/nonlinear/newton.jl:1082` (`pair_quotient(v, den::Complex)`)
+- **evidence:** `pair_quotient` divides each entry by a real `den`, and multiplies by `inv(den)`
+  for a complex one, because a complex division for each entry makes the count kernel of
+  `solve_batch!` on Metal too large to link. For `T` in `ComplexF32`, `ComplexF64`,
+  `den = T(floatmin(R) / 8)` and `T(floatmin(R) / 8, floatmin(R) / 16)`, and `v = den` on a
+  `Number` and `den * SVector(1, 1)`, `store_pair!!(init_pairs(BroydenUpdate(1), 2, z), 2v, v,
+  den)` returns `finite = false` in all 8 cases, while each entry of `v / den` is exactly `1`:
+  `inv(den)` is not finite. The pair is refused, and the next step factorises afresh. The form
+  `r = abs(den); map(a -> a / r, v * conj(den / r))` gives `1` in the 8 cases and agrees with
+  `a / den` to 2.6 eps over 20 000 draws of `|den|` in 1e-30 to 1e30 (Julia 1.13.4); the size of
+  its Metal kernel is not measured. The same on `main`, where every element type multiplies by
+  `inv(den)`.
+- **kind:** defect
+- **found:** the review of #151
