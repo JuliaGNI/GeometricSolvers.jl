@@ -25,7 +25,7 @@ which closes `K94` in `KNOWN_ISSUES.md`.
 ### Changed
 
 - **`Reparametrized(prob, g, ∂g)` refuses a `prob` that is itself a `Reparametrized`, which
-  0.1.0 accepts.** Every
+  `main` accepted before this change.** Every
   constructor form raises an `ArgumentError`, because the check sits in the inner constructor
   `Reparametrized{P, G, DG, C, K}`, which `adapt` also calls. The message says to compose the
   charts into one `Reparametrized`, with the chart `g₁∘g₂` and the chart Jacobian `∂g₁(g₂)·∂g₂`.
