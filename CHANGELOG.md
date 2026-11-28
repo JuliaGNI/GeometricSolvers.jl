@@ -22,6 +22,279 @@ with, and a "breaking" entry names a change against an earlier state of `main`. 
 test layout and the Metal workflow state the test groups and the required checks of this release,
 which closes `K94` in `KNOWN_ISSUES.md`.
 
+### New Features
+
+- **`Newton(; reuse = k, update = BroydenUpdate(m))` steps along a reused factor `B₀` with the
+  good Broyden update of its inverse; `BroydenUpdate` is a new export.** Each step on a factor
+  that the next step reuses stores the pair `u = (s - Hⱼ y) / (sᴴ Hⱼ y)`, `s`, from its accepted
+  step `s` and its residual change `y`, and the next step takes the direction
+  `-(I + uⱼ sⱼᴴ) ⋯ (I + u₁ s₁ᴴ) B₀⁻¹ F`, so that each stored pair meets the secant condition
+  `Hⱼ₊₁ y = s`; a complex element type conjugates `s`. A fresh factorisation steps along `B₀⁻¹`
+  alone and clears the pairs, and so does `start!!`, also under `keep_factor = true`. A step
+  whose `sᴴ Hⱼ y` is zero or not finite, or whose `u` is not finite, stores no pair, and the next
+  step factorises afresh. The memory `m` is a type parameter: a value iterate holds all `m` pairs
+  as `NTuple`s whatever `reuse` is, so its state and the compiled step grow with `m`, and its
+  state stays `isbits` and runs in the `solve_batch!` kernel on Metal; an array iterate holds
+  them in two `n × min(m, reuse - 1)` arrays, the most pairs that one factor stores, on `Array`
+  and on `JLArray`, and a solve on an `Array` allocates nothing. An `m` above `reuse - 1` adds no
+  pair: the iterates are those of `m = reuse - 1`. The constructor raises an `ArgumentError` for
+  `reuse` outside `2 ≤ reuse ≤ m + 1`, for `Refinement`, for `GMRESRefinement` and for a
+  matrix-free linear method or `KroneckerFactorization`, and `init_state` for a factorisation
+  precision other than the element type of the iterate and for a `LeastSquaresProblem`, also
+  inside a `Reparametrized` problem. `update` is the last type parameter of `Newton`, so the six-
+  to eight-argument positional constructors and the methods on `Newton{L, G, J, RF, Reg, Int32}`
+  keep working. A run of up to `reuse - 1` full-length secant steps along the stored pairs can
+  pass the rate test of `Options` away from a root, because the larger of the last two rates
+  guards one irregular step only; with `Options(T; rate_test = false)` each solve of
+  `scripts/broyden_rate_test.jl` that stops early returns `SUCCESS` after 4 iterations at the root
+  (K160). The standard test set has the new column `Newton reuse 3 Broyden Backtracking LU`
+  (`reuse = 3`, `BroydenUpdate(2)`): 56/67 `SUCCESS` cells in `Float32` and 57/67 in `Float64`,
+  against 57/67 and 59/67 for `reuse = 3` alone, and 2546 cells in all; no other cell of the
+  reference table changes. `benchmark/REPORT.md` has a table of the column beside `Broyden`, from
+  `benchmark/broyden_update.jl` (GeometricSolvers alone at `b86fc6c`, 79 rows in each precision,
+  checked by `verify.jl`): 66/79 and 68/79 successes and Jacobian counts
+  `Σ dual_evals / chunks` of 1779 and 1829, an upper bound that holds the line search's
+  directional derivatives too; the 13-column tables stay the run at `301f366`.
+
+- **`BiCGStab(; maxiter = 30, forcing, preconditioner)` and `DQGMRES(; maxiter = 30, memory =
+  20, forcing, preconditioner)` are new exported matrix-free linear methods of `Newton`, whose
+  storage does not grow with the iteration count.** `BiCGStab` is the right-preconditioned
+  BiCGStab of van der Vorst (1992, doi:10.1137/0913035): nine vectors, two Jacobian–vector
+  products per iteration and one where the half step meets the tolerance, and no residual
+  minimisation. Where `σ = r̂ᴴv`, `‖t‖`, `ω` or `ρ = r̂ᴴr` is exactly zero it stops with the last
+  finite iterate, `breakdown = true` and no convergence, and the Newton step goes on with that
+  direction; no `ReturnCode` is added. Its recurrence runs on the right-hand side scaled to unit
+  norm, divides each preconditioned vector and each product by the power of two of its norm,
+  forms `ω` from `‖t‖`, and forms `β` and the next direction so that no intermediate overflows
+  where `β` or the direction does not (the shift by the power of two comes before the division
+  where that shrinks it), so a system scaled to `4√floatmax`, `floatmax/8` or into the subnormal
+  range, and a right preconditioner of large scale, keep their solution. `DQGMRES` is the
+  right-preconditioned DQGMRES of Saad and Wu (1996,
+  doi:10.1002/(SICI)1099-1506(199607/08)3:4<329::AID-NLA86>3.0.CO;2-8): one product per
+  iteration, a quasi-minimal residual over a window of `min(memory, n)` vectors, `min(memory, n)
+  + 1` basis vectors and `min(memory, n)` directions, each stored as `q_j = p_j 2^-f_j`, whose
+  norm lies in (1/2, 2); each coefficient takes its power of two back (`r_ij 2^f_i` in the band,
+  `g_j 2^f_j` in the solution) and so lies within a factor 2 of the norm of the product it
+  scales, so neither the scale of the system nor a right preconditioner of small scale at a
+  large right-hand side makes a coefficient overflow where the solution is representable; with
+  `memory` at least the iteration count its iterate is that of unrestarted `GMRES` with modified
+  Gram–Schmidt. The divisions of both are exact, so in the normal range the iterates are those
+  of the unscaled recurrences. Both take the forcing
+  terms and the right preconditioner of `GMRES`, the `forcing` and `preconditioner` keywords of
+  `Newton`, `Static` and the line searches, on `Array`, `JLArray` and a device array, and count
+  `f_calls` and `jvp_calls` exactly. `DogLeg`, whose trial loop reads the Arnoldi relation of
+  `GMRES`, `reuse`, `Refinement`, `LevenbergMarquardt`, `PseudoTransient`, a `ForwardDiff.Dual`
+  input to `solve`, a `BatchEliminated` problem and `memory < 1` raise an `ArgumentError`.
+
+- **`GeometricSolvers.matrix_free(method)` is a new public trait: `true` for `GMRES`, `BiCGStab`,
+  `DQGMRES` and `MINRESQLP`, `false` for every other linear method.** `Newton` reads it in place of
+  a test for `GMRES` in its refusals of reuse, refinement, `LevenbergMarquardt` and
+  `PseudoTransient`, in its `forcing` and `preconditioner` keywords and where its state is built,
+  a `BatchEliminated` problem reads it before it refuses every method but `GMRES`, and `solve`
+  reads it for the refusal of a `ForwardDiff.Dual` input. `Continuation` reads it for the
+  refusal of its `Newton` method, and `KroneckerFactorization` for the refusal of its block
+  method, so both refuse every matrix-free linear method; `KroneckerFactorization(; block =
+  MINRESQLP())`, which was accepted, now raises an `ArgumentError`. A `Newton` with `GMRES` or
+  `MINRESQLP` keeps every other behaviour. The messages of the refusals of reuse, refinement and
+  `LevenbergMarquardt` with `GMRES`, of a `Dual` input, of a `Continuation` method, of a
+  `JVPFunction` with a factorising method and of a Jacobian function with a matrix-free method,
+  and of `max_inner_iterations`, `f_calls` and `jvp_calls` on a solve that keeps no count, name a
+  matrix-free linear method in place of `GMRES` or of `GMRES` and `MINRESQLP`. The message of
+  the `forcing` and `preconditioner` keywords of `Newton` names `GMRES`, `BiCGStab` or `DQGMRES`
+  as the methods they configure, and `MINRESQLP` for `forcing`, and says to pass them to the
+  method.
+
+- **The standard test set has two more columns, `Newton Backtracking BiCGStab` and `Newton
+  Backtracking DQGMRES`,** after `Newton Backtracking GMRES`: 17 columns and 2278 cells. Their
+  268 cells are new in `test/verification/standard_reference.csv`, and the benchmark pairs each
+  with no package method (no Krylov linear solver). The benchmark's GeometricSolvers adapter
+  hands the shared Jacobian to no `Newton` with a matrix-free linear method.
+
+- **`GMRES` takes two new keywords, `flexible = false` and `basis_eltype = Nothing`, and a
+  `Newton` with a preconditioned `GMRES` takes `reuse = k`.** `GMRES(; flexible = true)` is the
+  flexible GMRES of Saad (1993, doi:10.1137/0914028): with a preconditioner it keeps each
+  `z_j = M_j⁻¹ v_j` in a working-precision matrix `Z` of `min(restart, n)` columns and forms the
+  direction and the restart residual from `Z y`, so a preconditioner that changes between inner
+  iterations still gives the minimal-residual direction; without one it allocates no `Z` and
+  solves as `flexible = false`. `GMRES(; basis_eltype = TB)` stores the Krylov basis in `TB`
+  (`Complex{TB}` for a complex iterate), as the compressed basis of Aliaga et al. (2020,
+  arXiv:2009.12101), with every product, coefficient, norm and update in the working type; the
+  preconditioner reads a working-precision copy of each basis vector. Its Givens estimate is not
+  the true residual, so each cycle ends on `‖b − J d‖`, one more Jacobian–vector product, and
+  restarts where it misses the tolerance; its CGS2 step takes four reductions, and its MGS step
+  with its second pass `2j + 2` reductions at inner iteration `j`, one of them the norm of
+  `w = J M⁻¹ v_j` before the projections, because a stored column has unit norm only to the
+  round-off of `TB`. Where the cycle would go on (the Givens estimate misses the tolerance,
+  `j < restart` and the iteration cap is not reached), a remainder `h_{j+1,j} < 2e-3 eps(TB) ‖w‖`
+  is a breakdown, and the cycle ends on its true residual and restarts from it. On the Krylov space
+  of `J = c I` and a constant `b`, each stored column is parallel to its vector and has unit norm
+  only to the round-off of `TB`, so the remainder lies along the stored basis; the test catches it,
+  and the CGS2 cycle on a `Float16` basis on `Float64` with `maxiter = restart = 20` and
+  `tol = 1e-10` converges in 3 iterations, one per cycle. This closes known issue K146. The
+  constant 2e-3 lies between the largest ratio `hj / (eps(TB) ‖w‖)` of such an invariant step,
+  2.44e-4, and the smallest of a non-invariant step, 0.0168, measured by
+  `scripts/gmres_breakdown_ratio.jl` on the reduced-basis systems of the tests and the
+  Float32-basis column of the standard test set; the separation holds on those systems only. A
+  genuine remainder below the bound is taken as round-off and costs a restart. At every such
+  breakdown, a rotated diagonal entry (the pivot) below the same bound counts as zero, so the
+  weight of its column is zero, also where the cycle restarts. The solve stops without
+  convergence, `J` singular on the Krylov space, only where the entry `g[j]` of the rotated
+  right-hand side, the residual that the step cannot remove, exceeds `sqrt(eps(TB)) ‖r₀‖` with `r₀`
+  the residual at the start of the cycle; below that, the cycle ends on its true residual and
+  restarts. `|g[j]| / ‖r₀‖` is at least 0.895 on the singular systems of the tests and their
+  rotated frames, and at most 1.72e-3 (`--check-bounds=auto`) or 0.0143 (`yes`) for a `Float16`
+  basis and 2.3e-8 for a `Float32` basis at the
+  steps that restart on the consistent `J = u₂ (u₁ + u₂)ᵀ + δ u₁ u₁ᵀ`, `b = u₁` in a rotated frame
+  (`scripts/gmres_singular_ratio.jl`); with a `Float16` basis on `Float64`, the rows with δ = 0.1
+  and 0.3 (CGS2 δ = 0.3; MGS δ = 0.1 and 0.3) now restart and converge. On the consistent
+  grid of known issue K149 (`J = u₂ (u₁ + u₂)ᵀ + δ u₁ u₁ᵀ`, `b = u₁` in a rotated frame, a
+  `Float32` basis on `Float64` and a `Float16` basis on `Float32`, restart 20, `maxiter` 200, δ in
+  1e-7–0.3, both Gram–Schmidt forms), 18 of 44 solves converge on aarch64 macOS with
+  `--check-bounds=auto` and 6 of 44 with `yes`, against 11 and 1 with the pivot kept, and the
+  largest ‖d‖ falls from 1.1e17 to 1.5e15; the counts depend on the platform and the summation
+  order (known issue K149). One row, a `Float16` basis on `Float32` with MGS and δ = 1e-5,
+  converges only with the pivot kept (`auto`) and now reads `J` as singular (known issue K154); the
+  rows with a `Float16` basis on `Float64` are unchanged. A consistent operator that is singular at
+  the precision of a `Float16` basis still reads as singular and stops without convergence: that
+  operator on `Float64` with δ ≤ 3e-5 gives ratios 0.986–1.00 (known issue K154). An
+  invariant space whose stored columns also carry
+  a direction error of order eps(TB) (ratios 0.27-0.63 measured) leaves a remainder the test does
+  not see, and the cycle goes on with it as a new direction; those solves converge. With
+  `basis_eltype = Nothing` nothing changes: the test and its reduction act only on a reduced basis.
+  One cycle of `j` CGS2 iterations with a `Float32` basis is tested against the bound of Lindquist,
+  Luszczek and Dongarra (2022, Theorem 1, doi:10.1109/TPDS.2021.3090757), and the restarted solve
+  reaches `‖b − J d‖ ≤ 10⁻¹³ ‖b‖` on `R5Diagonal`. A `basis_eltype` that is neither `Nothing` nor a
+  concrete `AbstractFloat` type raises an `ArgumentError`, and so does a `DogLeg` with any
+  `basis_eltype` but `Nothing`, because its trial loop reads the basis as orthonormal in the
+  working precision.
+  Both keywords are type parameters, `GMRES{F, P, TJ, TB, FL}` with the fields `basis_eltype` and
+  `flexible::Val{FL}`, and the `forcing` and `preconditioner` keywords of `Newton` keep them.
+  `Newton(; reuse = k)` with a `GMRES` that has a preconditioner keeps it for up to `k` consecutive
+  steps: it refreshes it at the first step, `k` steps after each refresh, and early at the step
+  after a `STALLED` step or an inner solve that reached its cap, with no retry within a step;
+  without a preconditioner, and with `BiCGStab`, `DQGMRES` or `MINRESQLP`, `reuse` still raises an
+  `ArgumentError`. The message of the refusal for a matrix-free method other than `MINRESQLP` now
+  names the exception.
+
+- **The standard test set has one more column, `Newton Backtracking Float32-basis GMRES`,** after
+  `Newton Backtracking DQGMRES`. Its 134 cells are new in
+  `test/verification/standard_reference.csv`, 24 of them flagged `unstable`, and the benchmark
+  pairs it with no package method (no Krylov linear solver). Its `Float32` cells equal those of
+  `Newton Backtracking GMRES`, whose basis is then of the same type; 9 of its 67 `Float64` cells
+  differ from that column in the code or the iteration count, on problems 3, 11, 15, 21 and 22.
+
+- **`Continuation(homotopy; method = Newton(), h₀ = 0.1, h_min = 1e-6, h_max = Inf)` is a new
+  exported whole-solve method: pseudo-arclength continuation of a homotopy from `(x₀, λ = 0)` to
+  `λ = 1`, then a solve with `method` at `λ = 1`.** The homotopy is `NewtonHomotopy()`,
+  `F(x) − (1 − λ) F(x₀)`, `FixedPointHomotopy()`, `λ F(x)/σ + (1 − λ)(x − x₀)` with `σ` the
+  largest absolute entry of `J(x₀)`, or of `F(x₀)` where `J(x₀) = 0`, or 1 where both are 0, or
+  `ParameterHomotopy(map)`, `F(x, map(p, λ))` in a parameter of the user's problem; the
+  `NonlinearProblem` holds no `λ`. On a `StationarityProblem`, a callable datum `b(p)`, from
+  `prob.b` or from the `b` keyword of `solve`, `init` or `solve!`, is evaluated at `map(p, λ)`
+  along the path and at the last corrector too: the internal reduced problem holds `b` unevaluated,
+  and the reduced residual evaluates it at the parameters it is called with. For
+  `StationarityProblem((x, p) -> x^2 / 2; b = p -> p)` from `p = 0.0`, `x₀ = 0.0` and
+  `ParameterHomotopy((p, λ) -> p + λ)` the solve ends at `−1.0`, the root that `Newton()` finds at
+  `p = 1.0`, where it would otherwise return a `SUCCESS` at `0.0`, the root for `b` at the start
+  parameters. A non-callable datum is unchanged. Since the callable runs at every residual
+  evaluation in place of once per solve, an R3 (`Vector`) `solve!` with `Newton` and a callable
+  that returns a new array allocates, 160 bytes on a quadratic of two equations where it
+  allocated none; an R3 callable that writes into a buffer, and an R1 (`SVector`, `Number`)
+  `solve`, allocate nothing, as before. A tangent predictor and a bordered Newton corrector follow the
+  path through a fold of `λ`, where a step in `λ` alone stops. A failed corrector halves the step,
+  a corrector of at most 3 iterations doubles it up to `h_max`, and a step below `h_min` returns
+  `STALLED`. `GeometricSolvers.continuation_steps(state)` reads `λ` and the length of every
+  accepted and rejected step of the last solve, and the status counts the rejected steps in
+  `step_failures`. It solves the Powell badly scaled function (problem 3 of the standard test set)
+  from `100u0` in `Float32` and `Float64`, where every other column fails in `Float64`, and the
+  cubic `x³ − 3x − 5/2` from `−2.2` through both folds. It refuses a `ForwardDiff.Dual` input in
+  `solve`, a `LeastSquaresProblem`, a complex or a device array iterate, and a member that forms no
+  Jacobian matrix, each with an `ArgumentError`. The division by `σ` makes the path of the
+  fixed-point homotopy independent of a scale of `F`: `F(x) = s (A x − b)` gives the same root at
+  `s = 4 √floatmax` and `floatmax/8` with both homotopies, in `Float32` and `Float64`. Since `σ`
+  has the units of the Jacobian, the path from a start a few ulps from the root of `A x − b`
+  accepts every step and ends at that root; a non-finite `J(x₀)` returns `NONFINITE` with no
+  step.
+
+- **The standard test set has a sixteenth column, `Continuation FixedPointHomotopy`,** before the
+  `Fallback` column: 43 of 67 starts give `SUCCESS` in `Float32` and 49 of 67 in `Float64`. The
+  benchmark pairs it with SimpleNonlinearSolve's `ArcLengthContinuation`, with
+  `SimpleNewtonRaphson` as its corrector, on the same homotopy; its arclength metric, its
+  predictor and its landing on `λ = 1` differ from the column's.
+
+- **`PseudoTransient(δ₀; δ_max = 1e12)` is a new exported globalization of `Newton` for a
+  `StationarityProblem`: pseudo-transient continuation.** Each step solves `(J + I/δ) d = −F`,
+  with the regularisation `μ` of the `Newton` added to `1/δ`, and is accepted; `δ` starts at `δ₀`
+  in each solve and follows the switched evolution relaxation
+  `δₖ₊₁ = min(δₖ ‖F(xₖ)‖₂ / ‖F(xₖ₊₁)‖₂, δ_max)`. On the double well
+  `S(x, y) = (x² − 1)²/4 + y²/2` from `(0.1, 1)`, `Newton()` converges to the saddle `(0, 0)` and
+  `PseudoTransient(0.1)` to the minimum `(1, 0)`. A non-finite `δ`, `1/δ` or residual returns
+  `NONFINITE`; every problem other than a `StationarityProblem` (a `NonlinearProblem`, a
+  `LeastSquaresProblem`, the problem that `LeftPreconditioned` builds), `reuse`, a refinement and
+  a matrix-free linear method (`GMRES`, `BiCGStab`, `DQGMRES`, `MINRESQLP`) or a
+  `KroneckerFactorization` raise an `ArgumentError`.
+
+- **`scripts/recycling_spike.jl` (new) counts the Jacobian–vector products of Krylov recycling
+  under a lagged preconditioner.** On `sparse_bracket_problem` at `N = 125` and `768`, ten Newton
+  solves along `p = 1.00, 1.05, …, 1.45`, each from the root before, with `FixedForcing(η)` and
+  the LU of the analytic Jacobian as a right preconditioner that `Newton(; reuse = k)` refreshes,
+  it gives the products of the package's `GMRES(; restart = m)` and of a GCRO-DR(m, k) written in
+  the script, without and with the recycled space kept between linear solves, the `k` products of
+  `A·U` included, over `m ∈ {20, 30}`, `k ∈ {5, 10}` and `η ∈ {1e-2, 1e-6}`. A control with six
+  eigenvalues in `[0.01, 0.05]` must give fewer products with recycling than without, and fewer
+  without than with `GMRES(m)`, and each GCRO-DR count must equal a direct count of the
+  operator's calls; the script stops with an error otherwise. A cell in which no linear solve of
+  GCRO-DR with recycling starts from a recycled space ("solves from U" = 0) counts for neither
+  rule, as a cell in which GMRES(m) does not converge does; `build_cell` and `stop_cell` both
+  test it. It prints one verdict line for each rule. The rules were decided before the run,
+  except this condition, which was added after the first run of the full grid showed that no
+  solve had started from a recycled space. Measured with this script on commit `5a19709`, on an
+  Apple M4 Max with Julia 1.13.4, OpenBLAS 0.3.30 and 2 BLAS threads, the control gave 779, 408
+  and 271 products, and every cell of the grid gave the same count in all three columns (23 at
+  `η = 1e-2`, 36 at `η = 1e-6`, over 21 Newton steps). No linear solve started from a recycled
+  space in any of the 16 cells: the inner solves before the last ran fewer than `k` Arnoldi steps
+  each, and such a cycle leaves none. Before that condition, the stop rule (`r ≥ 0.90`) held in
+  16 of 16 cells, and so measured that recycling never ran, not what it does. The full grid,
+  re-run on the script with it, prints the same counts and the verdict lines "build rule … not
+  met", "stop rule (r ≥ 0.90 in every cell): not met (0 of 16 cells)" and "result: between",
+  because no cell started a solve from a recycled space. The spike keeps its fresh-LU protocol,
+  the preconditioner refreshed at the first Newton step of every solve; a protocol with a
+  preconditioner kept across solves is left to later work (#147).
+  `test/integration/hardware_scripts.jl` runs the script at `N = 125`, `m = 20`, `k = 5`,
+  `η = 1e-2`, and checks its GCRO-DR, its Newton loop against the package's steps and refreshes,
+  and its verdict on synthetic rows, among them a cell with no solve from a recycled space, which
+  meets neither rule.
+
+- **`scripts/recycling_spike.jl` keeps the preconditioner across the ten solves of a cell, and
+  marks a cell in which no linear solve starts from a recycled space as `vacuous`.** Every column
+  takes the LU preconditioner of `Newton(; reuse = 1000, keep_factor = true)`, and the script's
+  Newton loop of GCRO-DR takes the same rule: a refresh at the first step of the sequence, 1000
+  steps after a refresh, after an inner solve at its cap, after a step along a reused
+  preconditioner with the rate `θ ≥ 1`, and at the first step of a solve after one that kept no
+  preconditioner, and the rate and step tests of the default `Options` for the full step that
+  both loops take. Each row adds the solves that start on a kept preconditioner and the
+  mark; a vacuous cell counts for neither rule, and the verdict counts the vacuous cells and,
+  where all 16 are, evaluates neither rule and says that the spike measures nothing.
+  Its GCRO-DR divides each QR factorisation, least-squares solve and harmonic Ritz pencil by the
+  largest entry of its matrix and holds the recycled space as unit columns, solves
+  `(τ A) y = τ b` to the tolerance `τ tol` for a power of two `τ ≤ 1` that keeps `τ n max|Aᵢⱼ|`
+  below `floatmax/32`, so that its Arnoldi process and its `A·U` products run on `τ A` and no
+  iterate is larger than the solution `y`, and raises an error where the norm of a residual is not
+  finite. On the control matrix scaled by `4√floatmax` and by `floatmax/8`, with right-hand sides
+  of norm 1 times the scale, it raises no exception, where the earlier script raised
+  `LAPACKException(30)` from the pencil `Gᴴ G`, or a `SingularException` for some right-hand sides
+  at `floatmax/8`; it gives the solution of scale 1, and its recycled space spans the six
+  eigenvectors of the smallest eigenvalues that it spans at scale 1. Where `τ < 1`, the right-hand
+  side is scaled with the operator, so the raw right-hand side of the control at `floatmax/8`, of
+  norm 2.5 `floatmax`, gives the solution of scale 1; a right-hand side whose norm overflows ends
+  with the error where `τ = 1`, on an operator that needs no scaling. Its classical Gram–Schmidt
+  with a second pass is one function, and a test fails where the second pass is lost. On the base
+  `a935115` with this script, on an Apple M4 Max with Julia 1.13.4, OpenBLAS 0.3.30 and 2 BLAS
+  threads, the control gave 779, 408 and 271 products, and every cell of the grid gave the same
+  count in all three columns (59 over 30 Newton steps at `η = 1e-2`, 81 over 21 at `η = 1e-6`),
+  with one refresh per column and nine of the ten solves starting on the kept preconditioner. No
+  linear solve started from a recycled space: all 16 cells are vacuous.
+
 ### Changed
 
 - **`Reparametrized(prob, g, ∂g)` refuses a `prob` that is itself a `Reparametrized`, which
