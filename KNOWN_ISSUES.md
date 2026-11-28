@@ -1373,10 +1373,10 @@
   `J` as singular (K154). The counts depend on the platform: the CGS2 row with a `Float32` basis
   and `δ = 0.3`, which converges here in 5 iterations, runs to `maxiter = 200` at
   `1.6e-8 ‖b‖` on x86_64 Linux (CI of a2c37e0, Julia min and 1). The weight of step 2 above leaves
-  `‖d‖` at `3.9e8`–`7.6e8` on that row, and its true residual at `2.7e-9`–`9.5e-9 ‖b‖` over seven
-  emulated summation orders of the reductions, at the tolerance `1e-8`; with the pivot kept it
-  converges in none of them, at `3.0e-6`–`1.4 ‖b‖`. A Newton step on such a direction depends on
-  its line search to reject it.
+  `‖d‖` at `3.9e8`–`7.6e8` on that row, and its true residual at `3.7e-10`–`9.5e-9 ‖b‖` over seven
+  emulated summation orders of the reductions (`scripts/gmres_summation_order.jl`), up to the
+  tolerance `1e-8`; with the pivot kept it converges in none of them, at `6.1e-6`–`0.54 ‖b‖`.
+  A Newton step on such a direction depends on its line search to reject it.
 - **kind:** defect
 - **found:** 2026-11-27
 

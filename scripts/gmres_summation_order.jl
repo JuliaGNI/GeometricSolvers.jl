@@ -3,8 +3,9 @@
 # `maxiter = 200`, `tol = 1e-8`, for a Float32 basis on Float64 with δ = 0.3 and for the Float16
 # rows of the tests. `L = 0` keeps Base's reductions in the two dot products of the step; `L ≥ 1`
 # replaces every reduction of the reduced-basis path (`arnoldi_dot`, `norm2`, the projections of
-# the CGS2 step) and the sums of the operator by a sum over `L` interleaved accumulators, combined
-# in order, as a SIMD loop of `L` lanes sums. Each line gives the outcome, `‖d‖`, the true residual
+# the CGS2 step, the sums over the columns of the solution update `s += V_k y`) and the sums of
+# the operator by a sum over `L` interleaved accumulators, combined in order, as a SIMD loop of
+# `L` lanes sums. Each line gives the outcome, `‖d‖`, the true residual
 # and the breakdowns: how many there were, how many had a pivot at the round-off of the basis, and
 # how many read `J` as singular. The script measures the code it loads: run it on a commit to read
 # that commit's rows. Run from the package root, with the test environment:
@@ -61,6 +62,23 @@ const RECORD = Tuple{Bool, Bool}[]
             end
         end
         return R(rnorm(ws.w))
+    end
+    function add_columns!(s, B, ws::GMRESWorkspace{T}, y, k::Int) where {T}
+        if Main.LANES[] == 0
+            if ws.mgs
+                for i in 1:k
+                    @views s .+= y[i] .* B[:, i]
+                end
+                return s
+            end
+            copyto!(ws.hd, 1, y, 1, k)
+            mul!(s, (@view B[:, 1:k]), (@view ws.hd[1:k]), one(T), one(T))
+            return s
+        end
+        for r in eachindex(s)
+            s[r] += Main.lanesum(i -> T(B[r, i]) * y[i], k, T)
+        end
+        return s
     end
     @inline function singular_breakdown(
             ws::GMRESWorkspace{T, R, V}, a, w₀, gj, β) where {T, R, V}
