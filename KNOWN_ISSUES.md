@@ -699,7 +699,7 @@
   `1.57e-7` against `1.46e-7 ‖b‖`, and `3.0e-16` against `2.4e-16 ‖b‖`. At `j = n` the vector `w₂`
   is round-off, and CGS2 orthogonalises it once more, so `H[n+1, n] = rnorm(w₂)` is the round-off
   of a round-off vector, and the recursive residual, which `H[n+1, n]` scales, falls with it.
-  `Newton` stores the reported value as `ws.linres` (`src/nonlinear/newton.jl:2358`). The true
+  `Newton` stores the reported value as `ws.linres` (`src/nonlinear/newton.jl:2390`). The true
   residual stays at the round-off of the solve; the reported value is low only where the solve
   runs to `j = n`. The `converged` flag is wrong too where `tol` lies between the two: with
   `tol = 1e-20`, `restart = 6` and `maxiter = 12`, the default path reports `converged = true`:
@@ -791,7 +791,7 @@
 
 ### K109 · No public solve is known to fail a step rule or to promote on a step that a least-squares solve discards, so only a unit test of the status helper checks `status.step_failures` and `status.promoted` on that return
 
-- **location:** `src/nonlinear/solver.jl:107` (`discarded_step_status`, which takes
+- **location:** `src/nonlinear/solver.jl:108` (`discarded_step_status`, which takes
   `step_failures` and `promoted` from the status after `record` folds in the discarded step)
 - **evidence:** the solve discards only a step that does not lower `‖F‖`. A count of the calls
   of `discarded_step_status` on the mirror-symmetric saddle problem (b) of the testset "a step
@@ -982,7 +982,7 @@
 
 ### K126 · `DogLeg` returns `SUCCESS` with `status.stationary == true` at a saddle of `‖F‖²` that the Gauss–Newton model reads as a minimum
 
-- **location:** `src/nonlinear/solver.jl:327` (the stationarity test of `solve!!` after a step,
+- **location:** `src/nonlinear/solver.jl:324` (the stationarity test of `solve!!` after a step,
   which returns `SUCCESS`), `src/globalization/dogleg.jl:180` (the `LINESEARCH_FAILED` zero step
   at the floor of the radius)
 - **evidence:** on the mirror-symmetric saddle problem (b) of the testset "a step that leaves a
@@ -1138,7 +1138,7 @@
 
 ### K136 · The docstrings of `stored_factors` and `promoted_factors` and the regimes page name `GMRES` as the matrix-free solve that holds no factor, and leave out `MINRESQLP`, `BiCGStab` and `DQGMRES`
 
-- **location:** `src/nonlinear/newton.jl:1303` (`stored_factors`), `:1319` (`promoted_factors`);
+- **location:** `src/nonlinear/newton.jl:1331` (`stored_factors`), `:1347` (`promoted_factors`);
   `docs/src/manual/regimes.md:147`
 - **evidence:** each line names "a matrix-free [`GMRES`](@ref) solve" as the solve that holds no
   factor. A `Newton` with any linear method for which `matrix_free` is `true` holds no factor.
@@ -1153,7 +1153,7 @@
 - **location:** `test/nonlinear/krylov.jl:1374`
 - **evidence:** the comment reads "the keywords configure a GMRES, and no other linear method takes
   them". `MINRESQLP` takes `forcing`, and `BiCGStab` and `DQGMRES` take both
-  (`src/nonlinear/newton.jl:306–309`, `with_forcing`). The comment was already false at `9023f76`,
+  (`src/nonlinear/newton.jl:313–316`, `with_forcing`). The comment was already false at `9023f76`,
   for `MINRESQLP`. The two `@test_throws` below it use the default `LUFactorization()` and hold.
 - **kind:** docs
 - **found:** 2026-11-26
@@ -1165,7 +1165,7 @@
 - **evidence:** the default constructors fix `Float64` parameters whatever the type of the iterate.
   `globalize_merit!!` with `Static{Float64}` and a `Float32` iterate returns `StepInfo{Float64}`,
   while the early returns of the step build `StepInfo{Float32}`, so `code_typed` of `step!!` and
-  of `gmres_step!!` (`src/nonlinear/newton.jl:2392` for `GMRES`, `:2639` for `BiCGStab` and
+  of `gmres_step!!` (`src/nonlinear/newton.jl:2424` for `GMRES`, `:2671` for `BiCGStab` and
   `DQGMRES`) infers the union. With `Static(1f0)` or `Backtracking(; c₁ = 1f-4, p = 0.5f0)` each
   step infers `StepInfo{Float32}`. `solve` infers `Tuple{Vector{T}, SolverStatus{T}}` in every case,
   and the whole solve allocates 0 bytes for `BiCGStab` and `DQGMRES` × `Float32`, `Float64` ×
@@ -1282,7 +1282,7 @@
 
 ### K144 · A matrix-free Newton step whose inner solve stops short of the forcing term `η` passes `InexactStep(η)`, not the ratio it attained, to the line search
 
-- **location:** `src/nonlinear/newton.jl:2367` (`GMRES`), `:2608` (`MINRESQLP`), `:2658`
+- **location:** `src/nonlinear/newton.jl:2399` (`GMRES`), `:2640` (`MINRESQLP`), `:2690`
   (`BiCGStab` and `DQGMRES`), each `η_ach = min(resnorm / fnorm, η)`
 - **evidence:** `InexactStep(η)` states `‖r + J d‖ ≤ η ‖r‖`, so a smaller `η` than the attained
   ratio asks `Backtracking` for more decrease than the direction gives. With
@@ -1311,9 +1311,9 @@
 
 ### K147 · With `regularization = μ > 0`, a matrix-free Newton step passes the residual ratio of the regularized system `J + μ I` as `InexactStep`, and a `DogLeg` on `GMRES` models `J + μ I`, so `Backtracking` stalls where the dense `Newton` makes progress
 
-- **location:** `src/nonlinear/newton.jl:2367` (`GMRES`), `:2608` (`MINRESQLP`), `:2658`
+- **location:** `src/nonlinear/newton.jl:2399` (`GMRES`), `:2640` (`MINRESQLP`), `:2690`
   (`BiCGStab` and `DQGMRES`), each `η_ach` from the inner solve on `J + μ I`
-  (`RegularizedJVP`, `:2311` and `:2509`); `:2404` (`dogleg_step_mf`, on the Arnoldi relation of
+  (`RegularizedJVP`, `:2343` and `:2541`); `:2436` (`dogleg_step_mf`, on the Arnoldi relation of
   that solve; read, not measured)
 - **evidence:** `InexactStep(η)` states `‖F + J d‖ ≤ η ‖F‖`; the inner solve bounds
   `‖F + (J + μ I) d‖` instead, and `‖F + J d‖` exceeds it by up to `μ ‖d‖`. With
@@ -1322,7 +1322,7 @@
   `fnorm = 1.3e-4`, and `GMRES`, `BiCGStab` and `DQGMRES` with `FixedForcing(1e-12)` each end
   `STALLED` after 2 iterations at `fnorm = √3`, the residual of `x₀` (Julia 1.13.4). `main` at
   907d20b gives the same for the dense `Newton` and `GMRES`. The line searches that evaluate the
-  slope take the product of `J` alone (`merit_jvp`, `:1601`), so `Bisection` and `StrongWolfe` do
+  slope take the product of `J` alone (`merit_jvp`, `:1629`), so `Bisection` and `StrongWolfe` do
   not have this limit. A fix chooses the step kind of a regularized direction, such as the measured
   slope or the attained ratio of `J` at one more product, and is a choice for all four methods
   together with K144.
@@ -1382,7 +1382,7 @@
 
 ### K150 · `solve!` on a `ReparametrizedSolver` takes no `refactorize` keyword, so a `Newton(; reuse = k, keep_factor = true)` inside it refreshes its kept factor only by the rate rule
 
-- **location:** `src/nonlinear/reparametrized.jl:1065`
+- **location:** `src/nonlinear/reparametrized.jl:1073`
 - **evidence:** `solve!(solver::ReparametrizedSolver)` and `solve!(solver::ReparametrizedSolver, y,
   p = solver.p)` take no keywords, so `solve!(solver, y, p; refactorize = true)` raises a
   `MethodError`. The `solve!` of a `NonlinearSolver` takes `refactorize`. A caller that changes the
@@ -1394,7 +1394,7 @@
 
 ### K151 · A `Newton(; reuse = k, keep_factor = true)` solve that returns `SUCCESS` at its start, with no step, drops the kept factor, so the next solve factorises at its first step
 
-- **location:** `src/nonlinear/newton.jl:1410` (`keeps_factor`)
+- **location:** `src/nonlinear/newton.jl:1438` (`keeps_factor`)
 - **evidence:** `keeps_factor` keeps the factor after `SUCCESS` only with `status.iterations == 1`
   or a last rate `θ ≤ 10⁻³`; a solve of no step has `iterations == 0` and the rate `NaN`, which
   fails both. With the midpoint residual of `test/nonlinear/stopping.jl`,
@@ -1411,7 +1411,7 @@
 
 ### K152 · A `Newton(; reuse = k)` solve with `k > 1`, or with a kept factor, of a least-squares problem with a nonzero residual at its minimum often returns `STALLED` near the stationary point
 
-- **location:** `src/nonlinear/solver.jl:84` (`rate_test_step`)
+- **location:** `src/nonlinear/solver.jl:83` (`rate_test_step`)
 - **evidence:** the steps along a reused factor converge to the fixed point of the frozen
   Gauss–Newton map, which is not the stationary point, and the rate test reads no such step. With
   `r(x) = (x² − 5, x − 1)`, its Jacobian, `Newton(; linsolve = QRFactorization(), jacobian, reuse
@@ -1425,21 +1425,6 @@
 - **found:** 2026-11-27, the review of the branch that keeps a `Newton` factor across solves; the
   limit of the decided rule that the rate test of a least-squares problem reads no step along a
   reused factor
-
-### K153 · `solve!` on a static `ReparametrizedSolver` of a `LeastSquaresProblem` raises a `MethodError`
-
-- **location:** `src/nonlinear/reparametrized.jl:959`
-- **evidence:** with `r` and its Jacobian of K152 as static vectors, and the identity chart
-  `id(y, p) = y`, `did(y, p) = SMatrix{1, 1}(one(y[1]))`,
-  `s = init(Reparametrized(LeastSquaresProblem(r, j), id, did), SVector(3.0), Newton(; linsolve =
-  QRFactorization(), reuse = k); options = Options(Float64))` followed by
-  `solve!(s, SVector(3.0))` raises `MethodError: Cannot convert an object of type
-  GeometricSolvers.StaticReparamState{…}` at the assignment `solver.state = state₊`, for `k = 1`
-  and `3`. The same pair with a square `NonlinearProblem` returns `SUCCESS`, and `solve` of the
-  least-squares problem returns a status. The error is the same on the commit that the branch
-  that keeps a `Newton` factor across solves starts from.
-- **kind:** defect
-- **found:** 2026-11-27
 
 ### K154 · On a reduced basis, a consistent operator that is singular at the precision of a `Float16` basis stops at the breakdown without convergence
 
@@ -1465,7 +1450,7 @@
 
 ### K160 · A run of full-length secant steps along the pairs of a `BroydenUpdate` can pass the rate test away from a root, because the larger of the last two rates guards one irregular step only
 
-- **location:** `src/nonlinear/solver.jl:349` (the rate test of `solve!!`),
+- **location:** `src/nonlinear/solver.jl:346` (the rate test of `solve!!`),
   `src/base/options.jl:290` (`rate_converged`)
 - **evidence:** `scripts/broyden_rate_test.jl` solves `F(x) = g(x − X)`, with `g(t) = 1 − t + θ t²`
   up to a kink at each method's own second iterate and a line of slope `−σ` beyond it. In
@@ -1482,24 +1467,6 @@
   test, as it skips a shortened step, needs the step to report such a step.
 - **kind:** defect
 - **found:** #148
-
-### K161 · The LU-factor and the refinement refusals of `newton_init_state` do not act on a `Reparametrized` around a `LeastSquaresProblem`
-
-- **location:** `src/nonlinear/newton.jl:1215` (the refusal of an LU, LDLT or Cholesky factor),
-  `src/nonlinear/newton.jl:1223` (the refusal of a refinement, K80)
-- **evidence:** both guards test `prob isa LeastSquaresProblem`, and the chart solve of a
-  `Reparametrized` problem passes its inner wrapper, which is no `LeastSquaresProblem`. With
-  `lsq = LeastSquaresProblem((x, p) -> SVector(x[1] - 1, x[1] + 1), nothing, 2)` and the identity
-  chart `chart(y, p) = y`, `init_state(m, lsq, SVector(3.0), nothing)` raises
-  `ArgumentError: LeastSquaresProblem does not support LUFactorization` for
-  `m = Newton(; linsolve = LUFactorization())` and `ArgumentError: LeastSquaresProblem does not
-  support refinement` for `m = Newton(; linsolve = QRFactorization(), refinement = Refinement())`,
-  while `init_state(m, Reparametrized(lsq, chart), SVector(3.0), nothing)` builds a state for
-  both. The two guards are code of `main`, read, not run there. The fix tests
-  `least_squares_steps(prob)`, which the chart solve forwards to its inner problem, in both
-  guards, as the refusal of a `BroydenUpdate` does; it goes to a separate pull request on `main`.
-- **kind:** defect
-- **found:** #148, the review of the merged branch
 
 ### K165 · A `Multiplicative` or `Repeat` contraction whose sub-steps alternate in sign does not end on the rate test
 
@@ -1518,3 +1485,31 @@
 - **kind:** defect
 - **found:** #146, the limit of the decided rule that a composite step whose net displacement is
   shorter than its longest sub-step is `shortened` (CodeRabbit comment 4723565190)
+
+### K169 · A `Reparametrized` around a `LeastSquaresProblem` on a `Number` chart iterate raises a `MethodError` in the chart Jacobian
+
+- **location:** `src/nonlinear/reparametrized.jl:197` (`_inner_jac_r1`, the Jacobian of the inner
+  problem at a `Number` `x`)
+- **evidence:** the Jacobian of a `Number` iterate reads a scalar residual, while a
+  `LeastSquaresProblem` on a `Number` returns a vector; the bare solve lifts the iterate to an
+  `SVector{1}` (`lift_scalar_iterate`), and the chart solve does not. With
+  `prob = LeastSquaresProblem((x, p) -> SVector(x - 1, x + 1), nothing, 2)`,
+  `solve(Reparametrized(prob, (y, p) -> y), 3.0, Newton(; linsolve = QRFactorization()))` raises
+  `MethodError: no method matching dual_partial(::SVector{2, ForwardDiff.Dual{…}}, ::Int64)`,
+  while `solve(prob, 3.0, m)` returns `SUCCESS` after 2 iterations. The same on `main`.
+- **kind:** defect
+- **found:** #151, the fix of the `LeastSquaresProblem` dispatch of the chart solve
+
+### K170 · A covariant `Reparametrized` around a `LeastSquaresProblem` with more residuals than unknowns raises a `DimensionMismatch`
+
+- **location:** `src/nonlinear/reparametrized.jl:322` (R1, `transpose(G_mat) * Fx`), `:605` (R3)
+- **evidence:** `Reparametrized(prob, g; covariant = true)` takes any inner problem, and its
+  residual `Gᵀ F(g(y, p), p)` needs as many residuals as the chart has unknowns. With
+  `rect = LeastSquaresProblem((x, p) -> SVector(x[1] - 1, x[1] + 1), nothing, 2)` and
+  `chart(y, p) = y`, `solve(Reparametrized(rect, chart; covariant = true), SVector(3.0),
+  Newton(; linsolve = QRFactorization()))` raises
+  `DimensionMismatch: Tried to multiply arrays of size (1, 1) and (2,)`. The same on `main`, where
+  an `LUFactorization` raises it too; here an LU factor is refused for the chart, as for the inner
+  problem.
+- **kind:** defect
+- **found:** #151, the fix of the `LeastSquaresProblem` dispatch of the chart solve

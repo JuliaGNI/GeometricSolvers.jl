@@ -12,14 +12,15 @@ factor that the next step reuses stores the pair ``(u, s)`` of its accepted step
 ``H_{j+1} z = H_j z`` wherever ``s^\\mathsf{H} H_j z = 0``. A step that factorises afresh steps
 along ``B_0^{-1}`` alone and clears the pairs, and so does [`start!!`](@ref). A step whose
 ``s^\\mathsf{H} H_j y`` is zero or not finite, which a step of zero length gives too, or whose `u`
-is not finite stores no pair, and the next step factorises afresh. A complex element type
-conjugates `s`.
+is not finite stores no pair, and the next step factorises afresh. A step whose direction the
+pairs leave not finite factorises afresh within the step and steps along ``B_0^{-1}`` alone. A
+complex element type conjugates `s`.
 
 `m` is a type parameter, so that the pairs of a value iterate are `NTuple`s of the iterate's
 type and its state stays `isbits`; an array iterate holds them in two `n × min(m, k - 1)` arrays,
 since one factor stores at most `k - 1` pairs. A value iterate holds all `m` pairs whatever `k`
 is, so its state and the compiled step grow with `m`, and an `m` above `k - 1` costs storage
-and compile time and adds no pair. `m < 1` raises an `ArgumentError`.
+and compile time and adds no pair. `m < 1` and `m > typemax(Int)` raise an `ArgumentError`.
 
 The rate test of [`Options`](@ref) reads a full-length step along stored pairs as it reads any
 other full-length step. A run of up to `k - 1` such secant steps can contract onto a point that
@@ -36,7 +37,13 @@ struct BroydenUpdate{M}
     end
 end
 
-BroydenUpdate(m::Integer) = BroydenUpdate{Int(m)}()
+# `m` is checked first: its conversion to `Int` raises an `InexactError` outside the range of `Int`.
+function BroydenUpdate(m::Integer)
+    m >= 1 || throw(ArgumentError("BroydenUpdate needs a memory m ≥ 1"))
+    m <= typemax(Int) ||
+        throw(ArgumentError("BroydenUpdate needs a memory m ≤ typemax(Int)"))
+    return BroydenUpdate{Int(m)}()
+end
 
 @inline update_memory(::BroydenUpdate{M}) where {M} = M
 
@@ -871,12 +878,17 @@ end
 
 # The state whose diagnostics measure the stationarity test at `(x, Fx)`: `solve!!` re-measures
 # them at the end of a step before it returns that iterate on the test, because a step's
-# diagnostics are those of the last fresh factorisation, at the start of that step. Every other
-# method and problem keeps its reading.
+# diagnostics are those of the last fresh factorisation, at the start of that step. A `Newton` on
+# least-squares steps (`least_squares_steps`) re-measures; every other method and problem keeps
+# its reading.
 @inline refresh_diagnostics!!(state, method, prob, x, Fx, p) = state
-@inline function refresh_diagnostics!!(
-        state::NewtonState, m::Newton{L, G, J, RF, Reg, Nothing}, prob::LeastSquaresProblem,
-        x, Fx, p) where {L, G, J, RF, Reg}
+@inline function refresh_diagnostics!!(state::NewtonState, m::Newton, prob, x, Fx, p)
+    least_squares_steps(prob) || return state
+    return refresh_lsq_diagnostics!!(state, m, prob, x, Fx, p)
+end
+@inline function refresh_lsq_diagnostics!!(
+        state::NewtonState, m::Newton{L, G, J, RF, Reg, Nothing}, prob, x, Fx,
+        p) where {L, G, J, RF, Reg}
     R = real(eltype(x))
     _, _, diag = if m.globalization isa LevenbergMarquardt
         lm_newton_factor(m, state, prob, x, Fx, p, R(rnorm(Fx)))
@@ -890,9 +902,9 @@ end
 # the state keeps it, as the retry path of `step!!` keeps the factor it recurs to. R1 drops a
 # factor that no field holds and R3 writes into the factor's storage, so without the stored factor
 # and its fresh age the two regimes continue from factors of different iterates.
-@inline function refresh_diagnostics!!(
-        state::NewtonState, m::Newton{L, G, J, RF, Reg, Int32}, prob::LeastSquaresProblem,
-        x, Fx, p) where {L, G, J, RF, Reg}
+@inline function refresh_lsq_diagnostics!!(
+        state::NewtonState, m::Newton{L, G, J, RF, Reg, Int32}, prob, x, Fx,
+        p) where {L, G, J, RF, Reg}
     _, fac, diag = newton_factor(m, state, prob, x, Fx, p)
     state = with_diag(with_factor(state, fac), diag)
     return with_rule(state, FactorAge(fresh_age(m), false, state.rule.reused))
@@ -1023,10 +1035,16 @@ end
     return v
 end
 
+# Whether the direction `v` that the pairs gave is finite, by the norm that a line search reads; a
+# step with no pairs leaves the direction of its factor to the globalization.
+@inline paired_direction_finite(::Nothing, v) = true
+@inline paired_direction_finite(p::BroydenPairs, v) = p.count == Int32(0) ||
+                                                      isfinite(rnorm(v))
+
 # The state after a step from `(x, Fx)` to `(x₊, F₊)` along the factor of `state`: where the next
 # step reuses that factor, the pair of the step is stored, unless `sᴴ Hⱼ y` is zero or not finite,
 # which a step of zero length also gives, or `u` is not finite, which a finite `sᴴ Hⱼ y` near the
-# underflow gives; the next step then factorises afresh. Where the next step factorises, the pair
+# underflow can give; the next step then factorises afresh. Where the next step factorises, the pair
 # would serve no step, and none is formed. On the host the check of `u` also refuses a zero
 # `sᴴ Hⱼ y`; the zero test keeps the status kernel of `solve_batch!` on Metal small enough to link
 # for a complex element type.
@@ -1061,12 +1079,20 @@ end
 
 # The pairs with `(u, s)`, `u = (s - Hⱼ y) / den`, as the pair `count + 1`, and whether every entry
 # of `u` is finite; where one is not, the pairs keep their count, and the column that an array
-# iterate wrote is never read. The value form takes one reciprocal of `den`: a complex division for
-# each entry makes the count kernel of `solve_batch!` on Metal too large to link. The array form
-# reads its column with `rmaxnorm`, a reduction with no scalar indexing.
+# iterate wrote is never read. The value form divides each entry by a real `den`, whose reciprocal
+# overflows for a subnormal `den` below `1 / floatmax`. A complex `den` of such a modulus has an
+# overflowing reciprocal too, and a complex division for each entry makes the count kernel of
+# `solve_batch!` on Metal too large to link, so the value form multiplies by the unit
+# `conj(den / r)` and divides each entry by the real `r = abs(den)`. The array form reads its column
+# with `rmaxnorm`, a reduction with no scalar indexing.
+@inline pair_quotient(v, den::Real) = map(a -> a / den, v)
+@inline function pair_quotient(v, den::Complex)
+    r = abs(den)
+    return map(a -> a / r, v * conj(den / r))
+end
 @inline function store_pair!!(p::BroydenPairs{<:Tuple}, s, Hy, den)
     k = p.count + Int32(1)
-    u = (s - Hy) * inv(den)
+    u = pair_quotient(s - Hy, den)
     all(isfinite, u) || return p, false
     return BroydenPairs(
         Base.setindex(p.u, u, Int(k)), Base.setindex(p.s, s, Int(k)), nothing, nothing, k),
@@ -1196,8 +1222,10 @@ end
 end
 
 # Whether the steps of a solve of `prob` are least-squares steps: a `LeastSquaresProblem`, and a
-# wrapper whose solve steps on one, which `reparametrized.jl` forwards. A `BroydenUpdate` refuses
-# such a problem.
+# wrapper whose solve steps on one, which `reparametrized.jl` forwards. A `BroydenUpdate`, an LU,
+# LDLT or Cholesky factor without `LevenbergMarquardt`, and a refinement refuse such a problem;
+# its state holds residual buffers of the residual length, and its solve reads the stationarity
+# test, the step start and the step kind of a least-squares problem.
 @inline least_squares_steps(prob) = prob isa LeastSquaresProblem
 
 @inline function newton_init_state(m::Newton, prob::AbstractNonlinearProblem, x, p)
@@ -1212,7 +1240,7 @@ end
         factor_eltype(m.linsolve, eltype(x)) === eltype(x) || throw(ArgumentError(
             "Newton with a BroydenUpdate needs a factor in the element type of the iterate: the pairs are formed and applied in that precision, with the solve of the factor"))
     end
-    if prob isa LeastSquaresProblem &&
+    if least_squares_steps(prob) &&
        m.linsolve isa Union{LUFactorization, LDLTFactorization, CholeskyFactorization} &&
        !(m.globalization isa LevenbergMarquardt)
         throw(ArgumentError(
@@ -1220,7 +1248,7 @@ end
     end
     # A `Refinement` drives the linear residual `J d + F` to zero, which a least-squares step with
     # more residuals than unknowns does not reach (known issue K80)
-    if prob isa LeastSquaresProblem && is_refining(m.refinement)
+    if least_squares_steps(prob) && is_refining(m.refinement)
         throw(ArgumentError("LeastSquaresProblem does not support refinement"))
     end
     check_factor_iterate(m.linsolve, x)
@@ -1228,7 +1256,7 @@ end
         check_lm_iterate(m.globalization, m.linsolve, prob, x)
     Fx = if x isa Union{StaticArray, Number}
         nothing
-    elseif prob isa LeastSquaresProblem
+    elseif least_squares_steps(prob)
         m_rows = output_length(prob, length(x))
         check_regularization(m, m_rows, length(x))
         check_lsq_factor_eltype(m, m_rows, x)
@@ -1243,7 +1271,7 @@ end
     diag = NewtonDiagnostics(R)
     mixed = factor_eltype(m.linsolve, eltype(x)) !== eltype(x)
     if Fx === nothing
-        if prob isa LeastSquaresProblem
+        if least_squares_steps(prob)
             Fx0 = primal_residual!!(nothing, prob, x, p)
             check_static_residual_length(prob, Fx0, x)
             check_regularization(m, length(Fx0), length(x))
@@ -1265,7 +1293,7 @@ end
                 nothing
         zero_promoted_factors!(fac_T)
         refbuf = init_refinement(m.refinement, x)
-        kept = prob isa LeastSquaresProblem ? (buffer(x), buffer(Fx)) : (nothing, nothing)
+        kept = least_squares_steps(prob) ? (buffer(x), buffer(Fx)) : (nothing, nothing)
         return NewtonState(
             jacprep, jvpprep, Fx, buffer(x), fac, init_newton_J(m, fac, fac_T, x, Fx),
             init_globalization(m.globalization, m.linsolve, x, Fx), rule, merit, R(NaN),
@@ -1465,17 +1493,17 @@ end
     end
 end
 
+# A least-squares step (`least_squares_steps`) solves `J d = -F` in the least-squares sense only,
+# so the line search measures its slope.
 @inline function newton_stepkind(
-        ::AbstractNonlinearProblem, m::Newton, ::Type{T}, fresh::Bool) where {T}
+        prob::AbstractNonlinearProblem, m::Newton, ::Type{T}, fresh::Bool) where {T}
+    least_squares_steps(prob) && return MeasuredSlope()
     return newton_stepkind(m, T, fresh)
 end
-@inline function newton_stepkind(::AbstractNonlinearProblem, m::Newton, ::Type{T},
+@inline function newton_stepkind(prob::AbstractNonlinearProblem, m::Newton, ::Type{T},
         fresh::Bool, in_working_T::Bool) where {T}
+    least_squares_steps(prob) && return MeasuredSlope()
     return newton_stepkind(m, T, fresh, in_working_T)
-end
-@inline function newton_stepkind(::LeastSquaresProblem, m::Newton, ::Type{T},
-        fresh::Bool, in_working_T::Bool = false) where {T}
-    return MeasuredSlope()
 end
 
 # `‖Fx‖` with no extra host/device reduction over `Fx` where the state holds it: from the
@@ -1870,7 +1898,7 @@ end
         return MixedNewton(
             map!!(-, state.d, d₀), Jreg, st, zero(R), true, exact_solve(fac_T), true, failures)
     end
-    lin_rel = prob isa LeastSquaresProblem && length(Fx) > length(x) ? zero(R) :
+    lin_rel = least_squares_steps(prob) && length(Fx) > length(x) ? zero(R) :
               linear_residual_ratio(state, Jreg, Fx, d, fnorm_old)
     return MixedNewton(
         d, Jreg, with_diag(stored_factor(state, fac, false, store), diag), lin_rel,
@@ -2006,16 +2034,20 @@ end
         # counts one step-rule failure. A reused factor can also give a direction that does not
         # descend: a line search along it that fails without a step is retried once, in the same
         # step, from a fresh factor, and from the same residual and merit. The pairs of a
-        # `BroydenUpdate` act on the direction of the factor.
+        # `BroydenUpdate` act on the direction of the factor, and a direction that they leave not
+        # finite is retried from a fresh factor in the same way, before a globalization reads it.
         d, ref_failed = newton_direction(m, state, prob, x, Fx, p, state.fac, nothing)
         if ref_failed
             failures = one(Int32)
         else
             d = apply_pairs!!(state.pairs, d)
-            x₊, F₊, info, merit = newton_line(m, state, prob, x, Fx, p, state.fac, d, false)
-            (info.code == LINESEARCH_FAILED && iszero(info.stepnorm)) ||
-                return reuse_result(
-                    state, state.fac, state.diag, x₊, F₊, info, merit, age₊, true, x, Fx)
+            if paired_direction_finite(state.pairs, d)
+                x₊, F₊, info, merit = newton_line(
+                    m, state, prob, x, Fx, p, state.fac, d, false)
+                (info.code == LINESEARCH_FAILED && iszero(info.stepnorm)) ||
+                    return reuse_result(
+                        state, state.fac, state.diag, x₊, F₊, info, merit, age₊, true, x, Fx)
+            end
         end
     end
     # a fresh factor starts with no pairs

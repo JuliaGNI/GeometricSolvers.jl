@@ -699,6 +699,40 @@ elapse!(c::FakeClock, t) = (c.ns += round(UInt64, t * 1e9); nothing)
               occursin("FAIL stage.csv: $(chop(cell)): fnorm_inf -0.0125f0", out)
     end
 
+    @testset "the verifier checks the method label of a Broyden-update cell" begin
+        # A cell of broyden_update.csv given the label of another method in a copy of the
+        # results, in each column; the output and exit code of verify.jl on that copy.
+        function verify_label(column, label, wrong)
+            mktempdir() do dir
+                for f in readdir(joinpath(@__DIR__, "results"))
+                    cp(joinpath(@__DIR__, "results", f), joinpath(dir, f))
+                end
+                path = joinpath(dir, "broyden_update.csv")
+                ls = readlines(path)
+                cell = "standard,1,u0,Float32,$column,GeometricSolvers,ran,"
+                i = only(findall(l -> startswith(l, cell), ls))
+                @test startswith(ls[i], cell * label * ",")
+                ls[i] = replace(ls[i], cell * label * "," => cell * wrong * ",")
+                write(path, join(ls, "\n") * "\n")
+                cmd = `$(Base.julia_cmd()) --startup-file=no $(joinpath(@__DIR__, "verify.jl")) $dir`
+                out = IOBuffer()
+                p = run(pipeline(ignorestatus(cmd); stdout = out, stderr = out))
+                return String(take!(out)), p
+            end
+        end
+        for (column, label, wrong) in (
+            ("Broyden", "Broyden", "SimpleBroyden"),
+            ("Newton reuse 3 Broyden Backtracking LU",
+            "Newton(3)+Backtracking+LUFactorization+BroydenUpdate(2)",
+            "Newton(3)+Backtracking+LUFactorization"))
+            out, p = verify_label(column, label, wrong)
+            @test p.termsignal == 0 && p.exitcode == 1 &&
+                  occursin(
+                      "FAIL broyden_update.csv: cell standard,1,u0,Float32,$column: method $wrong, not $label",
+                      out)
+        end
+    end
+
     @testset "profile: the ratio to the smallest metric, a failure is Inf" begin
         t = [1.0 2.0 Inf; 4.0 2.0 8.0; Inf Inf Inf]
         r = profile_ratios(t)

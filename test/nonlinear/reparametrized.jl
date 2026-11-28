@@ -248,6 +248,173 @@ end
     end
 end
 
+@testset "a chart around a LeastSquaresProblem refuses an LU, LDLT or Cholesky factor and a refinement ($T)" for T in REAL_ELTYPES
+    # the chart solve steps on the inner problem, so it refuses what the inner problem refuses,
+    # on the R1 and the R3 path; a QR factor builds the state of both
+    chart(y, p) = y
+    chart!(x, y, p) = (x .= y; nothing)
+    rect = GS.LeastSquaresProblem((x, p) -> SVector(x[1] - 1, x[1] + 1), nothing, 2)
+    rect! = GS.LeastSquaresProblem((y, x, p) -> (y .= [x[1] - 1, x[1] + 1]; nothing), nothing, 2)
+    cases = ((rect, Reparametrized(rect, chart), SVector{1, T}(3)),
+        (rect!, Reparametrized(rect!, chart!), T[3]))
+    for (lsq, rep, y0) in cases
+        for F in (LUFactorization, LDLTFactorization, GS.CholeskyFactorization)
+            phrase = Regex("^ArgumentError: LeastSquaresProblem does not support $(nameof(F))")
+            m = Newton(; linsolve = F())
+            @test_throws phrase GS.init_state(m, lsq, y0, nothing)
+            @test_throws phrase GS.init_state(m, rep, y0, nothing)
+        end
+        m_ref = Newton(; linsolve = GS.QRFactorization(), refinement = GS.Refinement())
+        refused = r"^ArgumentError: LeastSquaresProblem does not support refinement"
+        @test_throws refused GS.init_state(m_ref, lsq, y0, nothing)
+        @test_throws refused GS.init_state(m_ref, rep, y0, nothing)
+        m_qr = Newton(; linsolve = GS.QRFactorization())
+        @test GS.init_state(m_qr, rep, y0, nothing) !== nothing
+    end
+end
+
+@testset "a chart around a LeastSquaresProblem solves as the inner problem ($T)" for T in REAL_ELTYPES
+    # The identity chart solves the inner problem in its own coordinates, so each solve through it
+    # returns the code, the iteration count and the stationarity flag of the bare solve, and its
+    # iterate within 8 eps, on the R1 (`SVector`) and the R3 (`Vector`) path: for a residual that
+    # does not vanish at its minimum, a start point of a step that the solve returns, a refresh of
+    # the diagnostics under reuse, and a factor in a higher precision than the iterate.
+    chart(y, p) = y
+    chart!(x, y, p) = (x .= y; nothing)
+    function same_solve(prob, y0, m)
+        xb, sb = solve(prob, y0, m)
+        rep = Reparametrized(prob, y0 isa SVector ? chart : chart!)
+        xr, sr = solve(rep, copy(y0), m)
+        R = real(eltype(y0))
+        @test sb.code === SUCCESS
+        @test sr.code === sb.code
+        @test sr.iterations == sb.iterations
+        @test sr.stationary === sb.stationary
+        @test sr.promoted === sb.promoted
+        @test sr.step_failures == sb.step_failures
+        @test isapprox(Vector(xr), Vector(xb); rtol = 8 * eps(R), atol = 8 * eps(R))
+        @test xr != y0
+        return sb
+    end
+    qrf = GS.QRFactorization()
+
+    # r(x) = (x - 1, x + 1), minimum 0 with ‖r‖² = 2; the chart raised a DimensionMismatch in R3,
+    # and returned MAXITERS after 100 iterations in R1, where the bare solve stops after 2 on the
+    # stationarity test
+    rect = GS.LeastSquaresProblem((x, p) -> SVector(x[1] - 1, x[1] + 1), nothing, 2)
+    rect! = GS.LeastSquaresProblem(
+        (r, x, p) -> (r[1] = x[1] - 1; r[2] = x[1] + 1; nothing), nothing, 2)
+    for m in (Newton(; linsolve = qrf), GS.GaussNewton(; linsolve = GS.SVDFactorization()),
+        GS.GaussNewton(; globalization = Backtracking()), GS.GaussNewton(; reuse = 3))
+        for (prob, y0) in ((rect, SVector{1, T}(3)), (rect!, T[3]))
+            sb = same_solve(prob, y0, m)
+            @test sb.stationary
+        end
+    end
+
+    # r(t) = (c exp(L(t)), 1), L(t) = t + 6 (3t² − 2t³), from t = 1: only t = 0 passes the
+    # stationarity test, and the step from it to t = −1 does not lower ‖r‖, so the solve returns
+    # t = 0, after one step, and under reuse = 2 after the second, which reused the factor
+    c = Options(T).g_tol / 10
+    L(t) = t + 6 * (3 * t^2 - 2 * t^3)
+    dL(t) = 1 + 36 * t * (1 - t)
+    r1(t) = c * exp(L(t))
+    start_s = GS.LeastSquaresProblem((x, p) -> SVector(r1(x[1]), one(T)),
+        (x, p) -> SMatrix{2, 1, T, 2}(r1(x[1]) * dL(x[1]), zero(T)))
+    start_d = GS.LeastSquaresProblem(
+        (r, x, p) -> (r[1] = r1(x[1]); r[2] = one(T); r),
+        (J, x, p) -> (J[1, 1] = r1(x[1]) * dL(x[1]); J[2, 1] = zero(T); J), 2)
+    for (m, iterations) in ((GS.GaussNewton(), 1), (GS.GaussNewton(; reuse = 2), 2))
+        for (prob, y0) in ((start_s, SVector{1, T}(1)), (start_d, T[1]))
+            sb = same_solve(prob, y0, m)
+            @test sb.iterations == iterations
+            @test sb.stationary
+        end
+    end
+
+    # r(t) = (10⁻⁹ + 10⁻¹² t + 10⁻³ t², 1) from t = 0: the start reads stationary and the first
+    # step goes to t ≈ −1000, where the refreshed reading is not, so the solve goes on along the
+    # factor that the refresh stores
+    f_s(t) = T(1e-9) + T(1e-12) * t + T(1e-3) * t^2
+    df_s(t) = T(1e-12) + T(2e-3) * t
+    refresh_s = GS.LeastSquaresProblem((x, p) -> SVector(f_s(x[1]), one(T)),
+        (x, p) -> SMatrix{2, 1, T, 2}(df_s(x[1]), zero(T)))
+    refresh_d = GS.LeastSquaresProblem(
+        (r, x, p) -> (r[1] = f_s(x[1]); r[2] = one(T); r),
+        (J, x, p) -> (J[1, 1] = df_s(x[1]); J[2, 1] = zero(T); J), 2)
+    for reuse in (2, 3), (prob, y0) in ((refresh_s, SVector{1, T}(0)), (refresh_d, T[0]))
+
+        same_solve(prob, y0, GS.GaussNewton(; reuse))
+    end
+
+    # a factor in a higher precision than a Float32 iterate on m = 3 > n = 2 residuals, whose
+    # linear residual at the least-squares point is no stall: no promotion, no step failure
+    if T === Float32
+        hp_s = GS.LeastSquaresProblem((x, p) -> SVector(x[1] - 1, x[2] - 2, x[1] + x[2]))
+        hp_d = GS.LeastSquaresProblem(
+            (r, x, p) -> (r[1] = x[1] - 1; r[2] = x[2] - 2; r[3] = x[1] + x[2]; r), 3)
+        for glob in (Static(), Backtracking()),
+            (prob, y0) in ((hp_s, SVector{2, T}(0, 0)), (hp_d, T[0, 0]))
+
+            sb = same_solve(prob,
+                y0,
+                GS.GaussNewton(; linsolve = GS.QRFactorization(Float64),
+                    globalization = glob))
+            @test sb.promoted === false
+            @test sb.step_failures == 0
+        end
+    end
+
+    # `init` and `solve!` through the chart take the steps of the bare solve, on R1 and R3:
+    # r(x) = (x² − 5, x − 1) from 3, along a fresh factor and along a factor reused for 3 steps,
+    # which can end `STALLED` near the stationary point (K152); R1 raised a `MethodError` at the
+    # assignment of the state
+    r_sq(t) = t^2 - 5
+    sq_s = GS.LeastSquaresProblem((x, p) -> SVector(r_sq(x[1]), x[1] - 1),
+        (x, p) -> SMatrix{2, 1, T, 2}(2 * x[1], one(T)))
+    sq_d = GS.LeastSquaresProblem(
+        (r, x, p) -> (r[1] = r_sq(x[1]); r[2] = x[1] - 1; r),
+        (J, x, p) -> (J[1, 1] = 2 * x[1]; J[2, 1] = one(T); J), 2)
+    for reuse in (1, 3),
+        (prob, y0, g) in ((sq_s, SVector{1, T}(3), chart), (sq_d, T[3], chart!))
+
+        m = Newton(; linsolve = qrf, reuse)
+        xb, sb = solve(prob, copy(y0), m)
+        solver = init(Reparametrized(prob, g), copy(y0), m)
+        xr, sr = solve!(solver, copy(y0))
+        R = real(T)
+        @test sr.code === sb.code
+        @test sr.iterations == sb.iterations
+        @test isapprox(Vector(xr), Vector(xb); rtol = 8 * eps(R), atol = 8 * eps(R))
+        @test xr != y0
+    end
+
+    # the chart refuses what the inner problem refuses on m > n residuals, with the same message
+    regularized = Newton(; linsolve = qrf, regularization = T(1) / 10)
+    square_only = r"^ArgumentError: Newton diagonal regularization requires a square Jacobian"
+    for (prob, y0, g) in ((rect, SVector{1, T}(3), chart), (rect!, T[3], chart!))
+        @test_throws square_only GS.init_state(regularized, prob, y0, nothing)
+        @test_throws square_only GS.init_state(regularized, Reparametrized(prob, g), y0, nothing)
+    end
+    short = GS.LeastSquaresProblem((x, p) -> SVector(x[1] - 1, x[1] + 1), nothing, 3)
+    length_phrase = r"^DimensionMismatch: LeastSquaresProblem: residual length 2 does not match output_length 3"
+    m_qr = Newton(; linsolve = qrf)
+    @test_throws length_phrase GS.init_state(m_qr, short, SVector{1, T}(3), nothing)
+    @test_throws length_phrase GS.init_state(
+        m_qr, Reparametrized(short, chart), SVector{1, T}(3), nothing)
+
+    # the line search measures the slope of a least-squares step through the chart, and takes the
+    # exact slope of a Newton step of a square inner problem through it
+    inner_ls = GS._InnerReparametrized(Reparametrized(rect, chart), nothing)
+    inner_sq = GS._InnerReparametrized(
+        Reparametrized(NonlinearProblem((x, p) -> SVector(x[1]^2 - 4)), chart), nothing)
+    for args in ((m_qr, T, true), (m_qr, T, true, false))
+        @test GS.newton_stepkind(inner_ls, args...) === GS.MeasuredSlope()
+        @test GS.newton_stepkind(rect, args...) === GS.MeasuredSlope()
+        @test GS.newton_stepkind(inner_sq, Newton(), args[2:end]...) === GS.ExactStep()
+    end
+end
+
 @testset "Polar map root equivalence in R1 and R3 ($T)" for T in REAL_ELTYPES
     allowscalar(false)
     tol = T === Float64 ? 8 * eps(T) : 32 * eps(T)

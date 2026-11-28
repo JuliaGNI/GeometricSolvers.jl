@@ -454,15 +454,17 @@ end
     return Complex(D_out(re_in, p_out), D_out(im_in))
 end
 
-# The buffer of the inner Jacobian `∂F/∂x`. A user `J` writes the storage of the inner problem's
-# `jacobian_prototype`, such as the `nonzeros` of a `SparseMatrixCSC`, so the buffer takes that
-# storage where both are given. An automatic-differentiation Jacobian fills a dense buffer.
-@inline function _inner_jac_buffer(::AbstractNonlinearProblem, y, ::Type{T}, n::Int) where {T}
-    return similar(y, T, n, n)
+# The buffer of the inner Jacobian `∂F/∂x`, of `m` rows. A user `J` writes the storage of the inner
+# problem's `jacobian_prototype`, such as the `nonzeros` of a `SparseMatrixCSC`, so the buffer takes
+# that storage where both are given. An automatic-differentiation Jacobian fills a dense buffer.
+@inline function _inner_jac_buffer(
+        ::AbstractNonlinearProblem, y, ::Type{T}, m::Int, n::Int) where {T}
+    return similar(y, T, m, n)
 end
-@inline function _inner_jac_buffer(prob::NonlinearProblem, y, ::Type{T}, n::Int) where {T}
+@inline function _inner_jac_buffer(
+        prob::NonlinearProblem, y, ::Type{T}, m::Int, n::Int) where {T}
     P = prob.jacobian_prototype
-    return P === nothing || prob.J === nothing ? similar(y, T, n, n) : similar(P, T)
+    return P === nothing || prob.J === nothing ? similar(y, T, m, n) : similar(P, T)
 end
 
 @inline function _prepare_inner_r3(backend, prob::NonlinearProblem, Fx_buf, x_buf, p)
@@ -480,17 +482,19 @@ function _prepare_ad_reparam_r3(
     check_iterate_shape(y)
     _check_chart_indices(reparam.prob, y)
     n = length(y)
+    # the rows of the inner residual: `m ≥ n` for a `LeastSquaresProblem`, `n` otherwise
+    m = something(factor_rows(reparam.prob, y), n)
     T = eltype(y)
     R = real(T)
     b = backend isa AutoForwardDiff ? backend : AutoForwardDiff()
     N = chunk_size(b, n)
     x_buf = similar(y, T, n)
-    Fx_buf = similar(y, T, n)
+    Fx_buf = similar(y, T, m)
     v_work = similar(y, T, n)
     G_buf = similar(y, T, n, n)
-    Jx_buf = _inner_jac_buffer(reparam.prob, y, T, n)
+    Jx_buf = _inner_jac_buffer(reparam.prob, y, T, m, n)
     W_mat = similar(y, T, n, n)
-    J_jvp = similar(y, T, n, n)
+    J_jvp = similar(y, T, m, n)
     idx = similar(y, Int, n)
     copyto!(idx, collect(1:n))
     reparam.g(x_buf, y, p)
@@ -708,13 +712,17 @@ struct _InnerReparametrized{RP <: Reparametrized, WS} <: AbstractNonlinearProble
     ws::WS
 end
 
-# The rate test of the chart solve reads the steps that it reads for the inner problem, so a
-# least-squares inner problem keeps its guard on steps along a reused factor.
-@inline rate_test_step(ip::_InnerReparametrized, state) = rate_test_step(ip.reparam.prob, state)
-
-# The chart solve of a least-squares inner problem takes least-squares steps, so a `Newton` with a
-# `BroydenUpdate` refuses it as it refuses the inner problem.
+# The chart solve of a least-squares inner problem takes least-squares steps, so it refuses what
+# the inner problem refuses, and its state, its rate test, its stationarity test, its step start
+# and its step kind are those of the inner problem. The residual `F(g(y, p), p)` of a chart that
+# is not covariant has the length of the inner residual, so the residual length and the rows of
+# the factor are those of the inner problem.
 @inline least_squares_steps(ip::_InnerReparametrized) = least_squares_steps(ip.reparam.prob)
+@inline output_length(ip::_InnerReparametrized, n::Int) = output_length(ip.reparam.prob, n)
+@inline factor_rows(ip::_InnerReparametrized, y) = factor_rows(ip.reparam.prob, y)
+@inline function check_static_residual_length(ip::_InnerReparametrized, Fy, y)
+    return check_static_residual_length(ip.reparam.prob, Fy, y)
+end
 
 @inline function prepare_ad(
         ::AutoForwardDiff, iprob::_InnerReparametrized, r::AbstractArray, y::AbstractArray, p)
