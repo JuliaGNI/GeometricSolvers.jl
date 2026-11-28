@@ -1370,8 +1370,9 @@ which closes `K94` in `KNOWN_ISSUES.md`.
   with its second pass `2j + 2` reductions at inner iteration `j`, one of them the norm of
   `w = J M⁻¹ v_j` before the projections, because a stored column has unit norm only to the
   round-off of `TB`. Where the cycle would go on (the Givens estimate misses the tolerance,
-  `j < restart` and the iteration cap is not reached), a remainder `h_{j+1,j} < 2e-3 eps(TB) ‖w‖`
-  is a breakdown, and the cycle ends on its true residual and restarts from it. On the Krylov space
+  `j < min(restart, n)` and the iteration cap is not reached), a remainder
+  `h_{j+1,j} < 2e-3 eps(TB) ‖w‖` is a breakdown. Unless `J` is singular on the Krylov space (see
+  below), the cycle ends on its true residual and restarts from it. On the Krylov space
   of `J = c I` and a constant `b`, each stored column is parallel to its vector and has unit norm
   only to the round-off of `TB`, so the remainder lies along the stored basis; the test catches it,
   and the CGS2 cycle on a `Float16` basis on `Float64` with `maxiter = restart = 20` and
