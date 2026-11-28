@@ -472,19 +472,39 @@ which closes `K94` in `KNOWN_ISSUES.md`.
   `StaticVector` iterate) of the pair divides each entry of `s - H y` by a real `sᴴ H y`, in
   place of multiplying by its reciprocal: a subnormal `sᴴ H y` below `1 / floatmax`, whose
   reciprocal overflows, gave a `u` that is not finite, so a valid pair was refused and the next
-  step factorised afresh; a complex `sᴴ H y` keeps the single reciprocal, for the size of the Metal
-  kernel, so one with a modulus below `1 / floatmax` still refuses the pair (K168). A step along a
+  step factorised afresh; a complex `sᴴ H y` stores its pair too, as `pair_quotient` takes
+  `r = abs(sᴴ H y)` and divides each entry of `v * conj(sᴴ H y / r)` by the real `r`, because a
+  complex division of each entry makes the count kernel of `solve_batch!` on Metal too large to
+  link, so one with a modulus below `1 / floatmax` no longer refuses the pair (on `main` it was
+  refused, like the real one, because both multiplied by the reciprocal;
+  `test/devices/metal_nonlinear.jl` passes 2700/2700 on the Apple GPU). A step along a
   reused factor whose direction the Broyden pairs leave not finite is retried in the same step
   from a fresh factor, as a line search along a reused factor that fails without a step already
   is; `Static()` returned `NONFINITE` there and the solve stopped. A residual that is not finite
   at the trial point along a finite direction is not retried, and still ends the step with
   `NONFINITE`. The refusals of an LU, LDLT or Cholesky factor (without `LevenbergMarquardt`) and
   of a refinement for a `LeastSquaresProblem` also act on a `Reparametrized` around a
-  `LeastSquaresProblem`, since they test `least_squares_steps(prob)` (K161). `benchmark/verify.jl`
-  checks the method label of each cell of `broyden_update.csv` against the expected label of its
-  column, where a mislabelled row passed; `benchmark/selftest.jl` has a testset for it.
-  `benchmark/results/broyden_update.csv` and the reference table of the standard test set do not
-  change.
+  `LeastSquaresProblem`, since they test `least_squares_steps(prob)` (K161). Every place of the
+  solve that tested `LeastSquaresProblem` now reads `least_squares_steps(prob)`, which the chart
+  solve forwards to its inner problem, so a `Reparametrized` around a `LeastSquaresProblem` takes
+  the steps of the inner problem: the residual and step-start buffers of the `Newton` state and
+  its static residual-length check and regularization refusal, the rows of the factor and of the
+  R3 chart's own residual and Jacobian buffers, the stationarity test, the return of a step's
+  start point, the refresh of the diagnostics, the step kind that the line search reads, the rate
+  test, and the linear residual of a mixed-precision step. On `main`, an R3 solve of such a chart
+  with more residuals than unknowns raised a `DimensionMismatch`; an R1 solve whose residual does
+  not vanish at its minimum returned `MAXITERS` after 100 iterations where the bare problem
+  returns `SUCCESS` after 2; and `solve!` on a static `ReparametrizedSolver` of a
+  `LeastSquaresProblem` raised a `MethodError` (K153). Now each solve through the identity chart
+  returns the code, the iteration count, the stationarity flag, the promotion flag and the
+  step-failure count of the bare solve, and its iterate within 8 eps, on R1 and R3
+  (`test/nonlinear/reparametrized.jl`). Two limits stay: a `Number` chart iterate of a
+  `LeastSquaresProblem` raises a `MethodError` in the chart Jacobian (K169), and a covariant
+  chart (`covariant = true`) of a `LeastSquaresProblem` with more residuals than unknowns raises
+  a `DimensionMismatch` (K170). `benchmark/verify.jl` checks the method label of each cell of
+  `broyden_update.csv` against the expected label of its column, where a mislabelled row passed;
+  `benchmark/selftest.jl` has a testset for it. `benchmark/results/broyden_update.csv` and the
+  reference table of the standard test set do not change.
 
 - **The README describes the package and gives five examples.** It states the three regimes and
   how the storage of the initial iterate selects one, the matrix-free regime, the families of

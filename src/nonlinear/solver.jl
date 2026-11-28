@@ -79,9 +79,10 @@ end
 # reads every step. On a least-squares problem it reads no step along a reused factor: such steps
 # contract onto the fixed point of the frozen Gauss–Newton map, where `J₀ᵀ F(x) = 0` for the
 # Jacobian `J₀` of the factor, and not onto a stationary point of `‖F‖²`, so the stationarity, the
-# step or the residual test decides there.
-@inline rate_test_step(::AbstractNonlinearProblem, state) = true
-@inline rate_test_step(::LeastSquaresProblem, state) = !reused_step(state)
+# step or the residual test decides there. `least_squares_steps` tells the two apart.
+@inline function rate_test_step(prob::AbstractNonlinearProblem, state)
+    return !(least_squares_steps(prob) && reused_step(state))
+end
 
 # The statuses that `solve!!` closes a solve with: the code, the counts and the norms of `status`
 # and its rate, and whether the solve converged by the stationarity or the rate test.
@@ -145,12 +146,12 @@ end
     return converged_status(state, prob, x, with_fnorm(raw, rmaxnorm(Fx)))
 end
 
+# Whether the stationarity test stops a solve of `prob`: only on least-squares steps
+# (`least_squares_steps`), whose residual need not vanish at the solution.
 @inline function stationary_converged(
-        ::AbstractNonlinearProblem, ::Options{R}, state, ::SolverStatus{R}) where {R}
-    return false
-end
-@inline function stationary_converged(
-        ::LeastSquaresProblem, options::Options{R}, state, status::SolverStatus{R}) where {R}
+        prob::AbstractNonlinearProblem, options::Options{R}, state,
+        status::SolverStatus{R}) where {R}
+    least_squares_steps(prob) || return false
     status.iterations >= options.min_iterations || return false
     jnorm = state_jnorm(state)
     grad = state_gradratio(state)
@@ -158,17 +159,17 @@ end
 end
 
 # The slots that `solve!!` copies the start point of each step and its residual into, so that it
-# can return that point after the step: two buffers for an array iterate of a
-# `LeastSquaresProblem`, and `nothing` where `copy!!` keeps the value itself.
+# can return that point after the step: two buffers for an array iterate on least-squares steps,
+# and `nothing` where `copy!!` keeps the value itself.
 @inline step_start_buffers(state) = (nothing, nothing)
 
 # Whether `solve!!` returns the start point `x_k` of the step that `state₊` returned, with the
 # status `status_k` of `x_k`, once the stationarity test re-measured at the step's end, whose
-# status is `status₊`, has failed: on a `LeastSquaresProblem`, where `x_k` is no start point of
-# the solve, the step does not lower `‖F‖` (`status₊.fnorm ≥ status_k.fnorm`), and the
-# diagnostics of `state₊` pass the stationarity test with `status_k`. A step that lowers `‖F‖`
-# shows that `x_k` is no minimum, such as a saddle of `‖F‖²` that the Gauss–Newton model reads as
-# a minimum, so the solve goes on from its end. For a step that factorises at `x_k`, those
+# status is `status₊`, has failed: on least-squares steps (`least_squares_steps`), where `x_k` is
+# no start point of the solve, the step does not lower `‖F‖` (`status₊.fnorm ≥ status_k.fnorm`),
+# and the diagnostics of `state₊` pass the stationarity test with `status_k`. A step that lowers
+# `‖F‖` shows that `x_k` is no minimum, such as a saddle of `‖F‖²` that the Gauss–Newton model
+# reads as a minimum, so the solve goes on from its end. For a step that factorises at `x_k`, those
 # are the diagnostics of that factorisation. A step along a reused factor carries the diagnostics
 # that the state held at `x_k`, and `solve!!` has tested those with `status_k` after the step
 # before and gone on, so they fail here; a state that reports no diagnostics reads `NaN`, which
@@ -176,13 +177,9 @@ end
 # array `x_k` is the iterate itself, which the step overwrites. So every other problem returns
 # `false`, also one whose `stationary_converged` can pass, such as a `VariableProjection`.
 @inline function keeps_step_start(
-        ::AbstractNonlinearProblem, ::Options{R}, state₊, ::SolverStatus{R},
-        ::SolverStatus{R}) where {R}
-    return false
-end
-@inline function keeps_step_start(
-        prob::LeastSquaresProblem, options::Options{R}, state₊,
+        prob::AbstractNonlinearProblem, options::Options{R}, state₊,
         status_k::SolverStatus{R}, status₊::SolverStatus{R}) where {R}
+    least_squares_steps(prob) || return false
     status_k.iterations >= one(Int32) || return false
     status₊.fnorm >= status_k.fnorm || return false
     return stationary_converged(prob, options, state₊, status_k)
