@@ -140,16 +140,45 @@ const KA_QR_WORKGROUP = 64
     end
 end
 
+# The exponent `e` of `2^e ≤ a < 2^(e + 1)` for a finite nonzero `a ≥ 0`, read from the bits so that
+# a device that flushes subnormals to zero reads a subnormal `a` as the host does; 0 for a zero or
+# non-finite `a`, and for a type that is no `IEEEFloat`.
+@inline function ka_qr_column_exponent(a::R) where {R <: Base.IEEEFloat}
+    u = abs_bits(a)
+    return isfinite(a) && !iszero(u) ? bits_exponent(R, u) : 0
+end
+@inline ka_qr_column_exponent(a) = 0
+
 # Apply `I − V Tᴴ Vᴴ` of the panel `k₀:k₀+nb-1` to column `k₀ + nb + g - 1` of `A`, rows `k₀:m`,
-# with workgroup `g`: `w = Vᴴ c`, `y = Tᴴ w` and `c ← c − V y`.
+# with workgroup `g`: `w = Vᴴ c`, `y = Tᴴ w` and `c ← c − V y`. The column is taken as `2^-e c`
+# first, `2^e` the power of two of its largest real or imaginary part in rows `k₀:m`, and the
+# result is scaled back by `2^e`: `w` and `y` then stay far below `floatmax` for a column whose
+# norm is close to it. A power of two scales exactly, unless an entry leaves the range of the
+# floating-point numbers.
 @kernel function ka_qr_trailing_kernel!(A, @Const(Tw), k₀::Int, nb::Int, m::Int,
         ::Val{G}, ::Val{B}) where {G, B}
     tid = @index(Local, Linear)
     g = @index(Group, Linear)
     F = eltype(A)
+    R = real(F)
     jc = k₀ + nb + g - 1
     l_w = @localmem eltype(A) (B,)
     l_y = @localmem eltype(A) (B,)
+    a = zero(R)
+    i = k₀ + tid - 1
+    @inbounds while i <= m
+        z = A[i, jc]
+        a = max(a, abs(real(z)), abs(imag(z)))
+        i += G
+    end
+    amax = @groupreduce(max, a, zero(R))
+    e = ka_qr_column_exponent(amax)
+    i = k₀ + tid - 1
+    @inbounds while i <= m
+        A[i, jc] = ldexp2(A[i, jc], -e)
+        i += G
+    end
+    @synchronize()
     for l in 1:nb
         cl = k₀ + l - 1
         p = zero(F)
@@ -179,7 +208,7 @@ end
             cl = k₀ + l - 1
             acc += (i == cl ? l_y[l] : A[i, cl] * l_y[l])
         end
-        A[i, jc] -= acc
+        A[i, jc] = ldexp2(A[i, jc] - acc, e)
         i += G
     end
 end
@@ -245,15 +274,16 @@ end
 # The blocked QR of the `m × n` matrix `A`, `m ≥ n`, in place, with `τ` of length `n`, `Tw` the
 # `KA_QR_BLOCK × KA_QR_BLOCK` buffer of the triangular factor of a panel, and the status buffer;
 # returns the index of the first zero diagonal entry of `R`, or 0. The kernels are built on
-# `backend`, which the four-argument method takes from `A`. A buffer of `T` of another size is
-# refused before the first write.
+# `backend`, which the four-argument method takes from `A`; the five-argument method is the seam
+# of the test that counts the launches. A buffer of `T` of another size is refused before the first
+# write, and one of another element type than `A` raises a `MethodError`.
 function ka_qr!(A::AbstractGPUArray, τ::AbstractVector, Tw::AbstractMatrix,
         status::AbstractVector{Int32})
     return ka_qr!(get_backend(A), A, τ, Tw, status)
 end
 
-function ka_qr!(backend, A::AbstractGPUArray, τ::AbstractVector, Tw::AbstractMatrix,
-        status::AbstractVector{Int32})
+function ka_qr!(backend, A::AbstractGPUArray{F}, τ::AbstractVector, Tw::AbstractMatrix{F},
+        status::AbstractVector{Int32}) where {F}
     size(Tw) == (KA_QR_BLOCK, KA_QR_BLOCK) ||
         throw(DimensionMismatch("the buffer of T is not KA_QR_BLOCK × KA_QR_BLOCK"))
     m, n = size(A, 1), size(A, 2)

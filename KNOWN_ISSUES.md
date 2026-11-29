@@ -522,7 +522,7 @@
   of a `LeastSquaresProblem` with `QRFactorization(Float32)` and a `Float64` iterate calls this
   `backsolve!` on the `m × n` factor with the length-`m` right-hand side
   (`src/linear/mixed.jl:19`). The same-type solve goes to the own-kernel `backsolve_shifted!`
-  (`src/linear/ka/qr.jl:308`), which throws no error but, for complex `T`, gives a wrong
+  (`src/linear/ka/qr.jl:338`), which throws no error but, for complex `T`, gives a wrong
   solution: the cuSOLVER `geqrf!` factor has the LAPACK `τ` (H = I − τ v vᴴ), and the own
   `qadj` kernel applies I − τ v vᴴ as Hᴴ, which holds for the LAPACK factor only with
   `conj.(τ)`. A host `LAPACK.geqrf!` factor solved with `ka_qr_backsolve!` on a `JLArray` fails
@@ -905,7 +905,7 @@
 
 ### K120 · The own KA QR solve does not check the length of the vector against the rows of the factor
 
-- **location:** `src/linear/ka/qr.jl:288-301` (`ka_qr_backsolve!`), `:308-318`
+- **location:** `src/linear/ka/qr.jl:318-331` (`ka_qr_backsolve!`), `:338-348`
   (`backsolve_shifted!` of `DeviceQR`)
 - **evidence:** `ka_qr_backsolve!` takes `m, n = size(A)` and its kernels write `d[1:m]` by index
   under `@inbounds`, whatever the length of `d`. A square `DeviceQR` of `[4 0; 0 9]` with
@@ -1548,3 +1548,19 @@
   OpenCL kernel cannot recurse, so any reduction that reaches it fails on POCL.
 - **kind:** defect
 - **found:** 2026-11-29, part M of the extension plan (the CPU grid of `r2_throughput.jl`)
+
+### K173 · On Metal, `ka_qr!` called on a matrix of entries near `floatmin(Float32)` reports a zero diagonal entry of `R` where the host reference reports none
+
+- **location:** `src/linear/ka/qr.jl:27` (`ka_qr_panel_kernel!`, which sets the status)
+- **evidence:** `ka_qr!` on an `MtlArray` copy of `ka_qr_matrix(Xoshiro(0x5ca1e), T, 35, 35,
+  100)` (`test/helpers/ka_qr.jl`) times `floatmin(Float32)` or `floatmin(Float32) / 4` returns
+  `info = 1`, and `ka_qr_reference!` on the host returns `info = 0`, for `T = Float32` and
+  `ComplexF32` (Apple M4 Max, Metal.jl 1.12.1, Julia 1.13.4). The Apple GPU flushes subnormals to
+  zero in its arithmetic, the class of K142; which of the zero tests of the kernel reads a
+  flushed value is not established. The critic of DK-QR round 1 loaded the unblocked
+  kernels of `origin/main` at `c3d1ad4` and the blocked kernels in one session and found the same
+  `info` from both. `factorize!!` divides a matrix whose largest entry is below 1 by `2^e` first
+  (`load_factors!`, `src/linear/dense.jl:204`), so the solver path factorises such a matrix in the
+  normal range; a direct call of `ka_qr!` does not.
+- **kind:** defect
+- **found:** 2026-11-29, the critic of DK-QR round 1 (part DK of the extension plan)

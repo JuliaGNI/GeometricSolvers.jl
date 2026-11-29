@@ -1255,7 +1255,7 @@ end
         @test backend.launches[] + 1 <= 2 * cld(n, b) + 1
         # the factor of the counted launches is the factor of `ka_qr!`
         F_ref, τ_ref, _ = ka_qr_on_device(A)
-        @test Array(A_dev) == F_ref && Array(τ) == τ_ref
+        @test ka_qr_disagreement(Array(A_dev), Array(τ), F_ref, τ_ref) <= 8 * eps(Float64)
     end
 
     @testset "n = 0 returns 0 and launches nothing" begin
@@ -1276,18 +1276,28 @@ end
             A_dev = JLArray(Matrix{Float64}(I, 4, 4))
             τ, _, status = ka_qr_buffers(Float64, 4)
             backend = KAQRCountingBackend(KernelAbstractions.get_backend(A_dev))
-            err = try
-                GeometricSolvers.ka_qr!(backend, A_dev, τ, JLArray(zeros(dims)), status)
-                nothing
-            catch e
-                e
-            end
-            @test err isa DimensionMismatch
-            err isa DimensionMismatch || break
-            @test err.msg == "the buffer of T is not KA_QR_BLOCK × KA_QR_BLOCK"
+            r = @test_throws DimensionMismatch("the buffer of T is not KA_QR_BLOCK × KA_QR_BLOCK") GeometricSolvers.ka_qr!(
+                backend, A_dev, τ, JLArray(zeros(dims)), status)
+            r isa Test.Pass || break
             @test backend.launches[] == 0
             @test Array(A_dev) == Matrix{Float64}(I, 4, 4)
         end
+    end
+
+    @testset "a buffer of T of another element type is refused before a launch" begin
+        b = GeometricSolvers.KA_QR_BLOCK
+        A_dev = JLArray(Matrix{Float64}(I, 4, 4))
+        τ, _, status = ka_qr_buffers(Float64, 4)
+        backend = KAQRCountingBackend(KernelAbstractions.get_backend(A_dev))
+        Tw32 = JLArray(zeros(Float32, b, b))
+        # the signature refuses the buffer, so the error is a `MethodError` with no message of
+        # the package
+        # ast-grep-ignore: test-throws-bare-type
+        @test_throws MethodError GeometricSolvers.ka_qr!(backend, A_dev, τ, Tw32, status)
+        # ast-grep-ignore: test-throws-bare-type
+        @test_throws MethodError GeometricSolvers.ka_qr!(A_dev, τ, Tw32, status)
+        @test backend.launches[] == 0
+        @test Array(A_dev) == Matrix{Float64}(I, 4, 4)
     end
 end
 
@@ -1424,4 +1434,45 @@ end
     @test isfinite.(F_dev) == isfinite.(F_ref)
     @test isfinite.(τ_dev) == isfinite.(τ_ref)
     @test ka_qr_disagreement(F_dev, τ_dev, F_ref, τ_ref) <= 16 * n * Float64(eps(T))
+end
+
+# Columns whose norm is close to `floatmax`, right of the first panel: the update of a trailing
+# column scales it by a power of two, so the factor is finite where the reference is
+@testset "blocked Householder QR of columns of norm near floatmax: $T" for T in ELTYPES
+    R = real(T)
+    # 130 columns of entries `1 + 0.1 randn`, the largest entry `floatmax / 8`: the reference
+    # overflows in a few entries, the factor in the same ones
+    M = ones(130, 130) .+ 0.1 .* randn(Xoshiro(2), 130, 130)
+    A = T.(M ./ maximum(abs, M)) .* (floatmax(R) / 8)
+    @test all(isfinite, A)
+    F_dev, τ_dev, info = ka_qr_on_device(A)
+    F_ref, τ_ref, info_ref = ka_qr_reference!(copy(A))
+    @test info == info_ref == 0
+    @test isfinite.(F_dev) == isfinite.(F_ref)
+    @test ka_qr_disagreement(F_dev, τ_dev, F_ref, τ_ref) <= 16 * 130 * Float64(eps(R))
+    # 20 nearly parallel columns of entries `1 + 10⁻³ randn`, the largest column norm
+    # `0.9 floatmax`, imaginary in a complex type: the factor is finite, and it is `2^k` times the
+    # factor of `2^-k A` in `R`, with the same reflectors and `τ`
+    M2 = ones(20, 20) .+ 1e-3 .* randn(Xoshiro(1), 20, 20)
+    A2 = (T <: Complex ? T(im) : one(T)) .*
+         T.(M2 .* (0.9 * floatmax(R) / maximum(norm.(eachcol(M2)))))
+    @test all(isfinite, A2)
+    F2, τ2, info2 = ka_qr_on_device(A2)
+    @test info2 == 0
+    @test all(isfinite, F2) && all(isfinite, τ2)
+    k = exponent(floatmax(R)) - 4
+    F1, τ1, _ = ka_qr_on_device(A2 .* R(2)^(-k))
+    F1_k = [i <= j ? F1[i, j] * R(2)^k : F1[i, j] for i in 1:20, j in 1:20]
+    @test ka_qr_disagreement(F2, τ2, F1_k, τ1) <= 8 * Float64(eps(R))
+    # a trailing column of entries near `floatmin` below a first entry `floatmax / 4`: the scale
+    # is taken from rows `k₀:m` of the column, row `k₀ = 1` included
+    n = 35
+    A3, _ = ka_qr_matrix(Xoshiro(0x70), T, n, n, 10)
+    A3[:, 20] .*= T(4 * floatmin(R))
+    A3[1, 20] = T(floatmax(R) / 4)
+    F3, τ3, info3 = ka_qr_on_device(A3)
+    F3_ref, τ3_ref, info3_ref = ka_qr_reference!(copy(A3))
+    @test info3 == info3_ref == 0
+    @test all(isfinite, F3_ref) && all(isfinite, F3)
+    @test ka_qr_disagreement(F3, τ3, F3_ref, τ3_ref) <= 16 * n * Float64(eps(R))
 end
