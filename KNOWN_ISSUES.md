@@ -1652,9 +1652,10 @@
   `ForwardDiff.Dual{Float32, N}` with `N ≥ 30`; with CUDA's 48 KiB of static shared memory, it
   exceeds it for `ForwardDiff.Dual{Float64, N}` with `N ≥ 22`,
   `Complex{ForwardDiff.Dual{Float64, N}}` with `N ≥ 14` and the nested
-  `Dual{Dual{Float64, 4}, 4}`, and the unblocked kernels fit for all of them. The bounds are
-  computed from the formula, whose byte count Metal's launch error reports: with `T` in workgroup
-  memory as well, `400·sizeof(F) + 128·sizeof(real(F))` bytes, `ka_qr!` of a `35 × 35`
+  `Dual{Dual{Float64, 4}, 4}`. The unblocked kernels exceed the same limits only from `N = 63`,
+  `126`, `94` and `47` in the order of these four classes, and fit for the nested `Dual`. The
+  bounds are computed from the formula, whose byte count Metal's launch error reports: with `T` in
+  workgroup memory as well, `400·sizeof(F) + 128·sizeof(real(F))` bytes, `ka_qr!` of a `35 × 35`
   `Complex{ForwardDiff.Dual{Nothing, Float32, N}}` matrix on an `MtlArray` throws
   `Threadgroup memory size (33408) exceeds the maximum threadgroup memory allowed (32768)` for
   `N = 8` and `(48256)` for `N = 12` (Apple M4 Max, Metal.jl 1.12.1, Julia 1.13.4), and the same

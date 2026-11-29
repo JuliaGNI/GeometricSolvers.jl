@@ -4,9 +4,9 @@
 # factorisation.
 #
 # The factorisation is blocked: the columns are taken in panels of `KA_QR_BLOCK` columns, the last
-# panel holding the remainder. One workgroup factorises a panel column by column, with the
-# reflector `H_k = I − τ_k v_k v_kᴴ`, `v_k[k] = 1` implicit and its other entries stored below the
-# diagonal, and builds the upper triangular `T` of the compact WY form
+# panel holding the remainder. One workgroup factorises a panel `k₀:k₁` column by column, with
+# the reflector `H_k = I − τ_k v_k v_kᴴ`, `v_k[k] = 1` implicit and its other entries stored below
+# the diagonal, and builds the upper triangular `T` of the compact WY form
 # `H_k₀ ⋯ H_k₁ = I − V T Vᴴ` of the panel. A second kernel applies `(I − V T Vᴴ)ᴴ = I − V Tᴴ Vᴴ`
 # to the columns right of the panel, one column per workgroup. A factorisation of `n` columns so
 # launches `2⌈n / KA_QR_BLOCK⌉ − 1` kernels besides the fill of the status buffer.
