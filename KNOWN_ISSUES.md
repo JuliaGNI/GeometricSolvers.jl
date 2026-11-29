@@ -522,7 +522,7 @@
   of a `LeastSquaresProblem` with `QRFactorization(Float32)` and a `Float64` iterate calls this
   `backsolve!` on the `m × n` factor with the length-`m` right-hand side
   (`src/linear/mixed.jl:19`). The same-type solve goes to the own-kernel `backsolve_shifted!`
-  (`src/linear/ka/qr.jl:370`), which throws no error but, for complex `T`, gives a wrong
+  (`src/linear/ka/qr.jl:364`), which throws no error but, for complex `T`, gives a wrong
   solution: the cuSOLVER `geqrf!` factor has the LAPACK `τ` (H = I − τ v vᴴ), and the own
   `qadj` kernel applies I − τ v vᴴ as Hᴴ, which holds for the LAPACK factor only with
   `conj.(τ)`. A host `LAPACK.geqrf!` factor solved with `ka_qr_backsolve!` on a `JLArray` fails
@@ -905,7 +905,7 @@
 
 ### K120 · The own KA QR solve does not check the length of the vector against the rows of the factor
 
-- **location:** `src/linear/ka/qr.jl:350-363` (`ka_qr_backsolve!`), `:370-380`
+- **location:** `src/linear/ka/qr.jl:344-357` (`ka_qr_backsolve!`), `:364-374`
   (`backsolve_shifted!` of `DeviceQR`)
 - **evidence:** `ka_qr_backsolve!` takes `m, n = size(A)` and its kernels write `d[1:m]` by index
   under `@inbounds`, whatever the length of `d`. A square `DeviceQR` of `[4 0; 0 9]` with
@@ -1567,8 +1567,8 @@
 
 ### K174 · For some `ForwardDiff.Dual` matrices with values or partials near the ends of the floating-point range, the blocked QR factor has more non-finite entries or less accurate values than the unblocked factor
 
-- **location:** `src/linear/ka/qr.jl:186` (`ka_qr_trailing_kernel!`, the compact WY update of
-  the columns right of a panel), `src/linear/ka/qr.jl:174-177` (`ka_qr_trailing_exponent` of a
+- **location:** `src/linear/ka/qr.jl:180` (`ka_qr_trailing_kernel!`, the compact WY update of
+  the columns right of a panel), `src/linear/ka/qr.jl:168-171` (`ka_qr_trailing_exponent` of a
   `Dual`, the scale of a trailing column), and `src/linear/dense.jl:204` (`load_factors!`, with
   `matrix_exponent` at `src/linear/factors.jl:838`) on the path of `factorize!!`
 - **evidence:** three cases, each with `ka_qr!` on a `JLArray` (Julia 1.13.4); "base" is the
@@ -1636,3 +1636,30 @@
   plan), on the form that clause 6 of DK-QR prescribes; the counts of the blocked kernel are those
   of its trailing scale from the largest component of a `Dual` column, capped by its values;
   the found-late findings of verify round 5 are the second and the third case
+
+### K175 · For a large element type, the panel kernel of the blocked QR needs more workgroup memory than the device allows, where the unblocked kernels fit
+
+- **location:** `src/linear/ka/qr.jl:27` (`ka_qr_panel_kernel!`: `l_z` at `:32` and the four
+  `@groupreduce` calls at `:41`, `:50`, `:88`, `:117`)
+- **evidence:** the panel kernel holds `l_z`, 16 entries of the element type `F`, and each of its
+  four `@groupreduce` calls reserves the workgroup size, 64, entries of its operand type, two in
+  `F` and two in `real(F)`: `144·sizeof(F) + 128·sizeof(real(F))` bytes. The unblocked kernels of
+  `c3d1ad4` hold at most `65·sizeof(F)` (`ka_qr_qadj_kernel!`, `qr.jl:71-72` there). With Metal's
+  32 KiB, this exceeds the limit for `Complex{ForwardDiff.Dual{Float32, N}}` with `N ≥ 19` and for
+  `ForwardDiff.Dual{Float32, N}` with `N ≥ 30`; with CUDA's 48 KiB of static shared memory, it
+  exceeds it for `ForwardDiff.Dual{Float64, N}` with `N ≥ 22`,
+  `Complex{ForwardDiff.Dual{Float64, N}}` with `N ≥ 14` and the nested
+  `Dual{Dual{Float64, 4}, 4}`, and the unblocked kernels fit for all of them. The bounds are computed from the formula, whose byte count Metal's launch error
+  reports: with `T` in workgroup memory as well, `400·sizeof(F) + 128·sizeof(real(F))` bytes,
+  `ka_qr!` of a `35 × 35` `Complex{ForwardDiff.Dual{Nothing, Float32, N}}` matrix on an `MtlArray`
+  throws `Threadgroup memory size (33408) exceeds the maximum threadgroup memory allowed (32768)`
+  for `N = 8` and `(48256)` for `N = 12` (Apple M4 Max, Metal.jl 1.12.1, KernelAbstractions
+  0.10.9, Julia 1.13.4), and the same matrices factorise with `T` in the device buffer.
+  The bounds themselves are not measured: a probe of `ka_qr!` on Metal at `N = 18, 19` (complex)
+  and `N = 29, 30` (real) did not finish within 25 minutes of Apple's GPU compiler. CUDA is not
+  measured. The error is raised at the launch, before any entry is written.
+- **kind:** defect
+- **found:** 2026-11-29, the branch verifier of DK-QR (part DK of the extension plan), on the form
+  that decision 5 and clause 5 of DK-QR prescribe: KernelAbstractions reserves
+  `KI.localmemory(T, Val(N))`, `N` the static workgroup size, at each `@groupreduce` call
+  (`KernelAbstractions/src/groupreduction.jl:207` in 0.10.9)

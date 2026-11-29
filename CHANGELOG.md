@@ -47,7 +47,11 @@ so that a compat-only bump can be told apart from an interface change.
   in some entries, and a `Dual` column of subnormal values, or with a value at `floatmax` and
   partials near `floatmax`, can give less accurate values or non-finite values where the
   unblocked kernel gave neither (K174 in `KNOWN_ISSUES.md`). Any other element type, such as
-  `BigFloat`, is not scaled.
+  `BigFloat`, is not scaled. The panel kernel builds `T` in `tfactor` and holds
+  `144·sizeof(F) + 128·sizeof(real(F))` bytes of workgroup memory for the element type `F`, where
+  the unblocked kernels held at most `65·sizeof(F)`; for a large element type this exceeds the
+  device's limit, and `ka_qr!` fails at the launch: on Metal, by this count,
+  `Complex{ForwardDiff.Dual{Float32, N}}` with `N ≥ 19` (K175 in `KNOWN_ISSUES.md`).
 
 ### Bug Fixes
 
