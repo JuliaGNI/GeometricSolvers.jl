@@ -15,7 +15,7 @@ so that a compat-only bump can be told apart from an interface change.
   aliased right-hand side to `ldiv!`, which the SparseArrays of those releases refuses with
   `ArgumentError: output array must not be aliased with input array`; it now passes a copy then.
   SparseArrays copies itself from Julia 1.13.3, so the result there is the same.
-- **Two tests pass where they failed outside this repository's own checkout.** The singular
+- **Two tests pass on Julia 1.13.0 and in an installed package, where they failed.** The singular
   values of check 1 in `test/linear/static/svd.jl` are compared within 8 ulp of the subnormal
   range, not exactly, because `ldexp` before Julia 1.13.2 rounds a result near the smallest
   subnormal differently. The subprocess of `test/linear/sparspak.jl` that checks that the Sparspak
