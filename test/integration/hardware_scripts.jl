@@ -680,6 +680,9 @@ end
     @test occursin("# device: $dev", out)
     r = only(rows)
     @test r.n == 64
+    # the stepped method is adapted to Float32, as `solve` adapts it: a Float64 `α` of `Static`
+    # fails to compile in the step's broadcast on Metal
+    @test r.method.globalization.α isa Float32
     @test length(r.phases) == 5 && all(>(0), r.phases)
     @test r.step > 0
     if dev == "cpu"

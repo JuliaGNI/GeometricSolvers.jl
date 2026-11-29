@@ -10,8 +10,9 @@
 #
 # The problem is `F(x) = A x + sin.(x) / 10 - b` in `Float32`, with `A = randn(n, n) / √n + 2I` and
 # `b` such that a random `x⋆` is its root, and its analytic Jacobian `A + Diagonal(cos.(x) / 10)`.
-# The step is one `step!!` of `Newton()`: `LUFactorization`, the `Static` full step, no refinement
-# and no regularisation, from a start `x⋆ + 0.1 randn(n)`.
+# The step is one `step!!` of `Newton()`, adapted to `Float32` with `ToReal` as `solve` adapts it:
+# `LUFactorization`, the `Static` full step, no refinement and no regularisation, from a start
+# `x⋆ + 0.1 randn(n)`.
 #
 # The script times the step as one call, and then its phases one by one, each a call of the
 # functions that `step!!` calls, in its order, each followed by a device synchronisation:
@@ -40,8 +41,8 @@
 # 10 % of the measured step.
 
 using GeometricSolvers
-using GeometricSolvers: Newton, NonlinearProblem, factorize!!, init_state, residual!!,
-                        rnorm, step!!
+using GeometricSolvers: Adapt, Newton, NonlinearProblem, ToReal, factorize!!, init_state,
+                        residual!!, rnorm, step!!
 using KernelAbstractions: KernelAbstractions
 using LinearAlgebra
 using Printf
@@ -185,7 +186,8 @@ const PHASES = ("jacobian", "gradient ratio", "factorize", "direction", "update"
 ms(t) = @sprintf("%.4f", 1e3 * t)
 
 function measure_size(io, dev, n::Int; reps::Int)
-    m = Newton()
+    # adapted to the real type of the iterate, as `solve` adapts it
+    m = Adapt.adapt(ToReal{T_SYNC}(), Newton())
     prob, p, x0 = make_problem(dev, n)
     sync = () -> device_sync(x0)
     state0 = init_state(m, prob, x0, p)
@@ -211,7 +213,7 @@ function measure_size(io, dev, n::Int; reps::Int)
     @printf(io, "| %d | %s | arithmetic | %s | %d | | %s |\n", n, path, ms(t_arith),
         launches, phase_note(phases, t_step))
     return (n = n, path = path, phases = phases, step = t_step, t_wait = t_wait,
-        waits = waits, launches = launches, sync = t_sync, arithmetic = t_arith)
+        waits = waits, launches = launches, sync = t_sync, arithmetic = t_arith, method = m)
 end
 
 function run_tables(io, dev, ns, reps)
