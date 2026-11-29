@@ -441,8 +441,8 @@ end
     P = GeometricSolvers.jacobian_prototype(prob_analytic)
     n = length(z0)
 
-    # Subprocess without Sparspak loaded
-    pkg_root = normpath(joinpath(@__DIR__, "..", ".."))
+    # Subprocess without Sparspak loaded, in the environments of this process: the package root
+    # of an installed package has no manifest, so `--project` there finds no dependency
     julia_bin = joinpath(Sys.BINDIR, "julia")
     sub_code = """
     using GeometricSolvers, SparseArrays
@@ -462,9 +462,10 @@ end
     for (k, v) in ENV
     if k != "JULIA_LOAD_PATH" && k != "JULIA_PROJECT" && !startswith(k, "GIT_")
     )
+    env_sub["JULIA_LOAD_PATH"] = join(Base.load_path(), Sys.iswindows() ? ";" : ":")
     @test success(
         setenv(
-        `$julia_bin --startup-file=no --compiled-modules=existing --project=$pkg_root -e $sub_code`,
+        `$julia_bin --startup-file=no --compiled-modules=existing -e $sub_code`,
         env_sub
     )
     )
