@@ -1,12 +1,14 @@
 # One R3 Newton step split into host synchronisations and arithmetic, with the count of each.
 #
 # Usage, from the root of the repository:
-#   julia --startup-file=no --project=<env> scripts/hardware/sync_cost.jl [device] [n,…] [reps]
+#   julia --startup-file=no --project=<env> scripts/hardware/sync_cost.jl [device] [n,…] [reps] [warmup]
 #
 # `device` is `cpu` (the default), `jlarray`, `metal` or `cuda`; `n,…` is a comma-separated list of
-# sizes, `64,256,1024` by default; `reps` is the number of timed steps after one warm-up step, 5 by
-# default. `<env>` is an environment that holds GeometricSolvers, KernelAbstractions and the device
-# package, as for `ka_lu_large.jl`. A device that is not present prints one line and no rows.
+# sizes, `64,256,1024` by default; `reps` is the number of timed repetitions, 5 by default, after
+# `warmup` untimed ones, 3 by default. `<env>` is an environment that holds GeometricSolvers,
+# KernelAbstractions and the device package, as for `ka_lu_large.jl`. A device that is not present
+# prints one line and no rows. Each figure is one run: a table for the survey repeats the run five
+# times, each in a fresh process, and reports the best and the median of the five.
 #
 # The problem is `F(x) = A x + sin.(x) / 10 - b` in `Float32`, with `A = randn(n, n) / √n + 2I` and
 # `b` such that a random `x⋆` is its root, and its analytic Jacobian `A + Diagonal(cos.(x) / 10)`.
@@ -14,8 +16,10 @@
 # `LUFactorization`, the `Static` full step, no refinement and no regularisation, from a start
 # `x⋆ + 0.1 randn(n)`.
 #
-# The script times the step as one call, and then its phases one by one, each a call of the
-# functions that `step!!` calls, in its order, each followed by a device synchronisation:
+# The script times the step as one call, and its phases one by one, each a call of the functions
+# that `step!!` calls, in its order, each followed by a device synchronisation. A repetition times
+# both, the step first in odd repetitions and the phases first in even ones, so that a drift of
+# the machine over the run reaches both alike:
 #
 # | phase | calls |
 # |:--|:--|
@@ -33,12 +37,17 @@
 # returns a status to the host counts as one launch and one wait; any wait inside a vendor solve
 # that returns nothing is not counted.
 #
-# `t_wait` is the median time of one wait with no work queued: a `synchronize` and a reduction of a
-# one-entry array read by the host. The synchronisation time of the step is `waits × t_wait`, and
-# its arithmetic time is the measured step less that. The timed step ends with one synchronisation
-# of the measurement, and the timed phases with five, none of them in `waits`; the phases are
-# therefore not summed into the arithmetic time, and the note says when they do not sum to within
-# 10 % of the measured step.
+# `t_drained` is the median cost of one drained wait, a wait that has to finish queued work:
+# `DRAIN_LAUNCHES` launches of a broadcast over `n` entries with a wait after each, less the same
+# launches with one wait after the last, over the `DRAIN_LAUNCHES - 1` waits the first has in
+# addition. The two are timed alternately, in the order of the step and the phases above. The
+# synchronisation time of the step is `waits × t_drained`, and its arithmetic time is the measured
+# step less that. `t_wait`, the median time of one wait with no work queued (a `synchronize` and a
+# reduction of a one-entry array read by the host), stays in the note for comparison: it is the
+# floor of a wait, not its cost in a step. The timed step ends with one synchronisation of the
+# measurement, and the timed phases with five, none of them in `waits`; the phases are therefore
+# not summed into the arithmetic time, and the note says when they do not sum to within 10 % of
+# the measured step.
 
 using GeometricSolvers
 using GeometricSolvers: Adapt, Newton, NonlinearProblem, ToReal, factorize!!, init_state,
@@ -181,11 +190,59 @@ function wait_time(dev; reps::Int)
     return time_calls(() -> sum(one_entry), () -> device_sync(one_entry); reps).median
 end
 
+# The launches of the drained-wait measurement.
+const DRAIN_LAUNCHES = 32
+
+# The time of `DRAIN_LAUNCHES` launches of `launch!`, with a wait after each (`each = true`) or
+# one wait after the last.
+function drain_run(launch!, sync; each::Bool)
+    t0 = time_ns()
+    for _ in 1:DRAIN_LAUNCHES
+        launch!()
+        each && sync()
+    end
+    each || sync()
+    return (time_ns() - t0) / 1e9
+end
+
+# `warmup + reps` repetitions of `a()` and `b()`, `a` first in odd repetitions and `b` first in even
+# ones, and the values of `a` and of `b` in the last `reps`.
+function alternate(a, b; reps::Int, warmup::Int)
+    as = Any[]
+    bs = Any[]
+    for r in 1:(warmup + reps)
+        if isodd(r)
+            va = a()
+            vb = b()
+        else
+            vb = b()
+            va = a()
+        end
+        r > warmup || continue
+        push!(as, va)
+        push!(bs, vb)
+    end
+    return as, bs
+end
+
+# The cost of one drained wait at size `n`: the median over `reps` repetitions, after `warmup`, of
+# the extra time of a wait after each launch over one wait after the last, per extra wait.
+function drained_wait_time(dev, n::Int; reps::Int, warmup::Int)
+    v = dev.array(ones(T_SYNC, n))
+    # `v` stays at one, so the work of a launch is the same in every repetition
+    launch! = () -> (v .= v .* T_SYNC(0.5) .+ T_SYNC(0.5); nothing)
+    sync = () -> device_sync(v)
+    sync()
+    t_each, t_once = alternate(() -> drain_run(launch!, sync; each = true),
+        () -> drain_run(launch!, sync; each = false); reps, warmup)
+    return sample_median((Float64.(t_each) .- Float64.(t_once)) ./ (DRAIN_LAUNCHES - 1))
+end
+
 const PHASES = ("jacobian", "gradient ratio", "factorize", "direction", "update")
 
 ms(t) = @sprintf("%.4f", 1e3 * t)
 
-function measure_size(io, dev, n::Int; reps::Int)
+function measure_size(io, dev, n::Int; reps::Int, warmup::Int)
     # adapted to the real type of the iterate, as `solve` adapts it
     m = Adapt.adapt(ToReal{T_SYNC}(), Newton())
     prob, p, x0 = make_problem(dev, n)
@@ -194,10 +251,12 @@ function measure_size(io, dev, n::Int; reps::Int)
     path = factor_path(state0.fac, m, state0.J)
     counts = phase_counts(path, n, dev.name)
     t_wait = path === :host ? 0.0 : wait_time(dev; reps)
-    # one warm-up call of each, then `reps` timed ones
-    t_step = sample_median([step_time(m, prob, x0, p, sync) for _ in 1:(reps + 1)][2:end])
-    phase_list = [step_phases(m, prob, x0, p, sync) for _ in 1:(reps + 1)][2:end]
-    phases = [sample_median([pl[k] for pl in phase_list]) for k in 1:5]
+    t_drained = path === :host ? 0.0 : drained_wait_time(dev, n; reps, warmup)
+    # `warmup` untimed repetitions, then `reps` timed ones, the step and the phases alternating
+    steps, phase_list = alternate(() -> step_time(m, prob, x0, p, sync),
+        () -> step_phases(m, prob, x0, p, sync); reps, warmup)
+    t_step = sample_median(Float64.(steps))
+    phases = [sample_median(Float64[pl[k] for pl in phase_list]) for k in 1:5]
     for k in 1:5
         launches, waits = counts[k]
         @printf(io, "| %d | %s | %s | %s | %d | %d | %s |\n", n, path, PHASES[k],
@@ -205,27 +264,30 @@ function measure_size(io, dev, n::Int; reps::Int)
     end
     waits = sum(last, counts)
     launches = sum(first, counts)
-    t_sync = waits * t_wait
+    t_sync = waits * t_drained
     t_arith = t_step - t_sync
     @printf(io, "| %d | %s | step (measured) | %s | | | |\n", n, path, ms(t_step))
-    @printf(io, "| %d | %s | synchronisations | %s | | %d | t_wait = %s ms |\n", n, path,
-        ms(t_sync), waits, ms(t_wait))
+    @printf(io,
+        "| %d | %s | synchronisations | %s | | %d | t_drained = %s ms, t_wait = %s ms |\n",
+        n, path, ms(t_sync), waits, ms(t_drained), ms(t_wait))
     @printf(io, "| %d | %s | arithmetic | %s | %d | | %s |\n", n, path, ms(t_arith),
         launches, phase_note(phases, t_step))
     return (n = n, path = path, phases = phases, step = t_step, t_wait = t_wait,
-        waits = waits, launches = launches, sync = t_sync, arithmetic = t_arith, method = m)
+        t_drained = t_drained, waits = waits, launches = launches, sync = t_sync,
+        arithmetic = t_arith, method = m)
 end
 
-function run_tables(io, dev, ns, reps)
+function run_tables(io, dev, ns, reps, warmup)
     print_header(io,
         "One R3 Newton step in Float32: synchronisations and arithmetic " *
         "(scripts/hardware/sync_cost.jl)",
         dev;
-        extra = ["reps" => string(reps)])
+        extra = ["reps" => string(reps), "warmup" => string(warmup),
+            "drain launches" => string(DRAIN_LAUNCHES)])
     println(io,
         "| n | path | phase | ms (median) | launches (from src/) | waits (from src/) | note |")
     println(io, "|--:|:--|:--|--:|--:|--:|:--|")
-    return [measure_size(io, dev, n; reps) for n in ns]
+    return [measure_size(io, dev, n; reps, warmup) for n in ns]
 end
 
 function main(args = ARGS; io::IO = stdout)
@@ -233,7 +295,10 @@ function main(args = ARGS; io::IO = stdout)
     dev === nothing && return nothing
     ns = length(args) >= 2 ? parse.(Int, split(args[2], ',')) : [64, 256, 1024]
     reps = length(args) >= 3 ? parse(Int, args[3]) : 5
-    return Base.invokelatest(run_tables, io, dev, ns, reps)
+    warmup = length(args) >= 4 ? parse(Int, args[4]) : 3
+    reps >= 1 || throw(ArgumentError("reps must be at least 1, got $reps"))
+    warmup >= 0 || throw(ArgumentError("warmup must be at least 0, got $warmup"))
+    return Base.invokelatest(run_tables, io, dev, ns, reps, warmup)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
