@@ -39,11 +39,13 @@ so that a compat-only bump can be told apart from an interface change.
   one, `2^e` is the power of two of the largest real or imaginary part of the column in rows
   `k₀:m`. For a `ForwardDiff.Dual` (also in a `Complex`, and nested) one `e` scales value and
   partials together: it comes from the largest magnitude of the value and of each partial, and
-  the column is only scaled down, to a largest component of about `2^(exponent(floatmax) ÷ 2)`.
-  A `Dual` matrix with partials of column norm near `floatmax` and values of order one gives a
-  finite factor in values and partials. A `Dual` matrix of values near `floatmin` and partials of
-  order one can give non-finite partials in some entries (K174 in `KNOWN_ISSUES.md`). Any other
-  element type, such as `BigFloat`, is not scaled.
+  the column is only scaled down, to a largest component of about `2^(exponent(floatmax) ÷ 2)`,
+  and only so far that its largest value stays at least `floatmin · 2^precision`, so that values
+  far below the partials keep their significand bits. A `Dual` matrix with partials of column
+  norm near `floatmax` and values of order one gives a finite factor in values and partials. A
+  `Dual` matrix of values near `floatmin` and partials of order one can give non-finite partials
+  in some entries (K174 in `KNOWN_ISSUES.md`). Any other element type, such as `BigFloat`, is not
+  scaled.
 
 ### Bug Fixes
 

@@ -1567,7 +1567,7 @@
 
 ### K174 · A `ForwardDiff.Dual` matrix of values near `floatmin` and partials of order one gives more non-finite partials in the blocked QR factor than in the unblocked one, on matrices where the unblocked factor has non-finite partials too
 
-- **location:** `src/linear/ka/qr.jl:180` (`ka_qr_trailing_kernel!`, the compact WY update of
+- **location:** `src/linear/ka/qr.jl:186` (`ka_qr_trailing_kernel!`, the compact WY update of
   the columns right of a panel), and `src/linear/dense.jl:204` (`load_factors!`, with
   `matrix_exponent` at `src/linear/factors.jl:838`) on the path of `factorize!!`
 - **evidence:**

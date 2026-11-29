@@ -161,22 +161,28 @@ end
 end
 
 # The exponent of the power of two that scales a trailing column of real type `R` whose components
-# have the largest magnitude `a`. One power of two scales the value and the partials of a
-# `ForwardDiff.Dual` together, so a `Dual` column is scaled only down, and only so far that its
-# largest component is about `2^(exponent(floatmax) ÷ 2)`: a component far smaller than the
-# largest is then not raised out of the range. Any other type that is no `IEEEFloat` is not scaled.
-@inline ka_qr_trailing_exponent(::Type{<:Base.IEEEFloat}, a) = ka_qr_column_exponent(a)
-@inline function ka_qr_trailing_exponent(::Type{<:ForwardDiff.Dual}, a::P) where {P}
-    return max(0, ka_qr_column_exponent(a) - exponent(floatmax(P)) ÷ 2)
+# have the largest magnitude `a` and whose values, `scale_value` of each entry, have the largest
+# magnitude `v`. One power of two scales the value and the partials of a `ForwardDiff.Dual`
+# together, so a `Dual` column is scaled only down, and only so far that its largest component is
+# about `2^(exponent(floatmax) ÷ 2)`: a component far smaller than the largest is then not raised
+# out of the range. The values bound it as well: `2^-e v ≥ floatmin · 2^precision`, so that the
+# largest value, and every value down to `2^-precision` times it, stays normal where the partials
+# are far larger than the values. A zero `v` has the exponent 0 here, and its bound,
+# `-exponent(floatmin) - precision`, is above every `e` in `Float32` and `Float64`. Any other type
+# that is no `IEEEFloat` is not scaled.
+@inline ka_qr_trailing_exponent(::Type{<:Base.IEEEFloat}, a, v) = ka_qr_column_exponent(a)
+@inline function ka_qr_trailing_exponent(::Type{<:ForwardDiff.Dual}, a::P, v::P) where {P}
+    e = ka_qr_column_exponent(a) - exponent(floatmax(P)) ÷ 2
+    return max(0, min(e, ka_qr_column_exponent(v) - exponent(floatmin(P)) - precision(P)))
 end
-@inline ka_qr_trailing_exponent(::Type, a) = 0
+@inline ka_qr_trailing_exponent(::Type, a, v) = 0
 
 # Apply `I − V Tᴴ Vᴴ` of the panel `k₀:k₀+nb-1` to column `k₀ + nb + g - 1` of `A`, rows `k₀:m`,
 # with workgroup `g`: `w = Vᴴ c`, `y = Tᴴ w` and `c ← c − V y`. The column is taken as `2^-e c`
-# first, `2^e` the power of two of `ka_qr_trailing_exponent` of the largest component of its real
-# and imaginary parts in rows `k₀:m`, and the result is scaled back by `2^e`: `w` and `y` then stay
-# far below `floatmax` for a column whose norm is close to it. A power of two scales exactly, unless
-# an entry leaves the range of the floating-point numbers.
+# first, `2^e` the power of two of `ka_qr_trailing_exponent` of the largest component and the
+# largest value of its real and imaginary parts in rows `k₀:m`, and the result is scaled back by
+# `2^e`: `w` and `y` then stay far below `floatmax` for a column whose norm is close to it. A power
+# of two scales exactly, unless an entry leaves the range of the floating-point numbers.
 @kernel function ka_qr_trailing_kernel!(A, @Const(Tw), k₀::Int, nb::Int, m::Int,
         ::Val{G}, ::Val{B}) where {G, B}
     tid = @index(Local, Linear)
@@ -188,14 +194,17 @@ end
     l_w = @localmem eltype(A) (B,)
     l_y = @localmem eltype(A) (B,)
     a = zero(P)
+    v = zero(P)
     i = k₀ + tid - 1
     @inbounds while i <= m
         z = A[i, jc]
         a = max(a, ka_qr_magnitude(real(z)), ka_qr_magnitude(imag(z)))
+        v = max(v, abs(scale_value(real(z))), abs(scale_value(imag(z))))
         i += G
     end
     amax = @groupreduce(max, a, zero(P))
-    e = ka_qr_trailing_exponent(R, amax)
+    vmax = @groupreduce(max, v, zero(P))
+    e = ka_qr_trailing_exponent(R, amax, vmax)
     i = k₀ + tid - 1
     @inbounds while i <= m
         A[i, jc] = ldexp2(A[i, jc], -e)

@@ -1531,7 +1531,8 @@ struct KAQRNestedTag end
 
 # A `ForwardDiff.Dual` whose value and partials differ widely in size: the power of two of a
 # trailing column is taken from its largest component, value or partial, and scales a `Dual`
-# column only down, to `2^(exponent(floatmax) ÷ 2)`
+# column only down, to `2^(exponent(floatmax) ÷ 2)`, and only so far that its largest value stays
+# at least `floatmin · 2^precision`
 @testset "blocked Householder QR of Dual values and partials apart in size: $R" for R in REAL_ELTYPES
     D(x, p) = ForwardDiff.Dual(x, p)
     value(x) = ForwardDiff.value.(x)
@@ -1562,7 +1563,22 @@ struct KAQRNestedTag end
         F_n, τ_n, info_n = ka_qr_on_device(A_n)
         @test info_n == 0
         @test all(nested_finite, F_n) && all(nested_finite, τ_n)
+        # a nested `Dual` whose outer partials carry the large inner partials
+        A_o = ForwardDiff.Dual{KAQRNestedTag}.(D.(R.(M2), one(R)),
+            D.(zero(R), to_norm(M2, 0.9 * floatmax(R))))
+        F_o, τ_o, info_o = ka_qr_on_device(A_o)
+        @test info_o == 0
+        @test all(nested_finite, F_o) && all(nested_finite, τ_o)
     end
+    # a complex matrix of real values near `floatmin` and imaginary values of order one, whose
+    # imaginary partials have column norm `0.9 floatmax`: the imaginary values bound the scale too
+    M2 = ones(20, 20) .+ 1e-3 .* randn(Xoshiro(1), 20, 20)
+    A_c = complex.(D.(R.(M2) .* floatmin(R), zero(R)),
+        D.(R.(M2), to_norm(M2, 0.9 * floatmax(R))))
+    F_c, τ_c, info_c = ka_qr_on_device(A_c)
+    @test info_c == 0
+    @test all(z -> dual_finite(real(z)) && dual_finite(imag(z)), F_c)
+    @test all(z -> dual_finite(real(z)) && dual_finite(imag(z)), τ_c)
     n = 35
     A3 = first(ka_qr_matrix(Xoshiro(7), R, n, n, 10))
     # small values, partials of column norm `0.9 floatmax`: the values agree with the host
@@ -1576,6 +1592,75 @@ struct KAQRNestedTag end
         @test info_ref == 0
         @test ka_qr_disagreement(value(F), value(τ), F_ref, τ_ref) <=
               16 * n * Float64(eps(R))
+    end
+    # values far below the partials: the scale of a `Dual` column keeps its values normal, so the
+    # values agree with the host reference of the plain matrix; the partials are not finite here
+    vs_far = R === Float32 ? 1e-25 : 1e-200
+    @testset "values $vs_far times a matrix of κ∞ = 10, partials near floatmax" begin
+        V = A3 .* R(vs_far)
+        F, τ, info = ka_qr_on_device(D.(V, to_norm(A3, 0.9 * floatmax(R))))
+        @test info == 0
+        F_ref, τ_ref, info_ref = ka_qr_reference!(copy(V))
+        @test info_ref == 0
+        @test ka_qr_disagreement(value(F), value(τ), F_ref, τ_ref) <=
+              16 * n * Float64(eps(R))
+    end
+    # small upper triangular values whose entries above the diagonal are `g` times the diagonal,
+    # partials of column norm `0.9 floatmax`: each reflector is a unit vector, so the factor is
+    # exact; the scale keeps the largest value of a column at least `floatmin · 2^precision`, so
+    # the entries `g ≥ 2^-precision` times it stay normal, and the values of the factor agree
+    # entry by entry with the host reference of the plain matrix
+    @testset "graded upper triangular values far below the partials" begin
+        vsc, g = R === Float32 ? (2.0^-60, 2.0^-20) : (2.0^-480, 2.0^-50)
+        rng = Xoshiro(11)
+        U = [i == j ? 1 + 0.1 * rand(rng) : (i < j ? g * (1 + rand(rng)) : 0.0)
+             for i in 1:n, j in 1:n]
+        V = R.(U .* vsc)
+        F, _, info = ka_qr_on_device(D.(V, to_norm(U, 0.9 * floatmax(R))))
+        F_ref, _, info_ref = ka_qr_reference!(copy(V))
+        @test info == 0 && info_ref == 0
+        F_v = value(F)
+        @test all(abs(F_v[i, j] - F_ref[i, j]) <= 8 * eps(R) * abs(F_ref[i, j])
+        for j in 1:n for i in 1:j)
+    end
+    # values of order one, a first partial of column norm `0.9 floatmax` and a second one far
+    # smaller: the scale of a `Dual` column goes down only to `2^(exponent(floatmax) ÷ 2)`, so the
+    # second partials agree with those of the matrix that carries the second partial alone
+    @testset "a partial near floatmax beside a partial far below one" begin
+        M2 = ones(n, n) .+ 1e-3 .* randn(Xoshiro(1), n, n)
+        P1 = to_norm(M2, 0.9 * floatmax(R))
+        P2 = R.(M2 .* (Float64(floatmin(R)) *
+                 2.0^(exponent(floatmax(R)) ÷ 2 + precision(R))))
+        A_2 = [ForwardDiff.Dual(R(M2[i, j]), P1[i, j], P2[i, j]) for i in 1:n, j in 1:n]
+        F_2, τ_2, info_2 = ka_qr_on_device(A_2)
+        F_1, τ_1, info_1 = ka_qr_on_device(D.(R.(M2), P2))
+        @test info_2 == 0 && info_1 == 0
+        partial(x, k) = map(y -> ForwardDiff.partials(y, k), x)
+        @test ka_qr_disagreement(partial(F_2, 2), partial(τ_2, 2), partial(F_1, 1),
+            partial(τ_1, 1)) <= 8 * Float64(eps(R))
+    end
+    # one column of values `vs_far` times those of a matrix of κ∞ = 10 and partials of column
+    # norm `0.2 floatmax`, through `factorize!!` and `ldiv!!`: the values of `x` agree entry by
+    # entry with `x` of the plain matrix
+    @testset "factorize!! and ldiv!! of one column of small values and large partials" begin
+        function solve_on_device(A::Matrix{F}, b::Vector{F}) where {F}
+            m = QRFactorization()
+            x_dev = JLArray(zeros(F, n))
+            fac = dense_factor(m, NonlinearProblem(x_dev, ka_noop), x_dev, nothing)
+            fac = factorize!!(fac, m, JLArray(A))
+            x = Array(ldiv!!(JLArray(zeros(F, n)), fac, JLArray(b)))
+            return x, fac.info
+        end
+        V = copy(A3)
+        V[:, 20] .*= R(vs_far)
+        P = ones(R, n, n)
+        P[:, 20] .= to_norm(A3[:, 20:20], 0.2 * floatmax(R))
+        b = R.(randn(Xoshiro(5), n))
+        x_d, info_d = solve_on_device(D.(V, P), D.(b, zero(R)))
+        x_p, info_p = solve_on_device(V, b)
+        @test info_d == 0 && info_p == 0
+        @test all(isfinite, x_p)
+        @test maximum(abs.(value(x_d) .- x_p) ./ abs.(x_p)) <= 16 * n * eps(R)
     end
     # values near `floatmin`; partials of one in the columns of the first panel and of the size of
     # the values right of it
