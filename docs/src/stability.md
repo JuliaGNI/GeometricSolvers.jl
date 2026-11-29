@@ -49,7 +49,7 @@ Throughout this page:
   `Float32`, `Float64` and `ComplexF64`, an own recursive LU that pivots by LAPACK's rule, in
   place of `getrf!`), and
 - [`DeviceLU`](@ref) on GPU `AbstractGPUArray{T, 2}` backends such as `JLArray` and `MtlArray`
-  (`KernelAbstractions` blocked right-looking LU: a one-workgroup panel kernel factorises 32
+  (`KernelAbstractions` blocked right-looking LU: a one-workgroup panel kernel factorises 16
   columns at a time with the pivots of the unblocked elimination, and a second kernel solves the
   unit lower triangular system of the panel for the rows of ``U`` right of it and updates the
   columns below them).

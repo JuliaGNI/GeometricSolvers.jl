@@ -671,9 +671,9 @@ end
     # each factorisation reads `matrix_exponent`'s maximum before it factorises
     @test SyncCost.phase_counts(:vendor, 64, "metal")[3] == (2, 2)
     @test SyncCost.phase_counts(:vendor, 64, "cuda")[3] == (1, 2)
-    # the KA factorisation of n = 64 in panels of `KA_LU_BLOCK = 32` columns: the status fill, two
-    # panel kernels and one trailing kernel
-    @test SyncCost.phase_counts(:ka, 64, "metal")[3] == (4, 3)
+    # the KA factorisation of n = 64 in panels of `KA_LU_BLOCK = 16` columns: the status fill, four
+    # panel kernels and three trailing kernels
+    @test SyncCost.phase_counts(:ka, 64, "metal")[3] == (8, 3)
 end
 
 @testset "sync_cost.jl runs on $dev at n = 64" for dev in ("cpu", "jlarray")
@@ -705,8 +705,8 @@ end
               r.reads .+ SyncCost.KA_SYNCS
         @test occursin("# waits: host reads counted, synchronize from src/", out)
         @test occursin("| 2 host reads counted, 1 synchronize |", out)
-        # the four launches of the factorisation, and `64 + 11` in the other phases
-        @test r.launches == 64 + 15
+        # the eight launches of the factorisation, and `64 + 11` in the other phases
+        @test r.launches == 64 + 19
         @test r.t_wait > 0
         # the launch count of the factorisation takes the Jacobian buffer as the factor storage
         jl = SyncCost.select_device("jlarray"; io = devnull)

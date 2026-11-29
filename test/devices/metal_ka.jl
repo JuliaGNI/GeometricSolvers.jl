@@ -164,8 +164,8 @@ if Metal.functional() && !on_virtual_gpu()
     end
 
     # `factorize!!` of a real `Float32` matrix runs MPS on Metal, so these rows call the KA
-    # factorisation `ka_factorize_lu!` directly: with `KA_LU_BLOCK = 32`, one full panel and a
-    # partial one at n = 35, five panels at n = 130
+    # factorisation `ka_factorize_lu!` directly: with `KA_LU_BLOCK = 16`, two full panels and a
+    # partial one at n = 35, nine panels at n = 130
     @testset "Metal KA blocked LU at n = $n: $T" for n in (35, 130), T in METAL_ELTYPES
 
         tol = 16 * n * Float64(eps(Float32))
@@ -196,8 +196,8 @@ if Metal.functional() && !on_virtual_gpu()
         bwd = norm(A_w * x - W.(b)) / (opnorm(A_w) * norm(x) + norm(W.(b)))
         @test bwd <= tol
 
-        # a zero column in the second panel, a second one in the last panel, and NaN in the first
-        # and the second panel
+        # a zero column in the third panel, a second one in the last panel, and NaN in the first
+        # and the third panel
         A_z = copy(A)
         A_z[:, 33] .= zero(T)
         A_z[:, n] .= zero(T)

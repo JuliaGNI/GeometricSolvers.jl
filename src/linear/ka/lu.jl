@@ -17,7 +17,7 @@
 using KernelAbstractions: @groupreduce, @localmem, @synchronize
 
 # The columns of a panel.
-const KA_LU_BLOCK = 32
+const KA_LU_BLOCK = 16
 
 const KA_LU_WORKGROUP = 64
 

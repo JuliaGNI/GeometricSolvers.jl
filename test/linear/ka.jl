@@ -1707,10 +1707,10 @@ end
           16 * n * Float64(eps(Float32))
 end
 
-# The sizes of the blocked LU with the block size `b = KA_LU_BLOCK = 32`: one column; a partial
-# panel, one full panel, and a full panel and a partial one (`b - 1`, `b`, `b + 3`); and several
-# panels.
-const KA_LU_SIZES = (1, 31, 32, 35, 130)
+# The sizes of the blocked LU with the block size `b = KA_LU_BLOCK = 16`: one column; a partial
+# panel, one full panel, and a full panel and a partial one (`b - 1`, `b`, `b + 3`); the same at
+# two panels (`2b - 1`, `2b`, `2b + 3`); and several panels.
+const KA_LU_SIZES = (1, 15, 16, 19, 31, 32, 35, 130)
 
 # The device buffers of `ka_lu!` for `n` columns: the pivot rows and the status.
 ka_lu_buffers(n::Int) = JLArray(zeros(Int32, n)), JLArray(zeros(Int32, 1))
@@ -1732,7 +1732,7 @@ end
 
 @testset "blocked LU launches at most 2⌈n/b⌉ + 1 kernels on JLArray" begin
     b = GeometricSolvers.KA_LU_BLOCK
-    @test b == 32
+    @test b == 16
     @testset "n = $n" for n in KA_LU_SIZES
         A = ka_qr_randn(Xoshiro(0x1b + n), Float64, n, n)
         A_dev = JLArray(A)
@@ -1859,8 +1859,8 @@ end
     @test GeometricSolvers.KA_LU_PANEL_WORKGROUP == 256
     # a tie between rows `r₁ < r₂` of column `c`, where the work-item `(i - c) mod 256 + 1` of the
     # panel kernel reads row `i`: in two work-items, in one work-item (`r₂ = r₁ + 256`), with `r₁`
-    # in the later work-item (`(33, 288, 290)`), rows 32 and 33 at the end of the first panel, and
-    # the diagonal row in the last panel
+    # in the later work-item (`(33, 288, 290)`), rows 32 and 33 at the end of the second panel,
+    # and the diagonal row in the last panel
     for (c, r₁, r₂) in ((1, 2, 5), (1, 3, 259), (33, 288, 290), (33, 40, 300), (31, 32, 33),
         (299, 299, 300))
         A = Matrix{T}(I, n, n) .* T(0.5)
