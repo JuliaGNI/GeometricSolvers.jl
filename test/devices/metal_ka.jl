@@ -15,6 +15,7 @@ using GeometricSolvers: backsolve!, dense_factor, factorize!!, init, init_linear
 
 include("../helpers/matrix.jl")
 include("../helpers/metal_device.jl")
+include("../helpers/ka_qr.jl")
 
 if Metal.functional() && !on_virtual_gpu()
     allowscalar(false)
@@ -85,6 +86,50 @@ if Metal.functional() && !on_virtual_gpu()
                 @test fwd <= 8 * n * eps32 * κ
             end
         end
+    end
+
+    # Metal has no vendor QR, so `factorize!!` runs the blocked KA kernels: one panel and a
+    # partial one at n = 35, several panels at n = 130
+    @testset "Metal KA blocked QR at n = $n: $T" for n in (35, 130), T in METAL_ELTYPES
+
+        W = metal_wide_eltype(T)
+        tol = 16 * n * Float64(eps(Float32))
+        A, κ = ka_qr_matrix(Xoshiro(0xd4 + n), T, n, n, 100)
+        @test κ <= 100
+        b = ka_qr_randn(Xoshiro(0xd5 + n), T, n)
+        m = QRFactorization()
+        x_dev = MtlArray(zeros(T, n))
+        fac = dense_factor(m, NonlinearProblem(x_dev, metal_noop), x_dev, nothing)
+        @test fac isa DeviceQR
+        fac = factorize!!(fac, m, MtlArray(A))
+        @test fac.info == 0
+        @test which(factorize!!, (typeof(fac), typeof(m), MtlMatrix{T})).module ===
+              GeometricSolvers
+        # the factor is that of `A / 2^e`, a power of two that the load chooses
+        A_e = A .* T(2.0^(-fac.scale_exponent))
+        F_dev, τ_dev = Array(fac.factors), Array(fac.τ)
+        R = W[i <= j ? F_dev[i, j] : zero(W) for i in 1:n, j in 1:n]
+        Q = ka_qr_thin_q(F_dev, τ_dev, W)
+        @test norm(W.(A_e) - Q * R) <= tol * norm(W.(A_e))
+        @test norm(Q' * Q - I) <= tol
+        F_ref, τ_ref, _ = ka_qr_reference!(copy(A_e))
+        @test ka_qr_disagreement(F_dev, τ_dev, F_ref, τ_ref) <= tol
+        x = W.(Array(ldiv!!(similar(x_dev), fac, MtlArray(b))))
+        bwd = norm(W.(A) * x - W.(b)) / (opnorm(W.(A)) * norm(x) + norm(W.(b)))
+        @test bwd <= tol
+
+        # a zero column in the second panel, and NaN in the first and the second panel
+        A_z = copy(A)
+        A_z[:, 33] .= zero(T)
+        fac_z = factorize!!(fac, m, MtlArray(A_z))
+        @test fac_z.info == 33
+        @test Array(fac_z.τ)[33] == 0
+        A_nan = copy(A)
+        A_nan[3, 1] = T(NaN32)
+        A_nan[5, 33] = T(NaN32)
+        fac_nan = factorize!!(fac, m, MtlArray(A_nan))
+        @test !all(isfinite, Array(fac_nan.factors))
+        @test fac_nan.info == ka_qr_reference!(A_nan .* T(2.0^(-fac_nan.scale_exponent)))[3]
     end
 
     @testset "Metal KA LDLT on Hermitian indefinite matrices: $T, n = $n" for T in METAL_ELTYPES,

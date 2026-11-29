@@ -2,73 +2,191 @@
 # implemented in `KernelAbstractions` with overflow-safe column scaling, column-parallel
 # triangular backsolve, zero scalar indexing on the host, and one status readback per
 # factorisation.
+#
+# The factorisation is blocked: the columns are taken in panels of `KA_QR_BLOCK` columns, the last
+# panel holding the remainder. One workgroup factorises a panel column by column, with the
+# reflector `H_k = I − τ_k v_k v_kᴴ`, `v_k[k] = 1` implicit and its other entries stored below the
+# diagonal, and builds the upper triangular `T` of the compact WY form
+# `H_k₀ ⋯ H_k₁ = I − V T Vᴴ` of the panel. A second kernel applies `(I − V T Vᴴ)ᴴ = I − V Tᴴ Vᴴ`
+# to the columns right of the panel, one column per workgroup. A factorisation of `n` columns so
+# launches `2⌈n / KA_QR_BLOCK⌉ − 1` kernels besides the fill of the status buffer.
 
-using KernelAbstractions: @localmem, @synchronize
+using KernelAbstractions: @groupreduce, @localmem, @synchronize
 
-@kernel function ka_qr_reflector_kernel!(A, τ, status, k::Int, m::Int)
-    idx = @index(Global, Linear)
-    if idx == 1
-        F = eltype(A)
-        R = real(F)
-        @inbounds begin
-            amax = zero(R)
-            for i in k:m
-                amax = max(amax, abs(A[i, k]))
+# The columns of a panel, the order of the triangular factor `T`.
+const KA_QR_BLOCK = 32
+
+const KA_QR_WORKGROUP = 64
+
+# Factorise the `nb` columns `k₀:k₀+nb-1` of `A`, rows `k₀:m`, with one workgroup of `G` work-items,
+# and write the `nb × nb` upper triangular factor `T` of the panel into the upper triangle of
+# `Tw`. Each column is scaled by its largest entry before its norm is formed, a column with
+# `σ = 0` is not reflected and takes `τ = 0`, and `status` takes the first column whose diagonal
+# entry of `R` is zero. The reductions are `@groupreduce`s over the rows, which every work-item
+# reaches.
+@kernel function ka_qr_panel_kernel!(A, τ, Tw, status, k₀::Int, nb::Int, m::Int,
+        ::Val{G}, ::Val{B}) where {G, B}
+    tid = @index(Local, Linear)
+    F = eltype(A)
+    R = real(F)
+    l_T = @localmem eltype(A) (B, B)
+    l_z = @localmem eltype(A) (B,)
+    for j in 1:nb
+        c = k₀ + j - 1
+        a = zero(R)
+        i = c + tid - 1
+        @inbounds while i <= m
+            a = max(a, abs(A[i, c]))
+            i += G
+        end
+        amax = @groupreduce(max, a, zero(R))
+        a2 = zero(R)
+        if !iszero(amax)
+            i = c + tid - 1
+            @inbounds while i <= m
+                a2 += abs2(A[i, c] / amax)
+                i += G
             end
-            σ = zero(R)
-            if !iszero(amax)
-                s2 = zero(R)
-                for i in k:m
-                    s2 += abs2(A[i, k] / amax)
+        end
+        s2 = @groupreduce(+, a2, zero(R))
+        σ = amax * sqrt(s2)
+        x₁ = @inbounds A[c, c]
+        @synchronize()
+        τc = zero(F)
+        if !iszero(σ)
+            phase = iszero(x₁) ? one(F) : x₁ / abs(x₁)
+            s_norm = σ / amax
+            u₁ = abs(x₁) / amax
+            v₁ = phase * (s_norm + u₁)
+            τc = F((s_norm + u₁) / s_norm)
+            i = c + tid
+            @inbounds while i <= m
+                A[i, c] = (A[i, c] / amax) / v₁
+                i += G
+            end
+            if tid == 1
+                @inbounds A[c, c] = -phase * σ
+            end
+        end
+        if tid == 1
+            @inbounds begin
+                τ[c] = τc
+                l_T[j, j] = τc
+                if iszero(A[c, c]) && status[1] == Int32(0)
+                    status[1] = Int32(c)
                 end
-                σ = amax * sqrt(s2)
             end
-            if !iszero(σ)
-                x₁ = A[k, k]
-                phase = iszero(x₁) ? one(F) : x₁ / abs(x₁)
-                s_norm = σ / amax
-                u₁ = abs(x₁) / amax
-                v₁ = phase * (s_norm + u₁)
-                τk = (s_norm + u₁) / s_norm
-                τ[k] = F(τk)
-                for i in (k + 1):m
-                    A[i, k] = (A[i, k] / amax) / v₁
+        end
+        @synchronize()
+        # `H_c` on the columns of the panel right of `c`
+        for jj in (c + 1):(k₀ + nb - 1)
+            p = zero(F)
+            i = c + tid
+            @inbounds while i <= m
+                p += conj(A[i, c]) * A[i, jj]
+                i += G
+            end
+            s = @groupreduce(+, p, zero(F))
+            akj = @inbounds A[c, jj]
+            @synchronize()
+            if !iszero(τc)
+                if tid == 1
+                    @inbounds A[c, jj] = (one(τc) - τc) * akj - τc * s
                 end
-                A[k, k] = -phase * σ
-            else
-                τ[k] = zero(F)
+                i = c + tid
+                @inbounds while i <= m
+                    tic = A[i, c] * τc
+                    A[i, jj] -= tic * akj + tic * s
+                    i += G
+                end
             end
-            if iszero(A[k, k]) && status[1] == Int32(0)
-                status[1] = Int32(k)
+            @synchronize()
+        end
+    end
+    # `T[1:j-1, j] = −τ_j T[1:j-1, 1:j-1] V[:, 1:j-1]ᴴ v_j`, with `V[c_j, i] = A[c_j, c_i]` above
+    # the implicit unit entry of `v_j`
+    for j in 2:nb
+        cj = k₀ + j - 1
+        for l in 1:(j - 1)
+            cl = k₀ + l - 1
+            p = zero(F)
+            i = cj + tid
+            @inbounds while i <= m
+                p += conj(A[i, cl]) * A[i, cj]
+                i += G
             end
+            s = @groupreduce(+, p, zero(F))
+            if tid == 1
+                @inbounds begin
+                    τj = l_T[j, j]
+                    l_z[l] = -τj * (conj(A[cj, cl]) + s)
+                end
+            end
+        end
+        @synchronize()
+        if tid < j
+            acc = zero(F)
+            @inbounds for l in tid:(j - 1)
+                acc += l_T[tid, l] * l_z[l]
+            end
+            @inbounds l_T[tid, j] = acc
+        end
+        @synchronize()
+    end
+    if tid <= nb
+        @inbounds for i in 1:tid
+            Tw[i, tid] = l_T[i, tid]
         end
     end
 end
 
-@kernel function ka_qr_apply_kernel!(A, @Const(τ), k::Int, m::Int)
-    dj = @index(Global, Linear)
-    j = k + dj
-    @inbounds begin
-        τk = τ[k]
-        if !iszero(τk)
-            akj = A[k, j]
-            s = zero(akj)
-            for i in (k + 1):m
-                s += conj(A[i, k]) * A[i, j]
-            end
-            A[k, j] = (one(τk) - τk) * akj - τk * s
-            for i in (k + 1):m
-                tik = A[i, k] * τk
-                A[i, j] -= tik * akj + tik * s
-            end
+# Apply `I − V Tᴴ Vᴴ` of the panel `k₀:k₀+nb-1` to column `k₀ + nb + g - 1` of `A`, rows `k₀:m`,
+# with workgroup `g`: `w = Vᴴ c`, `y = Tᴴ w` and `c ← c − V y`.
+@kernel function ka_qr_trailing_kernel!(A, @Const(Tw), k₀::Int, nb::Int, m::Int,
+        ::Val{G}, ::Val{B}) where {G, B}
+    tid = @index(Local, Linear)
+    g = @index(Group, Linear)
+    F = eltype(A)
+    jc = k₀ + nb + g - 1
+    l_w = @localmem eltype(A) (B,)
+    l_y = @localmem eltype(A) (B,)
+    for l in 1:nb
+        cl = k₀ + l - 1
+        p = zero(F)
+        i = cl + tid
+        @inbounds while i <= m
+            p += conj(A[i, cl]) * A[i, jc]
+            i += G
         end
+        s = @groupreduce(+, p, zero(F))
+        if tid == 1
+            @inbounds l_w[l] = A[cl, jc] + s
+        end
+    end
+    @synchronize()
+    if tid <= nb
+        acc = zero(F)
+        @inbounds for i in 1:tid
+            acc += conj(Tw[i, tid]) * l_w[i]
+        end
+        @inbounds l_y[tid] = acc
+    end
+    @synchronize()
+    i = k₀ + tid - 1
+    @inbounds while i <= m
+        acc = zero(F)
+        for l in 1:min(nb, i - k₀ + 1)
+            cl = k₀ + l - 1
+            acc += (i == cl ? l_y[l] : A[i, cl] * l_y[l])
+        end
+        A[i, jc] -= acc
+        i += G
     end
 end
 
 @kernel function ka_qr_qadj_kernel!(
         d, @Const(A), @Const(τ), m::Int, n::Int, ::Val{G}) where {G}
     tid = @index(Local, Linear)
-    l_sum = @localmem eltype(d) (G,)
     l_dk = @localmem eltype(d) (1,)
     for k in 1:n
         @inbounds begin
@@ -84,21 +202,13 @@ end
                     i += G
                 end
             end
-            l_sum[tid] = acc
         end
+        s = @groupreduce(+, acc, zero(eltype(d)))
         @synchronize()
-        for step in 1:trailing_zeros(G)
-            s = G >> step
-            @inbounds if tid <= s
-                l_sum[tid] += l_sum[tid + s]
-            end
-            @synchronize()
-        end
         @inbounds begin
             τk = τ[k]
             if !iszero(τk)
                 dk = l_dk[1]
-                s = l_sum[1]
                 if tid == 1
                     d[k] = (one(τk) - τk) * dk - τk * s
                 end
@@ -132,17 +242,33 @@ end
     @inbounds d[i] = rhs[i]
 end
 
-function ka_qr!(A::AbstractGPUArray, τ::AbstractVector, status::AbstractVector{Int32})
+# The blocked QR of the `m × n` matrix `A`, `m ≥ n`, in place, with `τ` of length `n`, `Tw` the
+# `KA_QR_BLOCK × KA_QR_BLOCK` buffer of the triangular factor of a panel, and the status buffer;
+# returns the index of the first zero diagonal entry of `R`, or 0. The kernels are built on
+# `backend`, which the four-argument method takes from `A`. A buffer of `T` of another size is
+# refused before the first write.
+function ka_qr!(A::AbstractGPUArray, τ::AbstractVector, Tw::AbstractMatrix,
+        status::AbstractVector{Int32})
+    return ka_qr!(get_backend(A), A, τ, Tw, status)
+end
+
+function ka_qr!(backend, A::AbstractGPUArray, τ::AbstractVector, Tw::AbstractMatrix,
+        status::AbstractVector{Int32})
+    size(Tw) == (KA_QR_BLOCK, KA_QR_BLOCK) ||
+        throw(DimensionMismatch("the buffer of T is not KA_QR_BLOCK × KA_QR_BLOCK"))
     m, n = size(A, 1), size(A, 2)
     n == 0 && return 0
-    backend = get_backend(A)
     fill!(status, Int32(0))
-    ref_kernel! = ka_qr_reflector_kernel!(backend)
-    app_kernel! = ka_qr_apply_kernel!(backend)
-    for k in 1:n
-        ref_kernel!(A, τ, status, k, m; ndrange = 1)
-        if k < n
-            app_kernel!(A, τ, k, m; ndrange = n - k)
+    B = KA_QR_BLOCK
+    G = KA_QR_WORKGROUP
+    panel! = ka_qr_panel_kernel!(backend, G)
+    trailing! = ka_qr_trailing_kernel!(backend, G)
+    for k₀ in 1:B:n
+        nb = min(B, n - k₀ + 1)
+        panel!(A, τ, Tw, status, k₀, nb, m, Val(G), Val(B); ndrange = G)
+        nt = n - k₀ - nb + 1
+        if nt > 0
+            trailing!(A, Tw, k₀, nb, m, Val(G), Val(B); ndrange = nt * G)
         end
     end
     isgpu(backend) && synchronize(backend)
@@ -151,15 +277,13 @@ end
 
 function ka_factorize_qr!(fac::DeviceQR, J::AbstractMatrix)
     e = load_factors!(fac.factors, J)
-    info = ka_qr!(fac.factors, fac.τ, fac.status)
-    return DeviceQR(fac.factors, fac.τ, fac.rhs, info, e, fac.status)
+    info = ka_qr!(fac.factors, fac.τ, fac.tfactor, fac.status)
+    return DeviceQR(fac.factors, fac.τ, fac.tfactor, fac.rhs, info, e, fac.status)
 end
 
 function factorize!!(fac::DeviceQR, ::QRFactorization, J::AbstractMatrix)
     return ka_factorize_qr!(fac, J)
 end
-
-const KA_QR_WORKGROUP = 64
 
 function ka_qr_backsolve!(A::AbstractGPUArray, τ::AbstractVector, d::AbstractVector)
     m, n = size(A, 1), size(A, 2)

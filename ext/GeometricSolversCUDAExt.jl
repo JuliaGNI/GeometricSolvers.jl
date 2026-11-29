@@ -47,10 +47,10 @@ function GeometricSolvers.factorize!!(
 ) where {T <: BlasFloat}
     e = GeometricSolvers.load_factors!(fac.factors, J)
     isempty(fac.factors) &&
-        return DeviceQR(fac.factors, fac.τ, fac.rhs, 0, e, fac.status)
+        return DeviceQR(fac.factors, fac.τ, fac.tfactor, fac.rhs, 0, e, fac.status)
     CUDA.CUSOLVER.geqrf!(fac.factors, fac.τ)
     info = _cusolver_qr_info(fac.factors)
-    return DeviceQR(fac.factors, fac.τ, fac.rhs, info, e, fac.status)
+    return DeviceQR(fac.factors, fac.τ, fac.tfactor, fac.rhs, info, e, fac.status)
 end
 
 function GeometricSolvers.backsolve!(

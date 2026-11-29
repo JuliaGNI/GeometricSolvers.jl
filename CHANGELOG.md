@@ -9,6 +9,31 @@ so that a compat-only bump can be told apart from an interface change.
 
 ## [Unreleased] — targeting 0.1.1
 
+### New Features
+
+- **The device Householder QR of `QRFactorization` on an `AbstractGPUArray` is blocked, and a
+  factorisation of `n` columns launches `2⌈n/32⌉ − 1` kernels plus the status fill, where it
+  launched `2n − 1`.** This is the KernelAbstractions path `ka_qr!`, which Metal runs for every
+  element type because Metal has no vendor QR, and which `JLArray` and any device array without a
+  vendor method run. A workgroup factorises a panel of `KA_QR_BLOCK = 32` columns and builds the
+  triangular factor `T` of its compact WY form `I − V T Vᴴ`; a second kernel applies
+  `I − V Tᴴ Vᴴ` to the columns right of the panel, one column per workgroup. Before, each column
+  took one reflector kernel with a single work-item and one apply kernel. The reflector convention
+  (`H_k = I − τ_k v_k v_kᴴ`, real `τ`, implicit `v_k[k] = 1`, `R[k,k] = −phase·σ`), the stored
+  layout of `factors` and `τ` and the status `info` (the first zero diagonal entry of `R`) are
+  unchanged, so `ka_qr_backsolve!` and the conversion of a vendor `geqrf!` factor stay as they
+  are. The column reductions of the panel kernel and of the workgroup reduction in
+  `ka_qr_qadj_kernel!` (the `Qᴴ` apply of the solve) use KernelAbstractions' `@groupreduce` in
+  place of a hand-written local-memory tree. `DeviceQR` has a new field `tfactor`, the `32 × 32`
+  device buffer of `T`, which `init_linear` allocates for a square and a rectangular matrix; its
+  type is the type parameter `A` of `factors`, so `DeviceQR{A, T, V, S}` keeps its four
+  parameters. The positional constructor takes it after `τ`:
+  `DeviceQR(factors, τ, tfactor, rhs, info, scale_exponent, status)`. `DeviceQR` is neither
+  exported nor public, so only code that builds one positionally must pass the buffer, and
+  `ka_qr!` raises a `DimensionMismatch` for a `tfactor` that is not `KA_QR_BLOCK × KA_QR_BLOCK`.
+  `scripts/hardware/ka_lu_large.jl` splits the KA QR factorisation into the panel kernel and the
+  trailing compact WY update in its `phase 1` and `phase 2` columns.
+
 ### Bug Fixes
 
 - **`scripts/hardware/sync_cost.jl` adapts its `Newton()` to `Float32` with `ToReal`, as `solve`
