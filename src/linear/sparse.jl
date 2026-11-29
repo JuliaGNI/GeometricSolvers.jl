@@ -108,7 +108,7 @@ function factorize!!(
 end
 
 function ldiv!!(d::Vector{T}, fac::UMFPACKLU{T}, r::Vector{T}) where {T <: UMFPACKEltype}
-    # SparseArrays before Julia 1.13.3 throws an `ArgumentError` for an aliased UMFPACK solve
-    ldiv!(d, fac.lu, Base.mightalias(d, r) ? copy(r) : r)
+    # SparseArrays before Julia 1.13.3 throws an `ArgumentError` for `d === r`
+    ldiv!(d, fac.lu, d === r ? copy(r) : r)
     return d
 end
