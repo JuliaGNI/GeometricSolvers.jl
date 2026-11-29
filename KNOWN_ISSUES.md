@@ -536,7 +536,7 @@
 
 ### K92 · The launch counts and the bare `synchronize` calls of `scripts/hardware/sync_cost.jl` come from a reading of the source, and no test sees them drift from what the step runs
 
-- **location:** `scripts/hardware/sync_cost.jl:160` (`phase_counts`), `:211` (`KA_SYNCS`)
+- **location:** `scripts/hardware/sync_cost.jl:160` (`phase_counts`), `:213` (`KA_SYNCS`)
 - **evidence:** On `jlarray` the script counts the host reads of each phase (a more specific
   `copyto!` from a `JLArray` to an `Array`), so a change of `src/` that adds or removes a host read
   in the step changes `r.reads` and fails the testset "sync_cost.jl runs on jlarray at n = 64" of
@@ -549,20 +549,6 @@
   script count it. The vendor counts (CUDA, Metal) are not run on a device at all.
 - **kind:** missing test
 - **found:** 2026-11-16 (critic of the measurement scripts)
-
-### K173 · The vendor `factorize` wait counts of `scripts/hardware/sync_cost.jl` miss the host read of `matrix_exponent`
-
-- **location:** `scripts/hardware/sync_cost.jl:175` (`phase_counts`, vendor path)
-- **evidence:** `load_factors!` (`src/linear/dense.jl:206`) calls `matrix_exponent`
-  (`src/linear/factors.jl:833`), a device `maximum` that the host reads, and the Metal, CUDA and
-  AMDGPU extensions call `load_factors!` before the library factorisation. `phase_counts` gives
-  the vendor `factorize` phase one wait on Metal `(2, 1)` and on CUDA `(1, 1)`; each has two. On
-  `jlarray` the counted reads show the same read on the KA path (2 host reads in `factorize`),
-  where the constant `(2n, 2)` also has one wait too few but the counted waits replace it. With
-  `t_sync = waits × t_drained`, the missing wait is one drained wait per step, 0.12–0.17 ms on an
-  Apple M4 Max (Metal.jl 1.12.1, one run).
-- **kind:** defect
-- **found:** 2026-11-29 (branch verifier of the measurement scripts)
 
 ### K90 · The residual floor of a `RAS` local solve separates a converged block from one with an error of `√eps ‖x_i‖` only where `n_i κ_F(J_i) < 1/√eps`
 

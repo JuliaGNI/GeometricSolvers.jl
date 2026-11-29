@@ -37,10 +37,14 @@ so that a compat-only bump can be told apart from an interface change.
     0.0004–0.0007 ms at `n = 64, 256, 1024`.
   - **Counted reads on `JLArray`:** on `jlarray` the script counts every copy from the device to
     the host in each phase. Its waits are these reads plus the two bare `synchronize` calls of the
-    source: 9 per step, against the 8 of the source reading. The extra wait is the host
-    `maximum` of `matrix_exponent` in the factorisation, which the source reading missed.
+    source: 9 per step.
+  - **One more wait in each factorisation:** the source reading gave 8 waits per step on the KA
+    path, and one wait in the factorisation of Metal and of CUDA. It missed the host `maximum` of
+    `matrix_exponent`, which `factorize!!` reads before it factorises, on every path. The counts
+    are now 3 waits in the KA factorisation and 2 on Metal and CUDA. With the drained wait as the
+    cost of a wait, the missed wait was about 0.15 ms per step on an Apple M4 Max.
   - **Not fixed:** the launches, the bare `synchronize` calls and the waits on Metal and CUDA
-    still come from a reading of the source (K92).
+    come from a reading of the source (K92).
 
 ### Bug Fixes
 

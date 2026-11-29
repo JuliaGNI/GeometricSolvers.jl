@@ -160,19 +160,21 @@ end
 function phase_counts(path::Symbol, n::Int, device::AbstractString)
     path === :host && return fill((0, 0), 5)
     # The Jacobian buffer of a `Newton` state on a device array is the factor's own storage, so
-    # `factorize!!` copies nothing before it factorises.
+    # `factorize!!` copies nothing before it factorises. On both paths `factorize!!` first reads
+    # `matrix_exponent`'s maximum of the matrix (`load_factors!`).
     if path === :ka
-        # factorize: status fill, n pivot and n - 1 update kernels; synchronize and status copy.
+        # factorize: status fill, n pivot and n - 1 update kernels; the maximum, synchronize and
+        # status copy.
         # direction: `rhs_exponent`'s maximum and the backsolve's synchronize; copy, permuted
         # forward solve, n - 1 column and one diagonal kernel, sign change.
-        fac = (2n, 2)
+        fac = (2n, 3)
         dir = (n + 3, 2)
     else
-        # factorize: the library factorisation, whose status the host reads; on Metal also the
-        # broadcast of the pivots that MPS returns in a new array into the factor's own
-        # (`_mps_lu_finish!` of the Metal extension).
+        # factorize: the maximum; the library factorisation, whose status the host reads; on
+        # Metal also the broadcast of the pivots that MPS returns in a new array into the factor's
+        # own (`_mps_lu_finish!` of the Metal extension).
         # direction: `rhs_exponent`'s maximum; copy, the library solve, sign change.
-        fac = device == "metal" ? (2, 1) : (1, 1)
+        fac = device == "metal" ? (2, 2) : (1, 2)
         dir = (3, 1)
     end
     return [

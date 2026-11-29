@@ -668,9 +668,10 @@ end
 end
 
 @testset "the vendor counts of sync_cost.jl name the device" begin
-    @test SyncCost.phase_counts(:vendor, 64, "metal")[3] == (2, 1)
-    @test SyncCost.phase_counts(:vendor, 64, "cuda")[3] == (1, 1)
-    @test SyncCost.phase_counts(:ka, 64, "metal")[3] == (128, 2)
+    # each factorisation reads `matrix_exponent`'s maximum before it factorises
+    @test SyncCost.phase_counts(:vendor, 64, "metal")[3] == (2, 2)
+    @test SyncCost.phase_counts(:vendor, 64, "cuda")[3] == (1, 2)
+    @test SyncCost.phase_counts(:ka, 64, "metal")[3] == (128, 3)
 end
 
 @testset "sync_cost.jl runs on $dev at n = 64" for dev in ("cpu", "jlarray")
@@ -697,6 +698,9 @@ end
         # and the two norms of the update; with the two bare synchronisations of the source
         @test r.reads == [0, 2, 2, 1, 2]
         @test r.waits == 9
+        # the source reading of the KA path gives the counted waits of each phase
+        @test last.(SyncCost.phase_counts(:ka, 64, "jlarray")) ==
+              r.reads .+ SyncCost.KA_SYNCS
         @test occursin("# waits: host reads counted, synchronize from src/", out)
         @test occursin("| 2 host reads counted, 1 synchronize |", out)
         @test r.launches == 3 * 64 + 11
