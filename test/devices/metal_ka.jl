@@ -133,6 +133,35 @@ if Metal.functional() && !on_virtual_gpu()
         @test fac_nan.info == ka_qr_reference!(A_nan .* T(2.0^(-fac_nan.scale_exponent)))[3]
     end
 
+    # A complex matrix of `ForwardDiff.Dual` entries with many partials: the panel kernel's
+    # workgroup memory grows with the size of the element type and fits the 32 KiB of Metal here;
+    # the values of the factor agree with the host reference of the same matrix
+    @testset "Metal KA blocked QR of a complex Dual matrix of $N partials" for N in (8, 12)
+        n = 35
+        b = GeometricSolvers.KA_QR_BLOCK
+        A, _ = ka_qr_matrix(Xoshiro(7), ComplexF32, n, n, 10)
+        rng = Xoshiro(8)
+        dual(x) = ForwardDiff.Dual{Nothing}(x,
+            ForwardDiff.Partials(ntuple(_ -> Float32(randn(rng)), Val(N))))
+        Ad = [complex(dual(real(z)), dual(imag(z))) for z in A]
+        F = eltype(Ad)
+        @test F === Complex{ForwardDiff.Dual{Nothing, Float32, N}}
+        value(z) = complex(ForwardDiff.value(real(z)), ForwardDiff.value(imag(z)))
+        finite(z) = all(isfinite, ForwardDiff.partials(real(z))) &&
+                    all(isfinite, ForwardDiff.partials(imag(z))) && isfinite(value(z))
+        A_dev = MtlArray(Ad)
+        τ_dev = MtlArray(zeros(F, n))
+        info = GeometricSolvers.ka_qr!(
+            A_dev, τ_dev, MtlArray(zeros(F, b, b)), MtlArray(zeros(Int32, 1)))
+        @test info == 0
+        F_dev, τ_h = Array(A_dev), Array(τ_dev)
+        @test all(finite, F_dev) && all(finite, τ_h)
+        F_ref, τ_ref, info_ref = ka_qr_reference!(copy(Ad))
+        @test info_ref == 0
+        @test ka_qr_disagreement(value.(F_dev), value.(τ_h), value.(F_ref), value.(τ_ref)) <=
+              16 * n * Float64(eps(Float32))
+    end
+
     @testset "Metal KA LDLT on Hermitian indefinite matrices: $T, n = $n" for T in METAL_ELTYPES,
         n in (2, 16, 65)
 

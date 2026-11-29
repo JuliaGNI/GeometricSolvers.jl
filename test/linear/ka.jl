@@ -1682,3 +1682,26 @@ struct KAQRNestedTag end
     @test info == 0
     @test all(partials_finite, F) && all(partials_finite, τ)
 end
+
+# A complex matrix of `ForwardDiff.Dual` entries with many partials, the element type whose panel
+# kernel needs the most workgroup memory of the Metal rows: the values of the factor agree with the
+# host reference of the same matrix, and every value and partial is finite
+@testset "blocked Householder QR of a complex Dual matrix of $N partials" for N in (8, 12)
+    n = 35
+    A, _ = ka_qr_matrix(Xoshiro(7), ComplexF32, n, n, 10)
+    rng = Xoshiro(8)
+    dual(x) = ForwardDiff.Dual{Nothing}(x,
+        ForwardDiff.Partials(ntuple(_ -> Float32(randn(rng)), Val(N))))
+    Ad = [complex(dual(real(z)), dual(imag(z))) for z in A]
+    @test eltype(Ad) === Complex{ForwardDiff.Dual{Nothing, Float32, N}}
+    value(z) = complex(ForwardDiff.value(real(z)), ForwardDiff.value(imag(z)))
+    finite(z) = all(isfinite, ForwardDiff.partials(real(z))) &&
+                all(isfinite, ForwardDiff.partials(imag(z))) && isfinite(value(z))
+    F, τ, info = ka_qr_on_device(Ad)
+    @test info == 0
+    @test all(finite, F) && all(finite, τ)
+    F_ref, τ_ref, info_ref = ka_qr_reference!(copy(Ad))
+    @test info_ref == 0
+    @test ka_qr_disagreement(value.(F), value.(τ), value.(F_ref), value.(τ_ref)) <=
+          16 * n * Float64(eps(Float32))
+end

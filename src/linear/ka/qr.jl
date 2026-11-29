@@ -19,17 +19,16 @@ const KA_QR_BLOCK = 16
 const KA_QR_WORKGROUP = 64
 
 # Factorise the `nb` columns `k₀:k₀+nb-1` of `A`, rows `k₀:m`, with one workgroup of `G` work-items,
-# and write the `nb × nb` upper triangular factor `T` of the panel into the upper triangle of
-# `Tw`. Each column is scaled by its largest entry before its norm is formed, a column with
-# `σ = 0` is not reflected and takes `τ = 0`, and `status` takes the first column whose diagonal
-# entry of `R` is zero. The reductions are `@groupreduce`s over the rows, which every work-item
-# reaches.
+# and build the `nb × nb` upper triangular factor `T` of the panel in the upper triangle of the
+# device buffer `Tw`, not in workgroup memory. Each column is scaled by its largest entry before
+# its norm is formed, a column with `σ = 0` is not reflected and takes `τ = 0`, and `status` takes
+# the first column whose diagonal entry of `R` is zero. The reductions are `@groupreduce`s over the
+# rows, which every work-item reaches.
 @kernel function ka_qr_panel_kernel!(A, τ, Tw, status, k₀::Int, nb::Int, m::Int,
         ::Val{G}, ::Val{B}) where {G, B}
     tid = @index(Local, Linear)
     F = eltype(A)
     R = real(F)
-    l_T = @localmem eltype(A) (B, B)
     l_z = @localmem eltype(A) (B,)
     for j in 1:nb
         c = k₀ + j - 1
@@ -71,7 +70,7 @@ const KA_QR_WORKGROUP = 64
         if tid == 1
             @inbounds begin
                 τ[c] = τc
-                l_T[j, j] = τc
+                Tw[j, j] = τc
                 if iszero(A[c, c]) && status[1] == Int32(0)
                     status[1] = Int32(c)
                 end
@@ -118,7 +117,7 @@ const KA_QR_WORKGROUP = 64
             s = @groupreduce(+, p, zero(F))
             if tid == 1
                 @inbounds begin
-                    τj = l_T[j, j]
+                    τj = Tw[j, j]
                     l_z[l] = -τj * (conj(A[cj, cl]) + s)
                 end
             end
@@ -127,16 +126,11 @@ const KA_QR_WORKGROUP = 64
         if tid < j
             acc = zero(F)
             @inbounds for l in tid:(j - 1)
-                acc += l_T[tid, l] * l_z[l]
+                acc += Tw[tid, l] * l_z[l]
             end
-            @inbounds l_T[tid, j] = acc
+            @inbounds Tw[tid, j] = acc
         end
         @synchronize()
-    end
-    if tid <= nb
-        @inbounds for i in 1:tid
-            Tw[i, tid] = l_T[i, tid]
-        end
     end
 end
 
