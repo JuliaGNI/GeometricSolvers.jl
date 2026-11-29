@@ -1652,12 +1652,13 @@
   `ForwardDiff.Dual{Float32, N}` with `N ≥ 30`; with CUDA's 48 KiB of static shared memory, it
   exceeds it for `ForwardDiff.Dual{Float64, N}` with `N ≥ 22`,
   `Complex{ForwardDiff.Dual{Float64, N}}` with `N ≥ 14` and the nested
-  `Dual{Dual{Float64, 4}, 4}`, and the unblocked kernels fit for all of them. The bounds are computed from the formula, whose byte count Metal's launch error
-  reports: with `T` in workgroup memory as well, `400·sizeof(F) + 128·sizeof(real(F))` bytes,
-  `ka_qr!` of a `35 × 35` `Complex{ForwardDiff.Dual{Nothing, Float32, N}}` matrix on an `MtlArray`
-  throws `Threadgroup memory size (33408) exceeds the maximum threadgroup memory allowed (32768)`
-  for `N = 8` and `(48256)` for `N = 12` (Apple M4 Max, Metal.jl 1.12.1, KernelAbstractions
-  0.10.9, Julia 1.13.4), and the same matrices factorise with `T` in the device buffer.
+  `Dual{Dual{Float64, 4}, 4}`, and the unblocked kernels fit for all of them. The bounds are
+  computed from the formula, whose byte count Metal's launch error reports: with `T` in workgroup
+  memory as well, `400·sizeof(F) + 128·sizeof(real(F))` bytes, `ka_qr!` of a `35 × 35`
+  `Complex{ForwardDiff.Dual{Nothing, Float32, N}}` matrix on an `MtlArray` throws
+  `Threadgroup memory size (33408) exceeds the maximum threadgroup memory allowed (32768)` for
+  `N = 8` and `(48256)` for `N = 12` (Apple M4 Max, Metal.jl 1.12.1, Julia 1.13.4), and the same
+  matrices factorise with `T` in the device buffer.
   The bounds themselves are not measured: a probe of `ka_qr!` on Metal at `N = 18, 19` (complex)
   and `N = 29, 30` (real) did not finish within 25 minutes of Apple's GPU compiler. CUDA is not
   measured. The error is raised at the launch, before any entry is written.
