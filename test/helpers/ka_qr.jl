@@ -16,8 +16,8 @@ using Random: AbstractRNG
     ka_qr_reference!(A) -> (A, τ, info)
 
 Factorise `A` in place by the unblocked Householder QR, with the formulas of the device kernels,
-one column after the other, and return the factor, the reflector scales `τ` and the index of the first zero diagonal
-entry of `R`, or 0.
+one column after the other, and return the factor, the reflector scales `τ` and the index of the
+first zero diagonal entry of `R`, or 0.
 """
 function ka_qr_reference!(A::AbstractMatrix{F}) where {F}
     R = real(F)
