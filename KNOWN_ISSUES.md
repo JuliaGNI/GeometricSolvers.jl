@@ -522,7 +522,7 @@
   of a `LeastSquaresProblem` with `QRFactorization(Float32)` and a `Float64` iterate calls this
   `backsolve!` on the `m × n` factor with the length-`m` right-hand side
   (`src/linear/mixed.jl:19`). The same-type solve goes to the own-kernel `backsolve_shifted!`
-  (`src/linear/ka/qr.jl:361`), which throws no error but, for complex `T`, gives a wrong
+  (`src/linear/ka/qr.jl:370`), which throws no error but, for complex `T`, gives a wrong
   solution: the cuSOLVER `geqrf!` factor has the LAPACK `τ` (H = I − τ v vᴴ), and the own
   `qadj` kernel applies I − τ v vᴴ as Hᴴ, which holds for the LAPACK factor only with
   `conj.(τ)`. A host `LAPACK.geqrf!` factor solved with `ka_qr_backsolve!` on a `JLArray` fails
@@ -905,7 +905,7 @@
 
 ### K120 · The own KA QR solve does not check the length of the vector against the rows of the factor
 
-- **location:** `src/linear/ka/qr.jl:341-354` (`ka_qr_backsolve!`), `:361-371`
+- **location:** `src/linear/ka/qr.jl:350-363` (`ka_qr_backsolve!`), `:370-380`
   (`backsolve_shifted!` of `DeviceQR`)
 - **evidence:** `ka_qr_backsolve!` takes `m, n = size(A)` and its kernels write `d[1:m]` by index
   under `@inbounds`, whatever the length of `d`. A square `DeviceQR` of `[4 0; 0 9]` with
@@ -1565,12 +1565,16 @@
 - **kind:** defect
 - **found:** 2026-11-29, the critic of DK-QR round 1 (part DK of the extension plan)
 
-### K174 · A `ForwardDiff.Dual` matrix of values near `floatmin` and partials of order one gives more non-finite partials in the blocked QR factor than in the unblocked one, on matrices where the unblocked factor has non-finite partials too
+### K174 · For some `ForwardDiff.Dual` matrices with values or partials near the ends of the floating-point range, the blocked QR factor has more non-finite entries or less accurate values than the unblocked factor
 
 - **location:** `src/linear/ka/qr.jl:186` (`ka_qr_trailing_kernel!`, the compact WY update of
-  the columns right of a panel), and `src/linear/dense.jl:204` (`load_factors!`, with
+  the columns right of a panel), `src/linear/ka/qr.jl:174-177` (`ka_qr_trailing_exponent` of a
+  `Dual`, the scale of a trailing column), and `src/linear/dense.jl:204` (`load_factors!`, with
   `matrix_exponent` at `src/linear/factors.jl:838`) on the path of `factorize!!`
-- **evidence:**
+- **evidence:** three cases, each with `ka_qr!` on a `JLArray` (Julia 1.13.4); "base" is the
+  unblocked kernel of `c3d1ad4`. In every case `info == 0`.
+
+  **Values near `floatmin`, partials of order one.**
 
   ```julia
   const D = ForwardDiff.Dual
@@ -1580,29 +1584,55 @@
   Am = D.(V, P)                                         # n = 20
   ```
 
-  The count of factor entries with a non-finite partial, from `ka_qr!` on a `JLArray` and from
-  `factorize!!` of `QRFactorization()` on a `JLArray`, is the same for `T = Float32` and
-  `Float64` (Julia 1.13.4); "base" is the unblocked kernel of `c3d1ad4`:
+  The count of factor entries with a non-finite partial, from `ka_qr!` and from `factorize!!` of
+  `QRFactorization()` on a `JLArray`, is the same for `T = Float32` and `Float64`:
 
   | matrix | `ka_qr!`, base | `ka_qr!`, blocked | `factorize!!`, base | `factorize!!`, blocked |
   |:--|--:|--:|--:|--:|
   | `At` | 144 | 162 | 161 | 179 |
   | `Am` | 49 | 69 | 58 | 78 |
 
-  In every case the values are finite and `info == 0`. The trailing update applies the
-  reflectors of a panel together, through the triangular factor `T` of the compact WY form, where
-  the unblocked kernel applies them one at a time; with values near `floatmin` the partials of
-  the reflectors are of order `1 / floatmin` (largest finite one on `At`: `1.64e38` in `Float32`,
-  `8.66e307` in `Float64`), and their products leave the range in more entries. The power of two
-  that scales a trailing `Dual` column does not cause it: with `ka_qr_trailing_exponent` of a
-  `Dual` set to 0, so that no `Dual` column is scaled, the counts of `ka_qr!` are the same.
-  `load_factors!` takes the scale of
-  the matrix from the values alone (`matrix_exponent`), so `factorize!!` raises the partials by
-  the same large `2^-e` as the values: on `D.(T.(M2) .* floatmin(T), one(T))`,
+  In every case the values are finite. The trailing update applies the reflectors of a panel
+  together, through the triangular factor `T` of the compact WY form, where the unblocked kernel
+  applies them one at a time; with values near `floatmin` the partials of the reflectors are of
+  order `1 / floatmin` (largest finite one on `At`: `1.64e38` in `Float32`, `8.66e307` in
+  `Float64`), and their products leave the range in more entries. The power of two that scales a
+  trailing `Dual` column does not cause it: with `ka_qr_trailing_exponent` of a `Dual` set to 0,
+  so that no `Dual` column is scaled, the counts of `ka_qr!` are the same. `load_factors!` takes
+  the scale of the matrix from the values alone (`matrix_exponent`), so `factorize!!` raises the
+  partials by the same large `2^-e` as the values: on `D.(T.(M2) .* floatmin(T), one(T))`,
   `M2 = ones(20, 20) .+ 1e-3 .* randn(Xoshiro(1), 20, 20)`, `ka_qr!` gives no non-finite partial
   and `factorize!!` gives 400, on `c3d1ad4` and on the blocked kernel alike. The entry does not
   claim that the true derivative is finite.
+
+  **One column of subnormal values, partials zero.** `V = copy(A3)` with `n = 35` and
+  `V[:, 20] .*= s`, and `D.(V, zero(T))`. The values of the factor disagree with `ka_qr!` of `V`
+  by `ka_qr_disagreement` (`test/helpers/ka_qr.jl`), in units of `eps(T)`:
+
+  | `T`, `s` | base | blocked |
+  |:--|--:|--:|
+  | `Float32`, `1e-40` | 0 | 366 |
+  | `Float32`, `1e-44` | 0 | 2 |
+  | `Float64`, `1e-310` | 0 | 1710 |
+  | `Float64`, `1e-320` | 0 | 1.12e13 |
+
+  The trailing kernel never scales a `Dual` column up (`e ≥ 0`), so a column of subnormal values
+  goes through the update at its own scale and loses significand bits; the plain column is
+  scaled up first. No partial is involved.
+
+  **One value at `floatmax`, partials from 0 up to `floatmax`.** `V = copy(A3)` with `n = 35` and
+  `V[3, 20] = floatmax(T)`; partials `P = ones(T, 35, 35)` with column 20 set to `A3[:, 20]`
+  scaled to the norm `p`; `D.(V, P)`. Counts of factor entries:
+
+  | `T`, `p` | non-finite values, base / blocked | non-finite partials, base / blocked |
+  |:--|--:|--:|
+  | `Float32`, 0, 1 or `0.9 floatmax` | 0 / 0 | 274 / 263 |
+  | `Float64`, 0 or 1 | 0 / 0 | 274 / 263 |
+  | `Float64`, `0.9 floatmax` | 0 / 273 | 275 / 275 |
+
+  `ka_qr!` of `V` gives finite values on both kernels.
 - **kind:** defect
-- **found:** 2026-11-29, the critic of DK-QR verify round 3 (part DK of the extension plan), on
-  the form that clause 6 of DK-QR prescribes; the counts of the blocked kernel are those of its
-  trailing scale from the largest component of a `Dual` column
+- **found:** 2026-11-29, the critics of DK-QR verify rounds 3 and 5 (part DK of the extension
+  plan), on the form that clause 6 of DK-QR prescribes; the counts of the blocked kernel are those
+  of its trailing scale from the largest component of a `Dual` column, capped by its values;
+  the found-late findings of verify round 5 are the second and the third case

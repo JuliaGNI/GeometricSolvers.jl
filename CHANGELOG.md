@@ -44,8 +44,10 @@ so that a compat-only bump can be told apart from an interface change.
   far below the partials keep their significand bits. A `Dual` matrix with partials of column
   norm near `floatmax` and values of order one gives a finite factor in values and partials. A
   `Dual` matrix of values near `floatmin` and partials of order one can give non-finite partials
-  in some entries (K174 in `KNOWN_ISSUES.md`). Any other element type, such as `BigFloat`, is not
-  scaled.
+  in some entries, and a `Dual` column of subnormal values, or with a value at `floatmax` and
+  partials near `floatmax`, can give less accurate values or non-finite values where the
+  unblocked kernel gave neither (K174 in `KNOWN_ISSUES.md`). Any other element type, such as
+  `BigFloat`, is not scaled.
 
 ### Bug Fixes
 
