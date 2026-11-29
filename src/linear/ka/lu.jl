@@ -21,10 +21,14 @@ const KA_LU_BLOCK = 32
 
 const KA_LU_WORKGROUP = 64
 
-# The pivot measure `|re| + |im|` of an entry, `Inf` for an entry with a `NaN`: a column with a
-# `NaN` then picks a row in its range, the lower one of the rows of a `NaN` or an `Inf`.
+# The work-items of the panel kernel's one workgroup.
+const KA_LU_PANEL_WORKGROUP = 256
+
+# The pivot measure `|re| + |im|` of an entry, the value of it for a `ForwardDiff.Dual`, which is
+# what a comparison of two `Dual`s compares; `Inf` for an entry with a `NaN`: a column with a `NaN`
+# then picks a row in its range, the lower one of the rows of a `NaN` or an `Inf`.
 @inline function ka_lu_pivot_measure(a)
-    m = abs1(a)
+    m = scale_value(abs1(a))
     return isnan(m) ? oftype(m, Inf) : m
 end
 
@@ -40,8 +44,8 @@ end
 @kernel function ka_lu_panel_kernel!(
         A, ipiv, status, k₀::Int, nb::Int, n::Int, ::Val{G}) where {G}
     tid = @index(Local, Linear)
-    R = real(eltype(A))
-    none = (-one(R), typemax(Int32))
+    P = typeof(scale_value(zero(real(eltype(A)))))
+    none = (-one(P), typemax(Int32))
     for j in 1:nb
         c = k₀ + j - 1
         best = none
@@ -187,11 +191,12 @@ function ka_lu!(backend, A::AbstractGPUArray, ipiv::AbstractVector{Int32},
     fill!(status, Int32(0))
     B = KA_LU_BLOCK
     G = KA_LU_WORKGROUP
-    panel! = ka_lu_panel_kernel!(backend, G)
+    Gp = KA_LU_PANEL_WORKGROUP
+    panel! = ka_lu_panel_kernel!(backend, Gp)
     trailing! = ka_lu_trailing_kernel!(backend, G)
     for k₀ in 1:B:n
         nb = min(B, n - k₀ + 1)
-        panel!(A, ipiv, status, k₀, nb, n, Val(G); ndrange = G)
+        panel!(A, ipiv, status, k₀, nb, n, Val(Gp); ndrange = Gp)
         nt = n - k₀ - nb + 1
         if nt > 0
             trailing!(A, k₀, nb, n, Val(G), Val(B); ndrange = nt * G)

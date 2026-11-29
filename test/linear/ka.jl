@@ -1855,13 +1855,14 @@ end
 end
 
 @testset "blocked LU pivot ties pick the lower row: $T" for T in ELTYPES
-    n = 130
-    # a tie between rows `r₁ < r₂` of column `c`, where the work-item `(i - c) mod 64 + 1` reads
-    # row `i`: in two work-items, in one work-item (`r₂ = r₁ + 64`), with `r₁` in the later
-    # work-item (`(33, 96, 98)`), rows 32 and 33 at the end of the first panel, and the diagonal
-    # row in the last panel
-    for (c, r₁, r₂) in ((1, 2, 5), (1, 3, 67), (33, 96, 98), (33, 40, 130), (31, 32, 33),
-        (129, 129, 130))
+    n = 300
+    @test GeometricSolvers.KA_LU_PANEL_WORKGROUP == 256
+    # a tie between rows `r₁ < r₂` of column `c`, where the work-item `(i - c) mod 256 + 1` of the
+    # panel kernel reads row `i`: in two work-items, in one work-item (`r₂ = r₁ + 256`), with `r₁`
+    # in the later work-item (`(33, 288, 290)`), rows 32 and 33 at the end of the first panel, and
+    # the diagonal row in the last panel
+    for (c, r₁, r₂) in ((1, 2, 5), (1, 3, 259), (33, 288, 290), (33, 40, 300), (31, 32, 33),
+        (299, 299, 300))
         A = Matrix{T}(I, n, n) .* T(0.5)
         A[r₁, c] = T(4)
         # `|re| + |im|` ties, not `abs`

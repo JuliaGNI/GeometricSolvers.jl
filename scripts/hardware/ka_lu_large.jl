@@ -84,7 +84,8 @@ function ka_phases!(fac::DeviceLU, J)
     backend = get_backend(A)
     B = GeometricSolvers.KA_LU_BLOCK
     G = GeometricSolvers.KA_LU_WORKGROUP
-    panel! = GeometricSolvers.ka_lu_panel_kernel!(backend, G)
+    Gp = GeometricSolvers.KA_LU_PANEL_WORKGROUP
+    panel! = GeometricSolvers.ka_lu_panel_kernel!(backend, Gp)
     trailing! = GeometricSolvers.ka_lu_trailing_kernel!(backend, G)
     copyto!(A, J)
     fill!(status, Int32(0))
@@ -94,7 +95,7 @@ function ka_phases!(fac::DeviceLU, J)
     for k₀ in 1:B:n
         nb = min(B, n - k₀ + 1)
         t0 = time_ns()
-        panel!(A, ipiv, status, k₀, nb, n, Val(G); ndrange = G)
+        panel!(A, ipiv, status, k₀, nb, n, Val(Gp); ndrange = Gp)
         KernelAbstractions.synchronize(backend)
         t1 += (time_ns() - t0) / 1e9
         nt = n - k₀ - nb + 1
