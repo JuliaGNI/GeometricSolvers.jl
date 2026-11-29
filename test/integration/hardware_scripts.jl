@@ -696,7 +696,7 @@ end
         # the launch count of the factorisation takes the Jacobian buffer as the factor storage
         jl = SyncCost.select_device("jlarray"; io = devnull)
         prob, p, x0 = SyncCost.make_problem(jl, 64)
-        state = Base.invokelatest(SyncCost.init_state, SyncCost.Newton(), prob, x0, p)
+        state = Base.invokelatest(SyncCost.init_state, r.method, prob, x0, p)
         @test state.J === state.fac.factors
     end
     @test r.arithmetic ≈ r.step - r.sync
