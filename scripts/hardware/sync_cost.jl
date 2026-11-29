@@ -46,7 +46,7 @@
 # addition. The two are timed alternately, in the order of the step and the phases above. The
 # synchronisation time of the step is `waits × t_drained`, and its arithmetic time is the measured
 # step less that. `t_wait`, the median time of one wait with no work queued (a `synchronize` and a
-# reduction of a one-entry array read by the host), stays in the note for comparison: it is the
+# reduction of a one-entry array read by the host), is in the note for comparison: it is the
 # floor of a wait, not its cost in a step. The timed step ends with one synchronisation of the
 # measurement, and the timed phases with five, none of them in `waits`; the phases are therefore
 # not summed into the arithmetic time, and the note says when they do not sum to within 10 % of
@@ -144,13 +144,13 @@ function step_phases(m, prob, x0, p, sync; clock = seconds)
     return times
 end
 
-function step_time(m, prob, x0, p, sync; clock = seconds)
+function step_time(m, prob, x0, p, sync)
     state, x, Fx = start_step(m, prob, x0, p)
     sync()
-    t0 = clock()
+    t0 = seconds()
     _, _, _, info = step!!(state, m, prob, x, Fx, p)
     sync()
-    t = clock() - t0
+    t = seconds() - t0
     info.code == SUCCESS || error("the step returned $(info.code)")
     return t
 end

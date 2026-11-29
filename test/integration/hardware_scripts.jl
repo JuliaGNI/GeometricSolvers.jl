@@ -746,9 +746,11 @@ end
 
 @testset "sync_cost.jl counts each copy from a JLArray to the host, and nothing else" begin
     jl = SyncCost.select_device("jlarray"; io = devnull)
-    # a second call defines nothing more
+    # a second call defines nothing more, so the world age stays
     SyncCost.count_host_reads!(jl.mod)
+    world = Base.get_world_counter()
     SyncCost.count_host_reads!(jl.mod)
+    @test Base.get_world_counter() == world
     @test SyncCost.HOST_READ_COUNTER[]
     x = jl.array(Float32[1, 2, 3, 4])
     reads(f) = Base.invokelatest() do

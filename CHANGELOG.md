@@ -11,7 +11,7 @@ so that a compat-only bump can be told apart from an interface change.
 
 ### Measurement scripts
 
-- **`scripts/r2_throughput.jl` reports four more R2 `Newton()` rows.**
+- **`scripts/r2_throughput.jl` reports three more R2 `Newton()` rows.**
   - **SoA iterate and status:** the iterates are in a `SoAColumns`, now an `AbstractVector` of
     `SVector`s that the kernel writes, and the statuses are in a `SoAStatus`, one array per field
     of `SolverStatus`. The script stops with an error where these roots differ from the AoS roots

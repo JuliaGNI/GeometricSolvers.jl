@@ -109,8 +109,8 @@ function make_problem(::Val{N}, ::Type{T}; seed::Int = 42) where {N, T}
     return NonlinearProblem(f, j)
 end
 
-# The problem of the spread run: `A x + c sin.(x) - b`, whose nonlinearity `c` is ten times that
-# of the other rows by default, so that the distance of a start from its root changes the number
+# The problem of the spread run: `A x + c sin.(x) - b`, whose nonlinearity `c = SPREAD_C` is ten
+# times that of the other rows, so that the distance of a start from its root changes the number
 # of Newton steps.
 struct SpreadResidual{N, T, L}
     A::SMatrix{N, N, T, L}
