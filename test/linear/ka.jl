@@ -1478,8 +1478,8 @@ end
     @test ka_qr_disagreement(F3, τ3, F3_ref, τ3_ref) <= 16 * n * Float64(eps(R))
 end
 
-# A `ForwardDiff.Dual` column of norm near `floatmax`: the trailing update scales it by the power
-# of two of its value, so the factor is finite in its values and partials
+# A `ForwardDiff.Dual` column of norm near `floatmax`: the trailing update scales its value and
+# partials by one power of two, so the factor is finite in its values and partials
 @testset "blocked Householder QR of Dual columns of norm near floatmax: $R" for R in REAL_ELTYPES
     D(x, p) = ForwardDiff.Dual(x, p)
     value(x) = ForwardDiff.value.(x)
@@ -1525,4 +1525,75 @@ end
     @test fac isa DeviceQR
     @test fac.info == 0
     @test all(dual_finite, Array(fac.factors)) && all(dual_finite, Array(fac.τ))
+end
+
+struct KAQRNestedTag end
+
+# A `ForwardDiff.Dual` whose value and partials differ widely in size: the power of two of a
+# trailing column is taken from its largest component, value or partial, and scales a `Dual`
+# column only down, to `2^(exponent(floatmax) ÷ 2)`
+@testset "blocked Householder QR of Dual values and partials apart in size: $R" for R in REAL_ELTYPES
+    D(x, p) = ForwardDiff.Dual(x, p)
+    value(x) = ForwardDiff.value.(x)
+    partials_finite(x) = all(isfinite, ForwardDiff.partials(x))
+    dual_finite(x) = isfinite(ForwardDiff.value(x)) && partials_finite(x)
+    nested_finite(x) = dual_finite(ForwardDiff.value(x)) &&
+                       all(dual_finite, ForwardDiff.partials(x))
+    to_norm(X, s) = R.(Float64.(X) .* (s / maximum(norm.(eachcol(Float64.(X))))))
+    function via_factorize(A)
+        m = QRFactorization()
+        x_dev = JLArray(zeros(eltype(A), size(A, 2)))
+        fac = dense_factor(m, NonlinearProblem(x_dev, ka_noop), x_dev, nothing)
+        fac = factorize!!(fac, m, JLArray(A))
+        return Array(fac.factors), Array(fac.τ), fac.info
+    end
+    # values of order one, partials of column norm `0.9 floatmax`
+    @testset "values of order one, partials near floatmax, n = $n" for n in (20, 35)
+        M2 = ones(n, n) .+ 1e-3 .* randn(Xoshiro(1), n, n)
+        A = D.(R.(M2), to_norm(M2, 0.9 * floatmax(R)))
+        F, τ, info = ka_qr_on_device(A)
+        @test info == 0
+        @test all(dual_finite, F) && all(dual_finite, τ)
+        F_s, τ_s, info_s = via_factorize(A)
+        @test info_s == 0
+        @test all(dual_finite, F_s) && all(dual_finite, τ_s)
+        # a nested `Dual` whose inner partials are the large ones
+        A_n = ForwardDiff.Dual{KAQRNestedTag}.(A, one.(A))
+        F_n, τ_n, info_n = ka_qr_on_device(A_n)
+        @test info_n == 0
+        @test all(nested_finite, F_n) && all(nested_finite, τ_n)
+    end
+    n = 35
+    A3 = first(ka_qr_matrix(Xoshiro(7), R, n, n, 10))
+    # small values, partials of column norm `0.9 floatmax`: the values agree with the host
+    # reference of the plain matrix
+    @testset "values $vs times a matrix of κ∞ = 10, partials near floatmax" for vs in (1e-3, 1e-6)
+        V = A3 .* R(vs)
+        F, τ, info = ka_qr_on_device(D.(V, to_norm(A3, 0.9 * floatmax(R))))
+        @test info == 0
+        @test all(partials_finite, F) && all(partials_finite, τ)
+        F_ref, τ_ref, info_ref = ka_qr_reference!(copy(V))
+        @test info_ref == 0
+        @test ka_qr_disagreement(value(F), value(τ), F_ref, τ_ref) <=
+              16 * n * Float64(eps(R))
+    end
+    # values near `floatmin`; partials of one in the columns of the first panel and of the size of
+    # the values right of it
+    V = A3 .* floatmin(R)
+    P = copy(V)
+    P[:, 1:GeometricSolvers.KA_QR_BLOCK] .= one(R)
+    F, τ, info = ka_qr_on_device(D.(V, P))
+    @test info == 0
+    @test all(partials_finite, F) && all(partials_finite, τ)
+    # values of order one with one column near `floatmin`, partials 2, through `factorize!!`
+    M = ones(130, 130) .+ 0.1 .* randn(Xoshiro(2), 130, 130)
+    M[:, 20] .*= 4 * floatmin(R)
+    F, τ, info = via_factorize(D.(R.(M), R(2)))
+    @test info == 0
+    @test all(dual_finite, F) && all(dual_finite, τ)
+    # values near `floatmin`, partials of one
+    M2 = ones(20, 20) .+ 1e-3 .* randn(Xoshiro(1), 20, 20)
+    F, τ, info = ka_qr_on_device(D.(R.(M2) .* floatmin(R), one(R)))
+    @test info == 0
+    @test all(partials_finite, F) && all(partials_finite, τ)
 end

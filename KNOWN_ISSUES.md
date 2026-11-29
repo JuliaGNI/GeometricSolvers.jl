@@ -522,7 +522,7 @@
   of a `LeastSquaresProblem` with `QRFactorization(Float32)` and a `Float64` iterate calls this
   `backsolve!` on the `m × n` factor with the length-`m` right-hand side
   (`src/linear/mixed.jl:19`). The same-type solve goes to the own-kernel `backsolve_shifted!`
-  (`src/linear/ka/qr.jl:340`), which throws no error but, for complex `T`, gives a wrong
+  (`src/linear/ka/qr.jl:361`), which throws no error but, for complex `T`, gives a wrong
   solution: the cuSOLVER `geqrf!` factor has the LAPACK `τ` (H = I − τ v vᴴ), and the own
   `qadj` kernel applies I − τ v vᴴ as Hᴴ, which holds for the LAPACK factor only with
   `conj.(τ)`. A host `LAPACK.geqrf!` factor solved with `ka_qr_backsolve!` on a `JLArray` fails
@@ -905,7 +905,7 @@
 
 ### K120 · The own KA QR solve does not check the length of the vector against the rows of the factor
 
-- **location:** `src/linear/ka/qr.jl:320-333` (`ka_qr_backsolve!`), `:340-350`
+- **location:** `src/linear/ka/qr.jl:341-354` (`ka_qr_backsolve!`), `:361-371`
   (`backsolve_shifted!` of `DeviceQR`)
 - **evidence:** `ka_qr_backsolve!` takes `m, n = size(A)` and its kernels write `d[1:m]` by index
   under `@inbounds`, whatever the length of `d`. A square `DeviceQR` of `[4 0; 0 9]` with
@@ -1565,29 +1565,44 @@
 - **kind:** defect
 - **found:** 2026-11-29, the critic of DK-QR round 1 (part DK of the extension plan)
 
-### K174 · A `ForwardDiff.Dual` matrix of values near `floatmin` and partials of order one gives non-finite partials in the QR factor, because the power-of-two scale is taken from the value alone
+### K174 · A `ForwardDiff.Dual` matrix of values near `floatmin` and partials of order one gives more non-finite partials in the blocked QR factor than in the unblocked one, on matrices where the unblocked factor has non-finite partials too
 
-- **location:** `src/linear/dense.jl:204` (`load_factors!`, with `matrix_exponent` at
-  `src/linear/factors.jl:838`) and `src/linear/ka/qr.jl:151` (`ka_qr_column_exponent` of a
-  `Dual`)
+- **location:** `src/linear/ka/qr.jl:180` (`ka_qr_trailing_kernel!`, the compact WY update of
+  the columns right of a panel), and `src/linear/dense.jl:204` (`load_factors!`, with
+  `matrix_exponent` at `src/linear/factors.jl:838`) on the path of `factorize!!`
 - **evidence:**
 
   ```julia
   const D = ForwardDiff.Dual
-  M2 = ones(20, 20) .+ 1e-3 .* randn(Xoshiro(1), 20, 20)
-  At = D.(T.(M2) .* floatmin(T), one(T))
-  b = GeometricSolvers.KA_QR_BLOCK
-  GeometricSolvers.ka_qr!(JLArray(At), JLArray(zeros(eltype(At), 20)),
-      JLArray(zeros(eltype(At), b, b)), JLArray(zeros(Int32, 1)))
+  A3 = first(ka_qr_matrix(Xoshiro(7), T, n, n, 10))   # test/helpers/ka_qr.jl
+  At = D.(A3 .* floatmin(T), one(T))                    # n = 35
+  V = A3 .* floatmin(T); P = copy(V); P[:, 1:16] .= one(T)
+  Am = D.(V, P)                                         # n = 20
   ```
 
-  gives 80 non-finite partials in the factor for `T = Float32` and `Float64`. The
-  `factorize!!` of `QRFactorization()` on an `Array` or a `JLArray` of `At` gives 400 non-finite
-  partials. In every case the values are finite and `info == 0` (Julia 1.13.4). The scale
-  exponent `e` comes from the value, so the partials, of order one, are multiplied by the same
-  large `2^-e` as the values. The 3-argument `ka_qr!` of `c3d1ad4` gives no non-finite partial
-  on this matrix, and its `factorize!!` gives 400. The entry does not claim that the true
-  derivative is finite.
+  The count of factor entries with a non-finite partial, from `ka_qr!` on a `JLArray` and from
+  `factorize!!` of `QRFactorization()` on a `JLArray`, is the same for `T = Float32` and
+  `Float64` (Julia 1.13.4); "base" is the unblocked kernel of `c3d1ad4`:
+
+  | matrix | `ka_qr!`, base | `ka_qr!`, blocked | `factorize!!`, base | `factorize!!`, blocked |
+  |:--|--:|--:|--:|--:|
+  | `At` | 144 | 162 | 161 | 179 |
+  | `Am` | 49 | 69 | 58 | 78 |
+
+  In every case the values are finite and `info == 0`. The trailing update applies the
+  reflectors of a panel together, through the triangular factor `T` of the compact WY form, where
+  the unblocked kernel applies them one at a time; with values near `floatmin` the partials of
+  the reflectors are of order `1 / floatmin` (largest finite one on `At`: `1.64e38` in `Float32`,
+  `8.66e307` in `Float64`), and their products leave the range in more entries. The power of two
+  that scales a trailing `Dual` column does not cause it: with `ka_qr_trailing_exponent` of a
+  `Dual` set to 0, so that no `Dual` column is scaled, the counts of `ka_qr!` are the same.
+  `load_factors!` takes the scale of
+  the matrix from the values alone (`matrix_exponent`), so `factorize!!` raises the partials by
+  the same large `2^-e` as the values: on `D.(T.(M2) .* floatmin(T), one(T))`,
+  `M2 = ones(20, 20) .+ 1e-3 .* randn(Xoshiro(1), 20, 20)`, `ka_qr!` gives no non-finite partial
+  and `factorize!!` gives 400, on `c3d1ad4` and on the blocked kernel alike. The entry does not
+  claim that the true derivative is finite.
 - **kind:** defect
 - **found:** 2026-11-29, the critic of DK-QR verify round 3 (part DK of the extension plan), on
-  the form that clause 6 of DK-QR prescribes
+  the form that clause 6 of DK-QR prescribes; the counts of the blocked kernel are those of its
+  trailing scale from the largest component of a `Dual` column

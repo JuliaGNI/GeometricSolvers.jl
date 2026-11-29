@@ -32,7 +32,18 @@ so that a compat-only bump can be told apart from an interface change.
   exported nor public, so only code that builds one positionally must pass the buffer, and
   `ka_qr!` raises a `DimensionMismatch` for a `tfactor` that is not `KA_QR_BLOCK × KA_QR_BLOCK`.
   `scripts/hardware/ka_lu_large.jl` splits the KA QR factorisation into the panel kernel and the
-  trailing compact WY update in its `phase 1` and `phase 2` columns.
+  trailing compact WY update in its `phase 1` and `phase 2` columns. The trailing kernel scales
+  each column right of the panel by `2^-e` before the update and the result back by `2^e`, so
+  that `w = Vᴴ c` and `y = Tᴴ w` stay below `floatmax` for a column of norm near it; a power of two
+  is exact unless an entry leaves the floating-point range. For an `IEEEFloat` or `Complex` of
+  one, `2^e` is the power of two of the largest real or imaginary part of the column in rows
+  `k₀:m`. For a `ForwardDiff.Dual` (also in a `Complex`, and nested) one `e` scales value and
+  partials together: it comes from the largest magnitude of the value and of each partial, and
+  the column is only scaled down, to a largest component of about `2^(exponent(floatmax) ÷ 2)`.
+  A `Dual` matrix with partials of column norm near `floatmax` and values of order one gives a
+  finite factor in values and partials. A `Dual` matrix of values near `floatmin` and partials of
+  order one can give non-finite partials in some entries (K174 in `KNOWN_ISSUES.md`). Any other
+  element type, such as `BigFloat`, is not scaled.
 
 ### Bug Fixes
 
