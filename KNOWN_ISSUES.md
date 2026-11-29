@@ -522,7 +522,7 @@
   of a `LeastSquaresProblem` with `QRFactorization(Float32)` and a `Float64` iterate calls this
   `backsolve!` on the `m × n` factor with the length-`m` right-hand side
   (`src/linear/mixed.jl:19`). The same-type solve goes to the own-kernel `backsolve_shifted!`
-  (`src/linear/ka/qr.jl:338`), which throws no error but, for complex `T`, gives a wrong
+  (`src/linear/ka/qr.jl:340`), which throws no error but, for complex `T`, gives a wrong
   solution: the cuSOLVER `geqrf!` factor has the LAPACK `τ` (H = I − τ v vᴴ), and the own
   `qadj` kernel applies I − τ v vᴴ as Hᴴ, which holds for the LAPACK factor only with
   `conj.(τ)`. A host `LAPACK.geqrf!` factor solved with `ka_qr_backsolve!` on a `JLArray` fails
@@ -905,7 +905,7 @@
 
 ### K120 · The own KA QR solve does not check the length of the vector against the rows of the factor
 
-- **location:** `src/linear/ka/qr.jl:318-331` (`ka_qr_backsolve!`), `:338-348`
+- **location:** `src/linear/ka/qr.jl:320-333` (`ka_qr_backsolve!`), `:340-350`
   (`backsolve_shifted!` of `DeviceQR`)
 - **evidence:** `ka_qr_backsolve!` takes `m, n = size(A)` and its kernels write `d[1:m]` by index
   under `@inbounds`, whatever the length of `d`. A square `DeviceQR` of `[4 0; 0 9]` with
@@ -1564,3 +1564,30 @@
   normal range; a direct call of `ka_qr!` does not.
 - **kind:** defect
 - **found:** 2026-11-29, the critic of DK-QR round 1 (part DK of the extension plan)
+
+### K174 · A `ForwardDiff.Dual` matrix of values near `floatmin` and partials of order one gives non-finite partials in the QR factor, because the power-of-two scale is taken from the value alone
+
+- **location:** `src/linear/dense.jl:204` (`load_factors!`, with `matrix_exponent` at
+  `src/linear/factors.jl:838`) and `src/linear/ka/qr.jl:151` (`ka_qr_column_exponent` of a
+  `Dual`)
+- **evidence:**
+
+  ```julia
+  const D = ForwardDiff.Dual
+  M2 = ones(20, 20) .+ 1e-3 .* randn(Xoshiro(1), 20, 20)
+  At = D.(T.(M2) .* floatmin(T), one(T))
+  b = GeometricSolvers.KA_QR_BLOCK
+  GeometricSolvers.ka_qr!(JLArray(At), JLArray(zeros(eltype(At), 20)),
+      JLArray(zeros(eltype(At), b, b)), JLArray(zeros(Int32, 1)))
+  ```
+
+  gives 80 non-finite partials in the factor for `T = Float32` and `Float64`. The
+  `factorize!!` of `QRFactorization()` on an `Array` or a `JLArray` of `At` gives 400 non-finite
+  partials. In every case the values are finite and `info == 0` (Julia 1.13.4). The scale
+  exponent `e` comes from the value, so the partials, of order one, are multiplied by the same
+  large `2^-e` as the values. The 3-argument `ka_qr!` of `c3d1ad4` gives no non-finite partial
+  on this matrix, and its `factorize!!` gives 400. The entry does not claim that the true
+  derivative is finite.
+- **kind:** defect
+- **found:** 2026-11-29, the critic of DK-QR verify round 3 (part DK of the extension plan), on
+  the form that clause 6 of DK-QR prescribes

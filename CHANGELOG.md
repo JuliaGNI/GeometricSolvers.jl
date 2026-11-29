@@ -22,7 +22,7 @@ so that a compat-only bump can be told apart from an interface change.
   (`H_k = I − τ_k v_k v_kᴴ`, real `τ`, implicit `v_k[k] = 1`, `R[k,k] = −phase·σ`), the stored
   layout of `factors` and `τ` and the status `info` (the first zero diagonal entry of `R`) are
   unchanged, so `ka_qr_backsolve!` and the conversion of a vendor `geqrf!` factor stay as they
-  are. The column reductions of the panel kernel and of the workgroup reduction in
+  are. The column reductions of the panel kernel and the workgroup reduction of
   `ka_qr_qadj_kernel!` (the `Qᴴ` apply of the solve) use KernelAbstractions' `@groupreduce` in
   place of a hand-written local-memory tree. `DeviceQR` has a new field `tfactor`, the `16 × 16`
   device buffer of `T`, which `init_linear` allocates for a square and a rectangular matrix; its

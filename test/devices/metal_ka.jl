@@ -118,7 +118,8 @@ if Metal.functional() && !on_virtual_gpu()
         bwd = norm(W.(A) * x - W.(b)) / (opnorm(W.(A)) * norm(x) + norm(W.(b)))
         @test bwd <= tol
 
-        # a zero column in the last panel, and NaN in the first and the last panel
+        # a zero column in the third panel, the last one at n = 35, and NaN in the first and the
+        # third panel
         A_z = copy(A)
         A_z[:, 33] .= zero(T)
         fac_z = factorize!!(fac, m, MtlArray(A_z))

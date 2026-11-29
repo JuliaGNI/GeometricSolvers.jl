@@ -15,8 +15,8 @@ using Random: AbstractRNG
 """
     ka_qr_reference!(A) -> (A, τ, info)
 
-Factorise `A` in place by the unblocked Householder QR of the device kernels, one column after the
-other, and return the factor, the reflector scales `τ` and the index of the first zero diagonal
+Factorise `A` in place by the unblocked Householder QR, with the formulas of the device kernels,
+one column after the other, and return the factor, the reflector scales `τ` and the index of the first zero diagonal
 entry of `R`, or 0.
 """
 function ka_qr_reference!(A::AbstractMatrix{F}) where {F}
@@ -182,8 +182,8 @@ end
 
 # A backend that counts the launches of the two kernels of `ka_qr!` and passes them on to the
 # backend `inner`. Any other kernel that `ka_qr!` built on it would have no launch method and
-# throw, so the count holds every kernel of the factorisation; the fill of the status buffer is a
-# broadcast on the array, which it does not see.
+# throw, so the count holds every kernel of the factorisation; `fill!` of the status buffer builds
+# its kernel on the backend of the array, which it does not see.
 struct KAQRCountingBackend{B} <: KernelAbstractions.Backend
     inner::B
     launches::Base.RefValue{Int}
