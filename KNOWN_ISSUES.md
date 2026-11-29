@@ -534,16 +534,19 @@
 - **kind:** defect
 - **found:** 2026-11-16 (critic round 1 of the ROCm extension)
 
-### K92 · The launch and wait counts of `scripts/hardware/sync_cost.jl` come from a reading of the source, and no test sees them drift from what the step runs
+### K92 · The launch counts and the bare `synchronize` calls of `scripts/hardware/sync_cost.jl` come from a reading of the source, and no test sees them drift from what the step runs
 
-- **location:** `scripts/hardware/sync_cost.jl:143` (`phase_counts`)
-- **evidence:** `phase_counts` returns constants per path and device; the testset
-  "sync_cost.jl runs on jlarray at n = 64" of `test/integration/hardware_scripts.jl` asserts
-  `r.waits == 8` and `r.launches == 3 * 64 + 11`, the same constants written again. A change of
-  `src/` that adds or removes a kernel launch, a `synchronize` or a host read in the step leaves
-  both green. A count of the real synchronisations, such as a wrapped backend that counts
-  `KernelAbstractions.synchronize` and the host reads, would catch that drift. The vendor counts
-  (CUDA, Metal) are not run on a device at all.
+- **location:** `scripts/hardware/sync_cost.jl:160` (`phase_counts`), `:210` (`KA_SYNCS`)
+- **evidence:** On `jlarray` the script counts the host reads of each phase (a more specific
+  `copyto!` from a `JLArray` to an `Array`), so a change of `src/` that adds or removes a host read
+  in the step changes `r.reads` and fails the testset "sync_cost.jl runs on jlarray at n = 64" of
+  `test/integration/hardware_scripts.jl`. The launches and the bare `synchronize` calls are still
+  constants: `phase_counts` per path and device, and `KA_SYNCS` per phase. The testset asserts
+  `r.launches == 3 * 64 + 11`, the same constants written again, so a change of `src/` that adds
+  or removes a kernel launch or a `synchronize` leaves it green. JLArrays defines
+  `synchronize(::JLBackend)` itself, so a script can count it only by overwriting that method; an
+  internal function of the package that every `synchronize` of `src/` goes through would let the
+  script count it. The vendor counts (CUDA, Metal) are not run on a device at all.
 - **kind:** missing test
 - **found:** 2026-11-16 (critic of the measurement scripts)
 

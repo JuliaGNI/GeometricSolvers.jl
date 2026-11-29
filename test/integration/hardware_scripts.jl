@@ -688,9 +688,17 @@ end
     if dev == "cpu"
         @test r.path === :host
         @test r.waits == 0 && r.launches == 0 && r.sync == 0
+        @test r.reads === nothing
+        @test occursin("# waits: from src/", out)
     else
         @test r.path === :ka
-        @test r.waits == 8
+        # counted: the two norms of the gradient ratio, the status copy and the maximum of
+        # `matrix_exponent` in the factorisation, the right-hand side's maximum in the direction,
+        # and the two norms of the update; with the two bare synchronisations of the source
+        @test r.reads == [0, 2, 2, 1, 2]
+        @test r.waits == 9
+        @test occursin("# waits: host reads counted, synchronize from src/", out)
+        @test occursin("| 2 host reads counted, 1 synchronize |", out)
         @test r.launches == 3 * 64 + 11
         @test r.t_wait > 0
         # the launch count of the factorisation takes the Jacobian buffer as the factor storage
@@ -734,6 +742,25 @@ end
         @test launches[] == SyncCost.DRAIN_LAUNCHES
         @test syncs[] == waits
     end
+end
+
+@testset "sync_cost.jl counts each copy from a JLArray to the host, and nothing else" begin
+    jl = SyncCost.select_device("jlarray"; io = devnull)
+    # a second call defines nothing more
+    SyncCost.count_host_reads!(jl.mod)
+    SyncCost.count_host_reads!(jl.mod)
+    @test SyncCost.HOST_READ_COUNTER[]
+    x = jl.array(Float32[1, 2, 3, 4])
+    reads(f) = Base.invokelatest() do
+        before = SyncCost.HOST_READS[]
+        v = f()
+        return SyncCost.HOST_READS[] - before, v
+    end
+    @test reads(() -> sum(x)) == (1, 10.0f0)
+    @test reads(() -> Array(x)) == (1, Float32[1, 2, 3, 4])
+    @test reads(() -> (x .= 2 .* x; nothing)) == (0, nothing)
+    @test reads(() -> SyncCost.device_sync(x)) == (0, nothing)
+    @test reads(() -> maximum(x)) == (1, 8.0f0)
 end
 
 @testset "r2_throughput.jl: SoA and AoS give the same roots on the CPU" begin

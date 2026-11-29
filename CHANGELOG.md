@@ -35,7 +35,12 @@ so that a compat-only bump can be told apart from an interface change.
   - **Why:** an idle wait cannot show whether the waits take most of a step. On an Apple M4 Max
     (Metal.jl 1.12.1, one run), `t_drained` is 0.12–0.17 ms against an idle wait of
     0.0004–0.0007 ms at `n = 64, 256, 1024`.
-  - **Not fixed:** the wait counts still come from a reading of the source (K92).
+  - **Counted reads on `JLArray`:** on `jlarray` the script counts every copy from the device to
+    the host in each phase. Its waits are these reads plus the two bare `synchronize` calls of the
+    source: 9 per step, against the 8 of the source reading. The extra wait is the host
+    `maximum` of `matrix_exponent` in the factorisation, which the source reading missed.
+  - **Not fixed:** the launches, the bare `synchronize` calls and the waits on Metal and CUDA
+    still come from a reading of the source (K92).
 
 ### Bug Fixes
 
