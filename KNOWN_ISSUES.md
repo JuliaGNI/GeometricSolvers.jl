@@ -1524,10 +1524,11 @@
   `Newton{LUFactorization{Nothing}, Static{Float32}, Nothing, NoRefinement, Float32, Int32, …}`,
   with `NSError: Internal compiler error. (AGXMetalG16X, code 3)`, in three of three runs. The
   rows before it at `n = 12`, `Newton()` with the AoS and the SoA right-hand sides, compile and
-  run. At 1000 systems, all five rows run at `n = 9, 10, 11, 13, 14, 15, 16` and at `n = 2, 4, 8`,
-  with converged systems and identical AoS and SoA roots. The error comes from the driver's
-  compiler after Julia's code generation, so the failing pass and whether other sizes or methods
-  reach it are not established. A Metal caller at `n = 12` uses `Newton()` without `reuse`.
+  run. At 1000 systems, all six rows run at `n = 9, 10, 11, 13, 14, 15, 16` and at `n = 2, 4, 8`,
+  with all systems of the `Backtracking` row, the one the script counts, converged and with
+  identical AoS and SoA roots. The error comes from the driver's compiler after Julia's code
+  generation, so the failing pass and whether other sizes or methods reach it are not
+  established. A Metal caller at `n = 12` uses `Newton()` without `reuse`.
 - **kind:** upstream
 - **found:** 2026-11-29, part M of the extension plan (the Metal grid of `r2_throughput.jl`)
 
