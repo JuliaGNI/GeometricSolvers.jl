@@ -163,11 +163,11 @@ function phase_counts(path::Symbol, n::Int, device::AbstractString)
     # `factorize!!` copies nothing before it factorises. On both paths `factorize!!` first reads
     # `matrix_exponent`'s maximum of the matrix (`load_factors!`).
     if path === :ka
-        # factorize: status fill, n pivot and n - 1 update kernels; the maximum, synchronize and
-        # status copy.
+        # factorize: status fill, ⌈n / KA_LU_BLOCK⌉ panel and ⌈n / KA_LU_BLOCK⌉ - 1 trailing
+        # kernels; the maximum, synchronize and status copy.
         # direction: `rhs_exponent`'s maximum and the backsolve's synchronize; copy, permuted
         # forward solve, n - 1 column and one diagonal kernel, sign change.
-        fac = (2n, 3)
+        fac = (2 * cld(n, GeometricSolvers.KA_LU_BLOCK), 3)
         dir = (n + 3, 2)
     else
         # factorize: the maximum; the library factorisation, whose status the host reads; on

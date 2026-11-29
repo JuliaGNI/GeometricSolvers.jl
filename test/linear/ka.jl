@@ -14,6 +14,7 @@ using GeometricSolvers: JACOBI_MAX_SWEEPS, backsolve!, dense_factor, exact_solve
 
 include("../helpers/matrix.jl")
 include("../helpers/ka_qr.jl")
+include("../helpers/ka_lu.jl")
 
 const PRECISION_PAIRS = (map(T -> (T, Nothing), ELTYPES)...,
     map(T -> (T, Float32), filter(T -> real(T) === Float64, ELTYPES))...)
@@ -1704,4 +1705,242 @@ end
     @test info_ref == 0
     @test ka_qr_disagreement(value.(F), value.(τ), value.(F_ref), value.(τ_ref)) <=
           16 * n * Float64(eps(Float32))
+end
+
+# The sizes of the blocked LU with the block size `b = KA_LU_BLOCK = 32`: one column; a partial
+# panel, one full panel, and a full panel and a partial one (`b - 1`, `b`, `b + 3`); and several
+# panels.
+const KA_LU_SIZES = (1, 31, 32, 35, 130)
+
+# The device buffers of `ka_lu!` for `n` columns: the pivot rows and the status.
+ka_lu_buffers(n::Int) = JLArray(zeros(Int32, n)), JLArray(zeros(Int32, 1))
+
+# `ka_lu!` on a copy of the host matrix `A`: the factor and the pivot rows on the host, and `info`.
+function ka_lu_on_device(A::Matrix)
+    A_dev = JLArray(A)
+    ipiv, status = ka_lu_buffers(size(A, 1))
+    info = GeometricSolvers.ka_lu!(A_dev, ipiv, status)
+    return Array(A_dev), Array(ipiv), info
+end
+
+# A seeded `n × n` matrix of condition `κ∞` within 1 % below `κ` whose rows are permuted, so that
+# the pivot of each column is the row that holds its diagonal entry before the permutation.
+function ka_lu_permuted(rng, ::Type{T}, n::Int, κ::Real) where {T}
+    A, κ∞ = ka_qr_matrix(rng, T, n, n, κ)
+    return A[sortperm(rand(rng, n)), :], κ∞
+end
+
+@testset "blocked LU launches at most 2⌈n/b⌉ + 1 kernels on JLArray" begin
+    b = GeometricSolvers.KA_LU_BLOCK
+    @test b == 32
+    @testset "n = $n" for n in KA_LU_SIZES
+        A = ka_qr_randn(Xoshiro(0x1b + n), Float64, n, n)
+        A_dev = JLArray(A)
+        ipiv, status = ka_lu_buffers(n)
+        backend = KALUCountingBackend(KernelAbstractions.get_backend(A_dev))
+        info = GeometricSolvers.ka_lu!(backend, A_dev, ipiv, status)
+        @test info == 0
+        # one panel kernel per panel, and one kernel per panel but the last that solves for the
+        # rows of `U` right of the panel and updates the columns below them; the fill of the
+        # status buffer is the `+ 1`
+        @test backend.launches[] == 2 * cld(n, b) - 1
+        @test backend.launches[] + 1 <= 2 * cld(n, b) + 1
+        # the factor of the counted launches is the factor of `ka_lu!`
+        F, ipiv_h, _ = ka_lu_on_device(A)
+        @test Array(ipiv) == ipiv_h
+        @test ka_lu_disagreement(Array(A_dev), F) <= 8 * eps(Float64)
+    end
+
+    @testset "n = 0 returns 0 and launches nothing" begin
+        A_dev = JLArray(zeros(Float64, 0, 0))
+        ipiv, status = ka_lu_buffers(0)
+        backend = KALUCountingBackend(KernelAbstractions.get_backend(A_dev))
+        # the status buffer is not filled either
+        fill!(status, Int32(-1))
+        @test GeometricSolvers.ka_lu!(backend, A_dev, ipiv, status) == 0
+        @test backend.launches[] == 0
+        @test Array(status) == Int32[-1]
+    end
+end
+
+@testset "blocked LU factor on JLArray: $T, n = $n" for T in ELTYPES,
+    n in (1, 31, 32, 35, 65, 130)
+
+    tol = 16 * n * Float64(eps(real(T)))
+    # the first seed whose pivot candidates are apart by more than `tol` in the reference, so that
+    # a factor of another order of summation has the same pivot rows
+    local A, ipiv_ref, gap
+    for seed in 1:32
+        A = ka_qr_randn(Xoshiro(0x1c + 256 * seed + n), T, n, n)
+        _, ipiv_ref, info_ref, gap = ka_lu_reference!(copy(A))
+        info_ref == 0 && gap > tol && break
+    end
+    @test gap > tol
+    F, ipiv, info = ka_lu_on_device(A)
+    @test info == 0
+    @test ipiv == ipiv_ref
+    err, ρ = ka_lu_backward_error(A, F, ipiv)
+    @test err <= tol * ρ
+end
+
+@testset "blocked LU backward error of the solve: $T, κ∞ = $κ_t" for T in ELTYPES,
+    κ_t in (10, 1000)
+
+    R = real(T)
+    W = ka_lu_wide(T)
+    m_lu = LUFactorization()
+    @testset "n = $n" for n in (1, 31, 32, 35, 65, 130)
+        A, κ = ka_lu_permuted(Xoshiro(0x5d + n + κ_t), T, n, κ_t)
+        # a single column has κ∞ = 1
+        @test n == 1 ? isapprox(κ, 1; rtol = 8 * eps(Float64)) : 0.99 * κ_t <= κ <= κ_t
+        b = ka_qr_randn(Xoshiro(0x5e + n), T, n)
+        x_dev = JLArray(zeros(T, n))
+        prob = NonlinearProblem(x_dev, ka_noop)
+        fac = factorize!!(dense_factor(m_lu, prob, x_dev, nothing), m_lu, JLArray(A))
+        @test fac isa DeviceLU
+        @test fac.info == 0
+        x = W.(Array(ldiv!!(similar(x_dev), fac, JLArray(b))))
+        A_w, b_w = W.(A), W.(b)
+        bwd = norm(A_w * x - b_w) / (opnorm(A_w) * norm(x) + norm(b_w))
+        @test bwd <= 16 * n * Float64(eps(R))
+    end
+end
+
+@testset "blocked LU status: zero column at k = $k, $T" for T in ELTYPES,
+    k in (1, 32, 33, 35)
+
+    n = 35
+    tol = 16 * n * Float64(eps(real(T)))
+    A, _ = ka_lu_permuted(Xoshiro(0x58 + k), T, n, 10)
+    A[:, k] .= zero(T)
+    F, ipiv, info = ka_lu_on_device(A)
+    @test info == k
+    @test iszero(F[k, k])
+    # the factorisation continues past the zero pivot and creates no `NaN`
+    @test all(isfinite, F)
+    @test all(j -> ipiv[j] in j:n, 1:n)
+    # the columns after the zero one are factorised as the reference factorises them
+    F_ref, ipiv_ref, info_ref, _ = ka_lu_reference!(copy(A))
+    @test info_ref == k
+    @test ipiv == ipiv_ref
+    @test ka_lu_disagreement(F, F_ref) <= tol
+    # a second zero column after the first: the first zero pivot is the status
+    if k < n
+        A[:, n] .= zero(T)
+        F2, _, info2 = ka_lu_on_device(A)
+        @test info2 == k
+        @test iszero(F2[k, k]) && iszero(F2[n, n])
+    end
+end
+
+# A column whose pivot is zero is used in no update: an `Inf` in its pivot row, in the panel and
+# right of it, stays the one entry of `U` that is not finite, and no `NaN` reaches the rows below
+@testset "blocked LU status: Inf in the row of a zero pivot at k = $k, $T" for T in ELTYPES,
+    k in (5, 33)
+
+    n = 35
+    A, _ = ka_qr_matrix(Xoshiro(0x59 + k), T, n, n, 10)
+    A[:, k] .= zero(T)
+    # the pivots of the other columns are their diagonal entries, so row `k` stays in place
+    _, ipiv_ref, _, _ = ka_lu_reference!(copy(A))
+    @test ipiv_ref == 1:n
+    for j in (k + 1, n)
+        A_inf = copy(A)
+        A_inf[k, j] = T(Inf)
+        F, ipiv, info = ka_lu_on_device(A_inf)
+        @test info == k
+        @test ipiv == 1:n
+        @test count(!isfinite, F) == 1 && !isfinite(F[k, j])
+    end
+end
+
+@testset "blocked LU pivot ties pick the lower row: $T" for T in ELTYPES
+    n = 130
+    # a tie between rows `r₁ < r₂` of column `c`, where the work-item `(i - c) mod 64 + 1` reads
+    # row `i`: in two work-items, in one work-item (`r₂ = r₁ + 64`), with `r₁` in the later
+    # work-item (`(33, 96, 98)`), rows 32 and 33 at the end of the first panel, and the diagonal
+    # row in the last panel
+    for (c, r₁, r₂) in ((1, 2, 5), (1, 3, 67), (33, 96, 98), (33, 40, 130), (31, 32, 33),
+        (129, 129, 130))
+        A = Matrix{T}(I, n, n) .* T(0.5)
+        A[r₁, c] = T(4)
+        # `|re| + |im|` ties, not `abs`
+        A[r₂, c] = T <: Complex ? T(-2, 2) : T(-4)
+        A[c, c] = c == r₁ ? T(4) : T(0.5)
+        F, ipiv, info = ka_lu_on_device(A)
+        @test info == 0
+        @test ipiv[c] == r₁
+        F_ref, ipiv_ref, _, _ = ka_lu_reference!(copy(A))
+        @test ipiv == ipiv_ref
+        @test ka_lu_disagreement(F, F_ref) <= 8 * Float64(eps(real(T)))
+    end
+end
+
+@testset "blocked LU edges on JLArray: $T" for T in ELTYPES
+    n = 35
+    A, _ = ka_lu_permuted(Xoshiro(0xee), T, n, 10)
+    # NaN or Inf in the pivot columns 1 and 33: no throw, a pivot row of each column in `k:n`, and
+    # a factor that is not finite
+    for bad in (T(NaN), T(Inf))
+        A_bad = copy(A)
+        A_bad[3, 1] = bad
+        A_bad[5, 33] = bad
+        F, ipiv, _ = ka_lu_on_device(A_bad)
+        @test all(j -> ipiv[j] in j:n, 1:n)
+        @test !all(isfinite, F)
+        # the measure of a `NaN` is `Inf`: the row of the `NaN` or the `Inf` is the pivot
+        @test ipiv[1] == 3
+        # a column of `NaN` only, right of a finite factor
+        A_col = copy(A)
+        A_col[:, 33] .= T(NaN)
+        F_col, ipiv_col, _ = ka_lu_on_device(A_col)
+        @test all(j -> ipiv_col[j] in j:n, 1:n)
+        @test !all(isfinite, F_col)
+        @test all(isfinite, F_col[:, 1:32])
+    end
+    # one column, and a matrix of one entry that is zero
+    F1, ipiv1, info1 = ka_lu_on_device(T[3;;])
+    @test F1 == T[3;;] && ipiv1 == Int32[1] && info1 == 0
+    F0, ipiv0, info0 = ka_lu_on_device(zeros(T, 1, 1))
+    @test iszero(F0[1, 1]) && ipiv0 == Int32[1] && info0 == 1
+end
+
+# The multipliers are those of the unblocked algorithm: at a matrix scaled to an end of the
+# exponent range the factor is finite where the reference is, and agrees with it there
+@testset "blocked LU at scale $label: $T" for T in REAL_ELTYPES,
+    (label, s) in (("4√floatmax", 4 * sqrt(floatmax(T))), ("floatmax/8", floatmax(T) / 8),
+        ("floatmin", floatmin(T)))
+
+    n = 35
+    A, _ = ka_lu_permuted(Xoshiro(0x5ca1f), T, n, 100)
+    A_s = A .* s
+    @test all(isfinite, A_s)
+    F, ipiv, info = ka_lu_on_device(A_s)
+    F_ref, ipiv_ref, info_ref, _ = ka_lu_reference!(copy(A_s))
+    @test info == info_ref
+    @test ipiv == ipiv_ref
+    @test isfinite.(F) == isfinite.(F_ref)
+    @test ka_lu_disagreement(F, F_ref) <= 16 * n * Float64(eps(T))
+end
+
+# The workgroup memory of the kernels grows with the size of the element type; the values of the
+# factor agree with the host reference of the same matrix
+@testset "blocked LU of a complex Dual matrix of $N partials" for N in (8, 12)
+    n = 35
+    A, _ = ka_lu_permuted(Xoshiro(9), ComplexF32, n, 10)
+    rng = Xoshiro(10)
+    dual(x) = ForwardDiff.Dual{Nothing}(x,
+        ForwardDiff.Partials(ntuple(_ -> Float32(randn(rng)), Val(N))))
+    Ad = [complex(dual(real(z)), dual(imag(z))) for z in A]
+    @test eltype(Ad) === Complex{ForwardDiff.Dual{Nothing, Float32, N}}
+    value(z) = complex(ForwardDiff.value(real(z)), ForwardDiff.value(imag(z)))
+    finite(z) = all(isfinite, ForwardDiff.partials(real(z))) &&
+                all(isfinite, ForwardDiff.partials(imag(z))) && isfinite(value(z))
+    F, ipiv, info = ka_lu_on_device(Ad)
+    @test info == 0
+    @test all(finite, F)
+    F_ref, ipiv_ref, info_ref, _ = ka_lu_reference!(copy(Ad))
+    @test info_ref == 0
+    @test ipiv == ipiv_ref
+    @test ka_lu_disagreement(value.(F), value.(F_ref)) <= 16 * n * Float64(eps(Float32))
 end

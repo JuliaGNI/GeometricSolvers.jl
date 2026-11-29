@@ -2,80 +2,137 @@
 # on `AbstractGPUArray`, implemented in `KernelAbstractions` with workgroup pivot reduction,
 # column-parallel triangular solves, zero scalar indexing on the host, and one status readback
 # per factorisation.
+#
+# The factorisation is blocked and right-looking: the columns are taken in panels of `KA_LU_BLOCK`
+# columns, the last panel holding the remainder. One workgroup factorises a panel `k₀:k₁` column by
+# column: the pivot of column `c` is the row of largest `|re| + |im|` in rows `c:n`, the lower row
+# on a tie; it is exchanged with row `c` in every column of the matrix; the entries below the pivot
+# are divided by it, and the columns of the panel right of `c` are updated. A second kernel takes
+# each column right of the panel with one workgroup: it solves `L₁₁ U₁₂ = A₁₂` for the rows
+# `k₀:k₁` with the unit lower triangle `L₁₁` of the panel, and updates the rows below by
+# `A₂₂ − L₂₁ U₁₂`. A column whose pivot is zero is neither divided nor used in an update, as in the
+# unblocked elimination. A factorisation of `n` columns so launches `2⌈n / KA_LU_BLOCK⌉ − 1`
+# kernels besides the fill of the status buffer.
 
-using KernelAbstractions: @localmem, @synchronize
+using KernelAbstractions: @groupreduce, @localmem, @synchronize
 
-@kernel function ka_lu_pivot_swap_scale_kernel!(
-        A, ipiv, status, k::Int, n::Int, ::Val{G}) where {G}
+# The columns of a panel.
+const KA_LU_BLOCK = 32
+
+const KA_LU_WORKGROUP = 64
+
+# The pivot measure `|re| + |im|` of an entry, `Inf` for an entry with a `NaN`: a column with a
+# `NaN` then picks a row in its range, the lower one of the rows of a `NaN` or an `Inf`.
+@inline function ka_lu_pivot_measure(a)
+    m = abs1(a)
+    return isnan(m) ? oftype(m, Inf) : m
+end
+
+# The larger of two pivot candidates `(measure, row)`, the lower row on a tie: a total order on
+# candidates of measures that are no `NaN`, with `(-1, typemax(Int32))` below every candidate.
+@inline function ka_lu_pivot_max(x, y)
+    return y[1] > x[1] || (y[1] == x[1] && y[2] < x[2]) ? y : x
+end
+
+# Factorise the `nb` columns `k₀:k₀+nb-1` of the `n × n` matrix `A`, rows `k₀:n`, with one
+# workgroup of `G` work-items. The pivot search is a `@groupreduce` over the rows, which every
+# work-item reaches; `status` takes the first column whose pivot is zero.
+@kernel function ka_lu_panel_kernel!(
+        A, ipiv, status, k₀::Int, nb::Int, n::Int, ::Val{G}) where {G}
     tid = @index(Local, Linear)
-    l_amax = @localmem real(eltype(A)) (G,)
-    l_piv = @localmem Int32 (G,)
     R = real(eltype(A))
-    @inbounds begin
-        best_amax = -one(R)
-        best_p = Int32(n + 1)
-        i = k + tid - 1
-        while i <= n
-            a = abs1(A[i, k])
-            if best_p > n || a > best_amax
-                best_amax = a
-                best_p = Int32(i)
-            end
+    none = (-one(R), typemax(Int32))
+    for j in 1:nb
+        c = k₀ + j - 1
+        best = none
+        i = c + tid - 1
+        @inbounds while i <= n
+            best = ka_lu_pivot_max(best, (ka_lu_pivot_measure(A[i, c]), Int32(i)))
             i += G
         end
-        l_amax[tid] = best_amax
-        l_piv[tid] = best_p
-    end
-    @synchronize()
-    for step in 1:trailing_zeros(G)
-        s = G >> step
-        @inbounds if tid <= s
-            a_other = l_amax[tid + s]
-            p_other = l_piv[tid + s]
-            if a_other > l_amax[tid] ||
-               (a_other == l_amax[tid] && p_other < l_piv[tid])
-                l_amax[tid] = a_other
-                l_piv[tid] = p_other
+        piv = @groupreduce(ka_lu_pivot_max, best, none)
+        p = Int(piv[2])
+        if tid == 1
+            @inbounds ipiv[c] = Int32(p)
+        end
+        if p != c
+            jj = tid
+            @inbounds while jj <= n
+                A[c, jj], A[p, jj] = A[p, jj], A[c, jj]
+                jj += G
+            end
+        end
+        @synchronize()
+        @inbounds begin
+            akk = A[c, c]
+            if iszero(akk)
+                if tid == 1 && status[1] == Int32(0)
+                    status[1] = Int32(c)
+                end
+            else
+                i = c + tid
+                while i <= n
+                    lic = multiplier(A[i, c], akk)
+                    A[i, c] = lic
+                    for jj in (c + 1):(k₀ + nb - 1)
+                        A[i, jj] -= lic * A[c, jj]
+                    end
+                    i += G
+                end
             end
         end
         @synchronize()
     end
-    p = Int(@inbounds l_piv[1])
-    if tid == 1
-        @inbounds ipiv[k] = Int32(p)
-    end
-    if p != k
-        j = tid
-        @inbounds while j <= n
-            A[k, j], A[p, j] = A[p, j], A[k, j]
-            j += G
-        end
-    end
-    @synchronize()
-    @inbounds begin
-        akk = A[k, k]
-        if iszero(akk)
-            if tid == 1 && status[1] == Int32(0)
-                status[1] = Int32(k)
-            end
-        else
-            i = k + tid
-            while i <= n
-                A[i, k] = multiplier(A[i, k], akk)
-                i += G
-            end
-        end
-    end
 end
 
-@kernel function ka_lu_ger_kernel!(A, k::Int)
-    di, dj = @index(Global, NTuple)
-    i = k + di
-    j = k + dj
-    @inbounds begin
-        if !iszero(A[k, k])
-            A[i, j] -= A[i, k] * A[k, j]
+# Take column `k₀ + nb + g - 1` of `A`, right of the panel `k₀:k₀+nb-1`, with workgroup `g`: solve
+# `L₁₁ u = A[k₀:k₀+nb-1, jc]` by forward substitution, with the unit lower triangle of the panel,
+# store `u` there, and update the rows below by `A[i, jc] − Σₗ A[i, cₗ] u[l]`, one term after the
+# other, the terms of a column `cₗ` whose pivot is zero left out.
+@kernel function ka_lu_trailing_kernel!(
+        A, k₀::Int, nb::Int, n::Int, ::Val{G}, ::Val{B}) where {G, B}
+    tid = @index(Local, Linear)
+    g = @index(Group, Linear)
+    F = eltype(A)
+    jc = k₀ + nb + g - 1
+    l_u = @localmem eltype(A) (B,)
+    r = tid
+    @inbounds while r <= nb
+        l_u[r] = A[k₀ + r - 1, jc]
+        r += G
+    end
+    @synchronize()
+    for l in 1:nb
+        cl = k₀ + l - 1
+        @inbounds begin
+            ul = iszero(A[cl, cl]) ? zero(F) : l_u[l]
+            r = l + tid
+            while r <= nb
+                l_u[r] -= A[k₀ + r - 1, cl] * ul
+                r += G
+            end
         end
+        @synchronize()
+    end
+    # `u` into the rows of `U`, and the terms of the columns whose pivot is zero set to zero
+    r = tid
+    @inbounds while r <= nb
+        cr = k₀ + r - 1
+        A[cr, jc] = l_u[r]
+        if iszero(A[cr, cr])
+            l_u[r] = zero(F)
+        end
+        r += G
+    end
+    @synchronize()
+    i = k₀ + nb + tid - 1
+    @inbounds while i <= n
+        x = A[i, jc]
+        for l in 1:nb
+            x -= A[i, k₀ + l - 1] * l_u[l]
+        end
+        A[i, jc] = x
+        i += G
     end
 end
 
@@ -114,22 +171,30 @@ end
     @inbounds d[k] = d[k] / A[k, k]
 end
 
-const KA_LU_WORKGROUP = 64
-
+# The blocked LU with partial pivoting of the square `A` in place, with the pivot rows in `ipiv`
+# and the status buffer; returns the index of the first zero pivot, or 0. The kernels are built on
+# `backend`, which the three-argument method takes from `A`; the four-argument method is the seam
+# of the test that counts the launches.
 function ka_lu!(A::AbstractGPUArray, ipiv::AbstractVector{Int32},
+        status::AbstractVector{Int32})
+    return ka_lu!(get_backend(A), A, ipiv, status)
+end
+
+function ka_lu!(backend, A::AbstractGPUArray, ipiv::AbstractVector{Int32},
         status::AbstractVector{Int32})
     n = size(A, 1)
     n == 0 && return 0
-    backend = get_backend(A)
     fill!(status, Int32(0))
-    piv_kernel! = ka_lu_pivot_swap_scale_kernel!(backend, KA_LU_WORKGROUP)
-    ger_kernel! = ka_lu_ger_kernel!(backend)
-    for k in 1:n
-        piv_kernel!(
-            A, ipiv, status, k, n, Val(KA_LU_WORKGROUP); ndrange = KA_LU_WORKGROUP)
-        if k < n
-            m = n - k
-            ger_kernel!(A, k; ndrange = (m, m))
+    B = KA_LU_BLOCK
+    G = KA_LU_WORKGROUP
+    panel! = ka_lu_panel_kernel!(backend, G)
+    trailing! = ka_lu_trailing_kernel!(backend, G)
+    for k₀ in 1:B:n
+        nb = min(B, n - k₀ + 1)
+        panel!(A, ipiv, status, k₀, nb, n, Val(G); ndrange = G)
+        nt = n - k₀ - nb + 1
+        if nt > 0
+            trailing!(A, k₀, nb, n, Val(G), Val(B); ndrange = nt * G)
         end
     end
     isgpu(backend) && synchronize(backend)
