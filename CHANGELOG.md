@@ -9,6 +9,43 @@ so that a compat-only bump can be told apart from an interface change.
 
 ## [Unreleased] — targeting 0.1.1
 
+### Measurement scripts
+
+- **`scripts/r2_throughput.jl` reports three more R2 `Newton()` rows.**
+  - **SoA iterate and status:** the iterates are in a `SoAColumns`, now an `AbstractVector` of
+    `SVector`s that the kernel writes, and the statuses are in a `SoAStatus`, one array per field
+    of `SolverStatus`. The script stops with an error where these roots differ from the AoS roots
+    by more than `ROOT_RTOL`, or where these statuses differ from the AoS ones in their code or
+    iteration count.
+  - **Counts-only:** the counts-only form of `solve_batch!`, which writes no status vector.
+  - **Spread:** a problem with ten times the nonlinearity (`A x + sin.(x) - b`), solved from starts
+    whose distance to the root grows geometrically from 10⁻³ to 10 over the batch. After the table,
+    the script prints the histogram of this row's iteration counts and the count of each return
+    code. At 1000 systems the counts run from 1 to 20.
+  - The previous rows are unchanged. These rows measure the layouts, the launch forms and the
+    spread of iteration counts on which a later decision about the R2 data layout rests.
+- **`scripts/hardware/sync_cost.jl` takes the cost of a wait that must finish queued work.**
+  - **Drained wait:** the new `t_drained` is the extra time of 32 broadcast launches with a wait
+    after each, over the same launches with one wait after the last, per extra wait. The
+    synchronisation row is now `waits × t_drained`. The idle-wait time `t_wait` stays in the note,
+    as the floor of a wait.
+  - **Order and warm-up:** the step and its phases are timed alternately, in the opposite order in
+    alternate repetitions. A new fourth argument `warmup` sets the untimed repetitions, 3 by
+    default.
+  - **Why:** an idle wait cannot show whether the waits take most of a step. On an Apple M4 Max
+    (Metal.jl 1.12.1, one run), `t_drained` is 0.12–0.17 ms against an idle wait of
+    0.0004–0.0007 ms at `n = 64, 256, 1024`.
+  - **Counted reads on `JLArray`:** on `jlarray` the script counts every copy from the device to
+    the host in each phase. Its waits are these reads plus the two bare `synchronize` calls of the
+    source: 9 per step.
+  - **One more wait in each factorisation:** the source reading gave 8 waits per step on the KA
+    path, and one wait in the factorisation of Metal and of CUDA. It missed the host `maximum` of
+    `matrix_exponent`, which `factorize!!` reads before it factorises, on every path. The counts
+    are now 3 waits in the KA factorisation and 2 on Metal and CUDA. With the drained wait as the
+    cost of a wait, the missed wait was about 0.15 ms per step on an Apple M4 Max.
+  - **Not fixed:** the launches, the bare `synchronize` calls and the waits on Metal and CUDA
+    come from a reading of the source (K92).
+
 ### Bug Fixes
 
 - **`scripts/hardware/sync_cost.jl` adapts its `Newton()` to `Float32` with `ToReal`, as `solve`
