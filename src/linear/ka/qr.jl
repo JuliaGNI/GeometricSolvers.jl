@@ -142,19 +142,21 @@ end
 
 # The exponent `e` of `2^e ≤ a < 2^(e + 1)` for a finite nonzero `a ≥ 0`, read from the bits so that
 # a device that flushes subnormals to zero reads a subnormal `a` as the host does; 0 for a zero or
-# non-finite `a`, and for a type that is no `IEEEFloat`.
+# non-finite `a`. A `ForwardDiff.Dual` takes the exponent of its value, through `scale_value`, as
+# `matrix_exponent` does; any other type that is no `IEEEFloat` takes 0.
 @inline function ka_qr_column_exponent(a::R) where {R <: Base.IEEEFloat}
     u = abs_bits(a)
     return isfinite(a) && !iszero(u) ? bits_exponent(R, u) : 0
 end
+@inline ka_qr_column_exponent(a::ForwardDiff.Dual) = ka_qr_column_exponent(scale_value(a))
 @inline ka_qr_column_exponent(a) = 0
 
 # Apply `I − V Tᴴ Vᴴ` of the panel `k₀:k₀+nb-1` to column `k₀ + nb + g - 1` of `A`, rows `k₀:m`,
 # with workgroup `g`: `w = Vᴴ c`, `y = Tᴴ w` and `c ← c − V y`. The column is taken as `2^-e c`
-# first, `2^e` the power of two of its largest real or imaginary part in rows `k₀:m`, and the
-# result is scaled back by `2^e`: `w` and `y` then stay far below `floatmax` for a column whose
-# norm is close to it. A power of two scales exactly, unless an entry leaves the range of the
-# floating-point numbers.
+# first, `2^e` the power of two of its largest real or imaginary part in rows `k₀:m` (of its value,
+# for a `ForwardDiff.Dual`), and the result is scaled back by `2^e`: `w` and `y` then stay far
+# below `floatmax` for a column whose norm is close to it. A power of two scales exactly, unless an
+# entry leaves the range of the floating-point numbers.
 @kernel function ka_qr_trailing_kernel!(A, @Const(Tw), k₀::Int, nb::Int, m::Int,
         ::Val{G}, ::Val{B}) where {G, B}
     tid = @index(Local, Linear)

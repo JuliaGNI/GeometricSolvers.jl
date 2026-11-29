@@ -1,3 +1,4 @@
+using ForwardDiff: ForwardDiff
 using GPUArraysCore: AbstractGPUArray, allowscalar
 using JLArrays: JLArray, JLMatrix, JLVector
 using LinearAlgebra: BlasFloat, I
@@ -1475,4 +1476,53 @@ end
     @test info3 == info3_ref == 0
     @test all(isfinite, F3_ref) && all(isfinite, F3)
     @test ka_qr_disagreement(F3, τ3, F3_ref, τ3_ref) <= 16 * n * Float64(eps(R))
+end
+
+# A `ForwardDiff.Dual` column of norm near `floatmax`: the trailing update scales it by the power
+# of two of its value, so the factor is finite in its values and partials
+@testset "blocked Householder QR of Dual columns of norm near floatmax: $R" for R in REAL_ELTYPES
+    D(x, p) = ForwardDiff.Dual(x, p)
+    value(x) = ForwardDiff.value.(x)
+    partial(x) = map(y -> ForwardDiff.partials(y, 1), x)
+    dual_finite(x) = isfinite(ForwardDiff.value(x)) &&
+                     all(isfinite, ForwardDiff.partials(x))
+    M2 = ones(20, 20) .+ 1e-3 .* randn(Xoshiro(1), 20, 20)
+    A2 = R.(M2 .* (0.9 * floatmax(R) / maximum(norm.(eachcol(M2)))))
+    @test all(isfinite, A2)
+    Ad = D.(A2, one(R))
+    F2, τ2, info2 = ka_qr_on_device(Ad)
+    @test info2 == 0
+    @test all(dual_finite, F2) && all(dual_finite, τ2)
+    # a complex matrix of `Dual` real and imaginary parts
+    Ac = complex.(D.(A2, one(R)), D.(A2 ./ 4, zero(R)))
+    Fc, τc, infoc = ka_qr_on_device(Ac)
+    @test infoc == 0
+    @test all(z -> dual_finite(real(z)) && dual_finite(imag(z)), Fc)
+    @test all(z -> dual_finite(real(z)) && dual_finite(imag(z)), τc)
+    # the factor is `2^k` times the factor of `2^-k A`, with the same reflectors and `τ`, in the
+    # values; the partials are compared on a direction of the size of `A2`, because the partials
+    # of the reflectors and `τ` in the direction of ones are subnormal
+    k = exponent(floatmax(R)) - 4
+    F1, τ1, _ = ka_qr_on_device(Ad .* R(2)^(-k))
+    F1_k = [i <= j ? F1[i, j] * R(2)^k : F1[i, j] for i in 1:20, j in 1:20]
+    @test ka_qr_disagreement(value(F2), value(τ2), value(F1_k), value(τ1)) <=
+          8 * Float64(eps(R))
+    Ap = D.(A2, A2 .* R.(1 .+ 0.1 .* randn(Xoshiro(3), 20, 20)))
+    Fp, τp, infop = ka_qr_on_device(Ap)
+    @test infop == 0
+    @test all(dual_finite, Fp) && all(dual_finite, τp)
+    Fq, τq, _ = ka_qr_on_device(Ap .* R(2)^(-k))
+    Fq_k = [i <= j ? Fq[i, j] * R(2)^k : Fq[i, j] for i in 1:20, j in 1:20]
+    @test ka_qr_disagreement(value(Fp), value(τp), value(Fq_k), value(τq)) <=
+          8 * Float64(eps(R))
+    @test ka_qr_disagreement(partial(Fp), partial(τp), partial(Fq_k), partial(τq)) <=
+          8 * Float64(eps(R))
+    # through `factorize!!` of `QRFactorization()` on a `JLArray`
+    m = QRFactorization()
+    x_dev = JLArray(zeros(eltype(Ad), 20))
+    fac = dense_factor(m, NonlinearProblem(x_dev, ka_noop), x_dev, nothing)
+    fac = factorize!!(fac, m, JLArray(Ad))
+    @test fac isa DeviceQR
+    @test fac.info == 0
+    @test all(dual_finite, Array(fac.factors)) && all(dual_finite, Array(fac.τ))
 end
