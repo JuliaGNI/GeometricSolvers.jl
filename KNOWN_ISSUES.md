@@ -1513,3 +1513,37 @@
   problem.
 - **kind:** defect
 - **found:** #151, the fix of the `LeastSquaresProblem` dispatch of the chart solve
+
+### K171 · On Metal, the R2 kernel of `Newton(; reuse = 4)` at `n = 12` fails to compile with an internal error of Apple's GPU compiler
+
+- **location:** `src/nonlinear/batched.jl:171` (`_solve_kernel!`); reached from
+  `scripts/r2_throughput.jl:205`, the `R2 reuse=4` row
+- **evidence:** `julia --threads=auto --project=. scripts/r2_throughput.jl metal 1000 12` (Apple
+  M4 Max, Metal.jl 1.12.1, KernelAbstractions 0.10.8, Julia 1.13.4, at a737123) fails in
+  `Metal.link_pipeline` for `gpu__solve_kernel!` with `SVector{12, Float32}` iterates and
+  `Newton{LUFactorization{Nothing}, Static{Float32}, Nothing, NoRefinement, Float32, Int32, …}`,
+  with `NSError: Internal compiler error. (AGXMetalG16X, code 3)`, in three of three runs. The
+  rows before it at `n = 12`, `Newton()` with the AoS and the SoA right-hand sides, compile and
+  run. At 1000 systems, all five rows run at `n = 9, 10, 11, 13, 14, 15, 16` and at `n = 2, 4, 8`,
+  with converged systems and identical AoS and SoA roots. The error comes from the driver's
+  compiler after Julia's code generation, so the failing pass and whether other sizes or methods
+  reach it are not established. A Metal caller at `n = 12` uses `Newton()` without `reuse`.
+- **kind:** upstream
+- **found:** 2026-11-29, part M of the extension plan (the Metal grid of `r2_throughput.jl`)
+
+### K172 · On the KernelAbstractions CPU backend, the R2 kernel of `Newton(; globalization = Backtracking())` at `n = 16` fails to link, because POCL finds a recursive `mapreduce_impl` in it
+
+- **location:** `src/nonlinear/batched.jl:171` (`_solve_kernel!`); reached from
+  `scripts/r2_throughput.jl:213`, the `R2 Backtracking` row
+- **evidence:** `julia --threads=auto --project=. scripts/r2_throughput.jl cpu 1000 16` (Apple M4
+  Max, KernelAbstractions 0.10.8 with its POCL backend, Julia 1.13.4, at a737123) fails with
+  `Failed to compile program`, build log `Recursion detected in function: 'gpu__solve_kernel_(…
+  SArray<Tuple<16>, Float32, 1, 16> … Newton<LUFactorization<void>, Backtracking<Float32>, …>
+  …)' -> Infringing function: 'julia_mapreduce_impl_7'`, then `CLError(-11)`, in two of two
+  runs. The three rows before it at `n = 16` (`Newton()` with the AoS and the SoA right-hand
+  sides, `Newton(; reuse = 4)`) compile and run, and the `Backtracking` row runs at
+  `n = 2, 4, 8, 12`. On Metal the same row compiles and runs at `n = 16`. Which reduction in the
+  line search lowers to Base's recursive `mapreduce_impl` at this size is not established; an
+  OpenCL kernel cannot recurse, so any reduction that reaches it fails on POCL.
+- **kind:** defect
+- **found:** 2026-11-29, part M of the extension plan (the CPU grid of `r2_throughput.jl`)
