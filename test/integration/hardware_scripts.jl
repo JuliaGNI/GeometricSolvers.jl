@@ -668,9 +668,10 @@ end
 end
 
 @testset "the vendor counts of sync_cost.jl name the device" begin
-    @test SyncCost.phase_counts(:vendor, 64, "metal")[3] == (2, 1)
-    @test SyncCost.phase_counts(:vendor, 64, "cuda")[3] == (1, 1)
-    @test SyncCost.phase_counts(:ka, 64, "metal")[3] == (128, 2)
+    # each factorisation reads `matrix_exponent`'s maximum before it factorises
+    @test SyncCost.phase_counts(:vendor, 64, "metal")[3] == (2, 2)
+    @test SyncCost.phase_counts(:vendor, 64, "cuda")[3] == (1, 2)
+    @test SyncCost.phase_counts(:ka, 64, "metal")[3] == (128, 3)
 end
 
 @testset "sync_cost.jl runs on $dev at n = 64" for dev in ("cpu", "jlarray")
@@ -688,9 +689,20 @@ end
     if dev == "cpu"
         @test r.path === :host
         @test r.waits == 0 && r.launches == 0 && r.sync == 0
+        @test r.reads === nothing
+        @test occursin("# waits: from src/", out)
     else
         @test r.path === :ka
-        @test r.waits == 8
+        # counted: the two norms of the gradient ratio, the status copy and the maximum of
+        # `matrix_exponent` in the factorisation, the right-hand side's maximum in the direction,
+        # and the two norms of the update; with the two bare synchronisations of the source
+        @test r.reads == [0, 2, 2, 1, 2]
+        @test r.waits == 9
+        # the source reading of the KA path gives the counted waits of each phase
+        @test last.(SyncCost.phase_counts(:ka, 64, "jlarray")) ==
+              r.reads .+ SyncCost.KA_SYNCS
+        @test occursin("# waits: host reads counted, synchronize from src/", out)
+        @test occursin("| 2 host reads counted, 1 synchronize |", out)
         @test r.launches == 3 * 64 + 11
         @test r.t_wait > 0
         # the launch count of the factorisation takes the Jacobian buffer as the factor storage
@@ -699,7 +711,62 @@ end
         state = Base.invokelatest(SyncCost.init_state, r.method, prob, x0, p)
         @test state.J === state.fac.factors
     end
+    @test occursin("# warmup: 3", out)
+    @test isfinite(r.t_drained)
+    dev == "cpu" && @test r.t_drained == 0
+    # the synchronisation time takes the drained wait, not the idle one
+    @test r.sync == r.waits * r.t_drained
     @test r.arithmetic ≈ r.step - r.sync
+end
+
+@testset "sync_cost.jl refuses a negative warmup and a reps below one" begin
+    @test_throws r"^ArgumentError: warmup must be at least 0, got -1" SyncCost.main(
+        ["cpu", "64", "1", "-1"]; io = devnull)
+    @test_throws r"^ArgumentError: reps must be at least 1, got 0" SyncCost.main(
+        ["cpu", "64", "0"]; io = devnull)
+end
+
+@testset "sync_cost.jl alternates the order and drops the warm-up repetitions" begin
+    log = Symbol[]
+    count_a = Ref(0)
+    count_b = Ref(0)
+    a = () -> (push!(log, :a); count_a[] += 1)
+    b = () -> (push!(log, :b); count_b[] += 1)
+    as, bs = SyncCost.alternate(a, b; reps = 3, warmup = 2)
+    @test log == [:a, :b, :b, :a, :a, :b, :b, :a, :a, :b]
+    @test as == [3, 4, 5] && bs == [3, 4, 5]
+end
+
+@testset "sync_cost.jl drains with a wait after each launch or after the last" begin
+    for (each, waits) in ((true, SyncCost.DRAIN_LAUNCHES), (false, 1))
+        launches = Ref(0)
+        syncs = Ref(0)
+        t = SyncCost.drain_run(() -> (launches[] += 1), () -> (syncs[] += 1); each)
+        @test t >= 0
+        @test launches[] == SyncCost.DRAIN_LAUNCHES
+        @test syncs[] == waits
+    end
+end
+
+@testset "sync_cost.jl counts each copy from a JLArray to the host, and nothing else" begin
+    jl = SyncCost.select_device("jlarray"; io = devnull)
+    # a second call defines nothing more, so the world age stays
+    SyncCost.count_host_reads!(jl.mod)
+    world = Base.get_world_counter()
+    SyncCost.count_host_reads!(jl.mod)
+    @test Base.get_world_counter() == world
+    @test SyncCost.HOST_READ_COUNTER[]
+    x = jl.array(Float32[1, 2, 3, 4])
+    reads(f) = Base.invokelatest() do
+        before = SyncCost.HOST_READS[]
+        v = f()
+        return SyncCost.HOST_READS[] - before, v
+    end
+    @test reads(() -> sum(x)) == (1, 10.0f0)
+    @test reads(() -> Array(x)) == (1, Float32[1, 2, 3, 4])
+    @test reads(() -> (x .= 2 .* x; nothing)) == (0, nothing)
+    @test reads(() -> SyncCost.device_sync(x)) == (0, nothing)
+    @test reads(() -> maximum(x)) == (1, 8.0f0)
 end
 
 @testset "r2_throughput.jl: SoA and AoS give the same roots on the CPU" begin
@@ -710,8 +777,15 @@ end
     r = only(rows)
     @test (r.n_sys, r.n) == (1000, 2)
     @test r.root_diff <= R2Throughput.ROOT_RTOL
-    rates = (r.rate_r2, r.rate_soa, r.rate_reuse, r.rate_ls, r.rate_cpu, r.rate_serial)
+    @test r.root_diff_xs <= R2Throughput.ROOT_RTOL
+    rates = (r.rate_r2, r.rate_soa, r.rate_soa_xs, r.rate_counts, r.rate_reuse, r.rate_ls,
+        r.rate_spread, r.rate_cpu, r.rate_serial)
     @test all(>(0), rates)
+    # the spread run accounts for every system, and its iteration counts spread
+    @test sum(last, r.spread_histogram) == 1000
+    @test sum(last, r.spread_codes) == 1000
+    @test length(r.spread_histogram) >= 5
+    @test occursin("spread (N_sys=1000, n=2): iterations => systems 1: ", out)
 end
 
 @testset "SoAColumns gathers system i from the component arrays" begin
@@ -720,4 +794,36 @@ end
     soa = R2Throughput.soa_columns(B, Array)
     @test length(soa) == 4
     @test [soa[i] for i in 1:4] == B
+    soa[3] = SVector{3, Float32}(-1, -2, -3)
+    @test (soa.cols[1][3], soa.cols[2][3], soa.cols[3][3]) == (-1, -2, -3)
+    @test R2Throughput.host_vector(soa) ==
+          [B[1], B[2], SVector{3, Float32}(-1, -2, -3), B[4]]
+    dst = R2Throughput.soa_columns(zero(B), Array)
+    R2Throughput.copy_columns!(dst, soa)
+    @test R2Throughput.host_vector(dst) == R2Throughput.host_vector(soa)
+end
+
+@testset "SoAStatus writes and reads every field of a status" begin
+    S = R2Throughput.SolverStatus{Float32}
+    G = R2Throughput.GeometricSolvers
+    st = S(G.MAXITERS, Int16(3), Int32(4), 0.5f0, 0.25f0, Int32(1), true, false, Int16(2),
+        Int32(5), 0.125f0, 0.75f0, 0.375f0, true, false)
+    soa = R2Throughput.soa_status(Float32, 3, Array)
+    @test length(soa) == 3
+    soa[2] = st
+    @test soa[2] == st
+    @test all(k -> soa.cols[k][2] == getfield(st, k), 1:fieldcount(S))
+    @test R2Throughput.host_vector(soa)[2] == st
+end
+
+@testset "iteration_histogram counts the iterations and the codes" begin
+    S = R2Throughput.SolverStatus{Float32}
+    G = R2Throughput.GeometricSolvers
+    mk(code, it) = S(
+        code, Int16(0), Int32(it), 0.0f0, 0.0f0, Int32(0), false, false, Int16(0),
+        Int32(0), 0.0f0, 0.0f0, 0.0f0, false, false)
+    hist, codes = R2Throughput.iteration_histogram([
+        mk(G.SUCCESS, 2), mk(G.SUCCESS, 1), mk(G.MAXITERS, 20), mk(G.SUCCESS, 2)])
+    @test hist == [1 => 1, 2 => 2, 20 => 1]
+    @test codes == [G.SUCCESS => 3, G.MAXITERS => 1]
 end

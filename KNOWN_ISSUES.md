@@ -534,16 +534,19 @@
 - **kind:** defect
 - **found:** 2026-11-16 (critic round 1 of the ROCm extension)
 
-### K92 · The launch and wait counts of `scripts/hardware/sync_cost.jl` come from a reading of the source, and no test sees them drift from what the step runs
+### K92 · The launch counts and the bare `synchronize` calls of `scripts/hardware/sync_cost.jl` come from a reading of the source, and no test sees them drift from what the step runs
 
-- **location:** `scripts/hardware/sync_cost.jl:143` (`phase_counts`)
-- **evidence:** `phase_counts` returns constants per path and device; the testset
-  "sync_cost.jl runs on jlarray at n = 64" of `test/integration/hardware_scripts.jl` asserts
-  `r.waits == 8` and `r.launches == 3 * 64 + 11`, the same constants written again. A change of
-  `src/` that adds or removes a kernel launch, a `synchronize` or a host read in the step leaves
-  both green. A count of the real synchronisations, such as a wrapped backend that counts
-  `KernelAbstractions.synchronize` and the host reads, would catch that drift. The vendor counts
-  (CUDA, Metal) are not run on a device at all.
+- **location:** `scripts/hardware/sync_cost.jl:160` (`phase_counts`), `:213` (`KA_SYNCS`)
+- **evidence:** On `jlarray` the script counts the host reads of each phase (a more specific
+  `copyto!` from a `JLArray` to an `Array`), so a change of `src/` that adds or removes a host read
+  in the step changes `r.reads` and fails the testset "sync_cost.jl runs on jlarray at n = 64" of
+  `test/integration/hardware_scripts.jl`. The launches and the bare `synchronize` calls are
+  constants: `phase_counts` per path and device, and `KA_SYNCS` per phase. The testset asserts
+  `r.launches == 3 * 64 + 11`, the same constants written again, so a change of `src/` that adds
+  or removes a kernel launch or a `synchronize` leaves it green. JLArrays defines
+  `synchronize(::JLBackend)` itself, so a script can count it only by overwriting that method; an
+  internal function of the package that every `synchronize` of `src/` goes through would let the
+  script count it. The vendor counts (CUDA, Metal) are not run on a device at all.
 - **kind:** missing test
 - **found:** 2026-11-16 (critic of the measurement scripts)
 
@@ -1517,7 +1520,7 @@
 ### K171 · On Metal, the R2 kernel of `Newton(; reuse = 4)` at `n = 12` fails to compile with an internal error of Apple's GPU compiler
 
 - **location:** `src/nonlinear/batched.jl:171` (`_solve_kernel!`); reached from
-  `scripts/r2_throughput.jl:205`, the `R2 reuse=4` row
+  `scripts/r2_throughput.jl:380`, the `R2 reuse=4` row
 - **evidence:** `julia --threads=auto --project=. scripts/r2_throughput.jl metal 1000 12` (Apple
   M4 Max, Metal.jl 1.12.1, KernelAbstractions 0.10.8, Julia 1.13.4, at a737123) fails in
   `Metal.link_pipeline` for `gpu__solve_kernel!` with `SVector{12, Float32}` iterates and
@@ -1535,7 +1538,7 @@
 ### K172 · On the KernelAbstractions CPU backend, the R2 kernel of `Newton(; globalization = Backtracking())` at `n = 16` fails to link, because POCL finds a recursive `mapreduce_impl` in it
 
 - **location:** `src/nonlinear/batched.jl:171` (`_solve_kernel!`); reached from
-  `scripts/r2_throughput.jl:213`, the `R2 Backtracking` row
+  `scripts/r2_throughput.jl:388`, the `R2 Backtracking` row
 - **evidence:** `julia --threads=auto --project=. scripts/r2_throughput.jl cpu 1000 16` (Apple M4
   Max, KernelAbstractions 0.10.8 with its POCL backend, Julia 1.13.4, at a737123) fails with
   `Failed to compile program`, build log `Recursion detected in function: 'gpu__solve_kernel_(…
