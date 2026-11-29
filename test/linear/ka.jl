@@ -1371,7 +1371,6 @@ end
 end
 
 @testset "blocked Householder QR edges on JLArray: $T" for T in ELTYPES
-    R = real(T)
     n = 35
     A, _ = ka_qr_matrix(Xoshiro(0xed), T, n, n, 10)
 
