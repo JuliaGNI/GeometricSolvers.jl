@@ -536,7 +536,7 @@
 
 ### K92 · The launch and wait counts of `scripts/hardware/sync_cost.jl` come from a reading of the source, and no test sees them drift from what the step runs
 
-- **location:** `scripts/hardware/sync_cost.jl:142` (`phase_counts`)
+- **location:** `scripts/hardware/sync_cost.jl:143` (`phase_counts`)
 - **evidence:** `phase_counts` returns constants per path and device; the testset
   "sync_cost.jl runs on jlarray at n = 64" of `test/integration/hardware_scripts.jl` asserts
   `r.waits == 8` and `r.launches == 3 * 64 + 11`, the same constants written again. A change of

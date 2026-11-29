@@ -7,6 +7,20 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [Unreleased] — targeting 0.1.1
+
+### Bug Fixes
+
+- **`scripts/hardware/sync_cost.jl` adapts its `Newton()` to `Float32` with `ToReal`, as `solve`
+  adapts a method, before it calls `init_state` and `step!!`.** It stepped the unadapted method,
+  whose `Static` step length `α` stayed a `Float64`, so on Metal the update `x .+ α .* d` of the
+  step failed to compile with `InvalidIRError` (`unsupported use of double value`) and the script
+  exited at its first size; on the CPU and on `JLArray` it ran. With the fix it runs on Metal
+  (an Apple M4 Max with Metal.jl 1.12.1, at `n = 64, 256, 1024`). The rows that `measure_size` returns
+  carry the stepped method in the new field `method`, and the testset "sync_cost.jl runs on $dev
+  at n = 64" of `test/integration/hardware_scripts.jl` asserts that its `α` is a `Float32`.
+
+
 ## [0.1.0] — 2026-11-28
 
 The first registered release. GeometricSolvers solves nonlinear systems `F(x, p) = 0` and

@@ -680,6 +680,9 @@ end
     @test occursin("# device: $dev", out)
     r = only(rows)
     @test r.n == 64
+    # the stepped method is adapted to Float32, as `solve` adapts it: a Float64 `α` of `Static`
+    # fails to compile in the step's broadcast on Metal
+    @test r.method.globalization.α isa Float32
     @test length(r.phases) == 5 && all(>(0), r.phases)
     @test r.step > 0
     if dev == "cpu"
@@ -693,7 +696,7 @@ end
         # the launch count of the factorisation takes the Jacobian buffer as the factor storage
         jl = SyncCost.select_device("jlarray"; io = devnull)
         prob, p, x0 = SyncCost.make_problem(jl, 64)
-        state = Base.invokelatest(SyncCost.init_state, SyncCost.Newton(), prob, x0, p)
+        state = Base.invokelatest(SyncCost.init_state, r.method, prob, x0, p)
         @test state.J === state.fac.factors
     end
     @test r.arithmetic ≈ r.step - r.sync
