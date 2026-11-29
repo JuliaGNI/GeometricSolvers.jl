@@ -14,7 +14,7 @@
 using KernelAbstractions: @groupreduce, @localmem, @synchronize
 
 # The columns of a panel, the order of the triangular factor `T`.
-const KA_QR_BLOCK = 32
+const KA_QR_BLOCK = 16
 
 const KA_QR_WORKGROUP = 64
 

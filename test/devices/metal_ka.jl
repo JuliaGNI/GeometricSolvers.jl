@@ -88,8 +88,8 @@ if Metal.functional() && !on_virtual_gpu()
         end
     end
 
-    # Metal has no vendor QR, so `factorize!!` runs the blocked KA kernels: one panel and a
-    # partial one at n = 35, several panels at n = 130
+    # Metal has no vendor QR, so `factorize!!` runs the blocked KA kernels: with
+    # `KA_QR_BLOCK = 16`, two full panels and a partial one at n = 35, nine panels at n = 130
     @testset "Metal KA blocked QR at n = $n: $T" for n in (35, 130), T in METAL_ELTYPES
 
         W = metal_wide_eltype(T)
@@ -118,7 +118,7 @@ if Metal.functional() && !on_virtual_gpu()
         bwd = norm(W.(A) * x - W.(b)) / (opnorm(W.(A)) * norm(x) + norm(W.(b)))
         @test bwd <= tol
 
-        # a zero column in the second panel, and NaN in the first and the second panel
+        # a zero column in the last panel, and NaN in the first and the last panel
         A_z = copy(A)
         A_z[:, 33] .= zero(T)
         fac_z = factorize!!(fac, m, MtlArray(A_z))

@@ -72,7 +72,7 @@ backward error bound
 - [`DenseQR`](@ref) on host `Array{T, 2}` (LAPACK `geqrf!` / `ormqr!` / `unmqr!` and
   `BLAS.trsv!`), and
 - [`DeviceQR`](@ref) on GPU `AbstractGPUArray{T, 2}` backends (`KernelAbstractions` blocked
-  Householder QR: a one-workgroup panel kernel factorises 32 columns at a time and builds the
+  Householder QR: a one-workgroup panel kernel factorises 16 columns at a time and builds the
   triangular factor ``T`` of their compact WY form ``I - V T V^*``, and a second kernel applies
   ``I - V T^* V^*`` to the columns right of the panel).
 

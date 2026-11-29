@@ -1218,10 +1218,11 @@ end
     @test rk_zero === Int32(2) && nn_zero === 0.0
 end
 
-# The shapes of the blocked Householder QR: one column, a partial panel, one full panel, a full
-# panel and a partial one, several panels, and a rectangular matrix, with the block size
-# `KA_QR_BLOCK = 32`.
-const KA_QR_SHAPES = ((1, 1), (31, 31), (32, 32), (35, 35), (130, 130), (40, 35))
+# The shapes of the blocked Householder QR with the block size `b = KA_QR_BLOCK = 16`: one column;
+# a partial panel, one full panel, and a full panel and a partial one (`b - 1`, `b`, `b + 3`); the
+# same at two panels (`2b - 1`, `2b`, `2b + 3`); several panels; and a rectangular matrix.
+const KA_QR_SHAPES = ((1, 1), (15, 15), (16, 16), (19, 19), (31, 31), (32, 32), (35, 35),
+    (130, 130), (40, 35))
 
 # The device buffers of `ka_qr!` for `n` columns: `τ`, the triangular factor `T` of the compact WY
 # form and the status.
@@ -1240,7 +1241,7 @@ end
 
 @testset "blocked Householder QR launches at most 2⌈n/b⌉ + 1 kernels on JLArray" begin
     b = GeometricSolvers.KA_QR_BLOCK
-    @test b == 32
+    @test b == 16
     @testset "(m, n) = ($m, $n)" for (m, n) in KA_QR_SHAPES
         A, _ = ka_qr_matrix(Xoshiro(0x1a + m + n), Float64, m, n, 10)
         A_dev = JLArray(A)

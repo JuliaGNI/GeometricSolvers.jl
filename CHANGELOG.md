@@ -12,10 +12,10 @@ so that a compat-only bump can be told apart from an interface change.
 ### New Features
 
 - **The device Householder QR of `QRFactorization` on an `AbstractGPUArray` is blocked, and a
-  factorisation of `n` columns launches `2⌈n/32⌉ − 1` kernels plus the status fill, where it
+  factorisation of `n` columns launches `2⌈n/16⌉ − 1` kernels plus the status fill, where it
   launched `2n − 1`.** This is the KernelAbstractions path `ka_qr!`, which Metal runs for every
   element type because Metal has no vendor QR, and which `JLArray` and any device array without a
-  vendor method run. A workgroup factorises a panel of `KA_QR_BLOCK = 32` columns and builds the
+  vendor method run. A workgroup factorises a panel of `KA_QR_BLOCK = 16` columns and builds the
   triangular factor `T` of its compact WY form `I − V T Vᴴ`; a second kernel applies
   `I − V Tᴴ Vᴴ` to the columns right of the panel, one column per workgroup. Before, each column
   took one reflector kernel with a single work-item and one apply kernel. The reflector convention
@@ -24,7 +24,7 @@ so that a compat-only bump can be told apart from an interface change.
   unchanged, so `ka_qr_backsolve!` and the conversion of a vendor `geqrf!` factor stay as they
   are. The column reductions of the panel kernel and of the workgroup reduction in
   `ka_qr_qadj_kernel!` (the `Qᴴ` apply of the solve) use KernelAbstractions' `@groupreduce` in
-  place of a hand-written local-memory tree. `DeviceQR` has a new field `tfactor`, the `32 × 32`
+  place of a hand-written local-memory tree. `DeviceQR` has a new field `tfactor`, the `16 × 16`
   device buffer of `T`, which `init_linear` allocates for a square and a rectangular matrix; its
   type is the type parameter `A` of `factors`, so `DeviceQR{A, T, V, S}` keeps its four
   parameters. The positional constructor takes it after `τ`:
