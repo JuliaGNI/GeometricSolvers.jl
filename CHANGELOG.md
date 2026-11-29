@@ -15,8 +15,8 @@ so that a compat-only bump can be told apart from an interface change.
   adapts a method, before it calls `init_state` and `step!!`.** It stepped the unadapted method,
   whose `Static` step length `α` stayed a `Float64`, so on Metal the update `x .+ α .* d` of the
   step failed to compile with `InvalidIRError` (`unsupported use of double value`) and the script
-  exited at its first size; on the CPU and on `JLArray` it ran. The Metal measurement of part M
-  (the synchronisation cost of one R3 step) needs this fix. The rows that `measure_size` returns
+  exited at its first size; on the CPU and on `JLArray` it ran. With the fix it runs on Metal
+  (an Apple M4 Max with Metal.jl 1.12.1, at `n = 64, 256, 1024`). The rows that `measure_size` returns
   carry the stepped method in the new field `method`, and the testset "sync_cost.jl runs on $dev
   at n = 64" of `test/integration/hardware_scripts.jl` asserts that its `α` is a `Float32`.
 
