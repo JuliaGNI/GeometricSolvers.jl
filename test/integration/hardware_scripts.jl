@@ -673,7 +673,7 @@ end
         x = jl.array(zeros(T, n))
         prob = G.NonlinearProblem(x, KALULarge.ka_noop)
         for M in (G.LUFactorization(), G.QRFactorization())
-            fac₁ = KALULarge.ka_factorize(G.dense_factor(M, prob, x, nothing), J)
+            fac₁ = G.factorize!!(G.dense_factor(M, prob, x, nothing), M, J)
             # `load_factors!` copied `J` unscaled, as `ka_phases!` does
             @test fac₁.scale_exponent == 0
             # a second factor: `ka_phases!` writes into the buffers of the factor it is given
