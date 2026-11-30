@@ -83,15 +83,15 @@ so that a compat-only bump can be told apart from an interface change.
   depended on the work-item that read the `NaN`; the pivot row is in the column's range either way.
   `scripts/hardware/ka_lu_large.jl` splits the KA LU factorisation into the panel kernel and the
   trailing kernel in its `phase 1` and `phase 2` columns, the row exchanges outside the panel in
-  phase 2 but those of the last panel, and `scripts/hardware/sync_cost.jl` counts `2⌈n/16⌉` launches for the KA factorisation. `ka_lu!`
-  raises a `DimensionMismatch` for a `factors` matrix that is not square, an `ipiv` whose length
-  is not its size, or an empty `status`; before, it launched its kernels on such buffers, and a
-  `5 × 3` matrix returned `info = 0` after reads and writes out of range, and a too-short `ipiv`
-  ended the process with a bus error. `ka_lu!` is not exported, and `factorize!!` always passes
-  buffers of the right shape, so no public call changes. The row exchanges outside the panel run
-  on the workgroups of the second kernel, not on the one workgroup of the panel kernel, which
-  took about a fifth of the factorisation time at `n = 4096` on Metal `Float32` when it exchanged
-  each pivot row in every column of the matrix (K179, closed).
+  phase 2 but those of the last panel, and `scripts/hardware/sync_cost.jl` counts `2⌈n/16⌉`
+  launches for the KA factorisation. `ka_lu!` raises a `DimensionMismatch` for a `factors` matrix
+  that is not square, an `ipiv` whose length is not its size, or an empty `status`; before, it
+  launched its kernels on such buffers, and a `5 × 3` matrix returned `info = 0` after reads and
+  writes out of range, and a too-short `ipiv` ended the process with a bus error. `ka_lu!` is not
+  exported, and `factorize!!` always passes buffers of the right shape, so no public call changes.
+  The row exchanges outside the panel run on the workgroups of the second kernel, not on the one
+  workgroup of the panel kernel, which took about a fifth of the factorisation time at `n = 4096`
+  on Metal `Float32` when it exchanged each pivot row in every column of the matrix (K179, closed).
 
 ### Measurement scripts
 
