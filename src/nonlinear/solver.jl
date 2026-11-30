@@ -17,6 +17,27 @@ method. In R1 (`SVector`, `MVector` or `Number`), `init_state` is allocation-fre
 function init_state end
 
 """
+    needs_jacobian(method) -> Bool
+
+Whether a solve with `method` may evaluate the Jacobian of the problem or a Jacobian–vector
+product of it, from the problem's `J` or by automatic differentiation. `false` means that the
+solve evaluates neither, so that a [`NonlinearProblem`](@ref) may carry a `J` that is never
+called. It is `false` for a [`Picard`](@ref) with [`Static`](@ref) globalization, and for
+[`Anderson`](@ref), [`Broyden`](@ref), [`Repeat`](@ref), [`Switch`](@ref), [`Additive`](@ref),
+[`Multiplicative`](@ref) and [`Fallback`](@ref) when it is `false` for every member. It is `true`
+for every other method.
+
+```jldoctest
+julia> GeometricSolvers.needs_jacobian(Fallback(Anderson(4), Picard()))
+false
+
+julia> GeometricSolvers.needs_jacobian(Fallback(Anderson(4), Newton()))
+true
+```
+"""
+needs_jacobian(method) = true
+
+"""
     residual_buffer(state)
 
 The slot that [`solve!!`](@ref) evaluates `F(x₀)` into: the residual workspace of `state` for an
@@ -457,8 +478,9 @@ function init(
 end
 
 """
-    solve!(solver::NonlinearSolver; b = nothing, refactorize = false)
-    solve!(solver::NonlinearSolver, x, p = solver.p; b = nothing, refactorize = false)
+    solve!(solver::NonlinearSolver; b = nothing, refactorize = false, options = solver.options)
+    solve!(solver::NonlinearSolver, x, p = solver.p; b = nothing, refactorize = false,
+        options = solver.options)
 
 Solve `solver.prob`, using the preallocated workspace and AD preparation in `solver`, store the
 solution in `solver.x`, and return `(solver.x, status)` where `status` is a
@@ -469,9 +491,12 @@ solution into `solver.x` when it is an array.
 `p`; an array `x` receives the solution in place and stays in `solver.x`. Without `p`, it solves
 with the parameters that the solver holds. For a [`StationarityProblem`](@ref), or a
 [`BlockEliminated`](@ref) of one, the keyword `b` overrides the datum of the solve without
-reallocating. An `x` whose element type or length differs
-from the iterate of `init` raises an `ArgumentError`, and so do an `x` of another type, a `p` of
-another type than those of `init`, and any `ForwardDiff.Dual` in `x` or `p`. A refused call
+reallocating. The keyword `options` takes the [`Options`](@ref) of this solve in place of the
+`options` that [`init`](@ref) stored, such as another `max_iterations` or tolerance for one call;
+the solver keeps its own `options` for the calls without the keyword. An `x` whose element type or
+length differs from the iterate of `init` raises an `ArgumentError`, and so do an `x` of another
+type, a `p` of another type than those of `init`, an `options` that is not an
+`Options{real(eltype(x))}`, and any `ForwardDiff.Dual` in `x` or `p`. A refused call
 changes neither `solver` nor `x`, except a datum `b` that the solve of a `StationarityProblem`
 refuses after `refactorize = true` has dropped the factor.
 
@@ -482,12 +507,14 @@ eliminated problem it drops the factor of the outer solve, for a composition the
 members, and for a [`LeftPreconditioned`](@ref) that of its outer method. For a method that
 keeps no factor across its steps, the keyword changes nothing.
 """
-function solve!(solver::NonlinearSolver; b = nothing, refactorize::Bool = false)
-    return solve!(solver, solver.x, solver.p; b, refactorize)
+function solve!(solver::NonlinearSolver; b = nothing, refactorize::Bool = false,
+        options::Options = solver.options)
+    return solve!(solver, solver.x, solver.p; b, refactorize, options)
 end
 
 function solve!(solver::NonlinearSolver{T, P, M, O, S, X, Q}, x,
-        p = solver.p; b = nothing, refactorize::Bool = false) where {T, P, M, O, S, X, Q}
+        p = solver.p; b = nothing, refactorize::Bool = false,
+        options::Options = solver.options) where {T, P, M, O, S, X, Q}
     if has_dual_type(typeof(x)) || has_dual_type(typeof(p))
         throw(ArgumentError(
             "solve! does not accept ForwardDiff.Dual inputs; use solve(prob, x₀, method, p) for implicit differentiation"))
@@ -502,18 +529,18 @@ function solve!(solver::NonlinearSolver{T, P, M, O, S, X, Q}, x,
     p isa Q || throw(ArgumentError(
         "`solve!` needs parameters of type $Q, like those given to `init`; " *
         "got type $(typeof(p))"))
+    check_options(T, options)
     stationarity = P <: StationarityProblem || is_elim_stationarity_problem(P)
     b === nothing || stationarity ||
         throw(ArgumentError(
             "keyword `b` is only supported for a `StationarityProblem` or a `BlockEliminated` `StationarityProblem`"))
     refactorize && (solver.state = drop_factor!!(solver.state, solver.method))
-    P <: StationarityProblem && return _solve_stationarity_solver!(solver, x, p, b)
+    P <: StationarityProblem && return _solve_stationarity_solver!(solver, x, p, b, options)
     is_elim_stationarity_problem(P) &&
-        return _solve_elim_stationarity_solver!(solver, x, p, b)
+        return _solve_elim_stationarity_solver!(solver, x, p, b, options)
     solver.x = x
     solver.p = p
-    x₊, status, state = solve!!(
-        solver.state, solver.prob, x, solver.method, p, solver.options)
+    x₊, status, state = solve!!(solver.state, solver.prob, x, solver.method, p, options)
     solver.x = x₊
     solver.state === state || (solver.state = state)
     return solver.x, status

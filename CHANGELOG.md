@@ -87,6 +87,27 @@ so that a compat-only bump can be told apart from an interface change.
   `5 × 3` matrix returned `info = 0` after reads and writes out of range, and a too-short `ipiv`
   ended the process with a bus error. `ka_lu!` is not exported, and `factorize!!` always passes
   buffers of the right shape, so no public call changes.
+- **`solve!(solver::NonlinearSolver, x, p = solver.p; b, refactorize, options = solver.options)`
+  and `solve!(solver::NonlinearSolver; b, refactorize, options = solver.options)` take the
+  `Options` of one solve, so a caller can run a single call with another `max_iterations` or
+  tolerance without rebuilding the solver.** The keyword replaces the `Options` that `init`
+  stored for that call only; a call without it uses the solver's own `options`, as before. An
+  `options` that is not `Options{real(eltype(x))}` raises an `ArgumentError` before the call
+  writes to `solver` or `x`. The keyword reaches every `NonlinearSolver` route: a
+  `NonlinearProblem`, a `LeastSquaresProblem`, a `StationarityProblem`, and `BlockEliminated` and
+  `Deflated` of a `StationarityProblem`. A warm call with the keyword allocates nothing (0 bytes
+  measured for a `Fallback` of two `Anderson` methods on an `R^3` `Vector{Float64}`). The
+  `solve!` of `ReparametrizedSolver` does not take it. Before, a caller that wanted per-call
+  options had to call `solve!!(solver.state, solver.prob, x, solver.method, p, options)` on
+  undocumented fields. No call without the keyword changes.
+- **`GeometricSolvers.needs_jacobian(method) -> Bool` says whether a solve with `method` may
+  evaluate the problem's Jacobian or a Jacobian–vector product, from `J` or by automatic
+  differentiation, so a caller can give a `NonlinearProblem` a stub `J` that is never called.**
+  It is `false` for `Picard` with `Static` globalization, and for `Anderson`, `Broyden`,
+  `Repeat`, `Switch`, `Additive`, `Multiplicative` and `Fallback` when it is `false` for every
+  member; it is `true` for every other method. The function is declared `public` and not
+  exported. The docstring of `Fallback` now documents its field `members`, the tuple of members
+  in run order, which a caller may read.
 
 ### Measurement scripts
 

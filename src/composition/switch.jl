@@ -36,6 +36,8 @@ end
 
 Adapt.@adapt_structure Switch
 
+needs_jacobian(m::Switch) = needs_jacobian(m.first) || needs_jacobian(m.second)
+
 # State of `Switch`: member states `s1` and `s2`, residual buffer `Fx`, initial residual
 # norm `fnorm₀` (`NaN` before `start!!` and after `finish!!`), and latch `switched`.
 struct SwitchState{S1, S2, FX, R <: Real}

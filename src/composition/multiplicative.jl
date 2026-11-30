@@ -29,6 +29,8 @@ Multiplicative() = throw(ArgumentError("Multiplicative requires at least one mem
 
 Adapt.@adapt_structure Multiplicative
 
+needs_jacobian(m::Multiplicative) = any(needs_jacobian, m.members)
+
 # State of `Multiplicative`: tuple of member states, residual buffer, and starting-iterate
 # buffer `x₀` used to measure the outer step norm `‖x^{(m)} - x^{(0)}‖` in R3.
 struct MultiplicativeState{S <: Tuple, FX, X0}

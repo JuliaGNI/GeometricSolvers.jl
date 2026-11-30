@@ -19,6 +19,7 @@ did, with `iterations` and `step_failures` summed over the members that ran (eac
 `jvp_calls` `0`. The state that `solve!!` returns holds the index of that member, which
 `GeometricSolvers.fallback_member` reads.
 
+The field `members` holds the tuple of the members, in the order in which they run.
 `Fallback` needs at least one member, and raises an `ArgumentError` with none. It has no
 [`step!!`](@ref), so it is a method of its own and not a member of a step-level combinator such
 as [`Switch`](@ref). Like every combinator, it refuses a `ForwardDiff.Dual` in `x₀` or `p` in
@@ -38,6 +39,8 @@ Fallback(members::M) where {M <: Tuple} = Fallback{M}(members)
 Fallback(members...) = Fallback(members)
 
 Adapt.@adapt_structure Fallback
+
+needs_jacobian(m::Fallback) = any(needs_jacobian, m.members)
 
 # State of `Fallback`: the member states, the copy of an array `x₀` that each later member starts
 # from (`nothing` for a value iterate), and the index of the member whose result the last solve

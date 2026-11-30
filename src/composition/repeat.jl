@@ -27,6 +27,8 @@ Repeat(method::M, count::Integer) where {M} = Repeat{M}(method, count)
 
 Adapt.@adapt_structure Repeat
 
+needs_jacobian(m::Repeat) = needs_jacobian(m.method)
+
 # State of `Repeat`: inner member state, residual buffer, and starting-iterate buffer `x₀`
 # used to measure the outer step norm in R3.
 struct RepeatState{S, FX, X0}
