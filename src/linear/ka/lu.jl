@@ -26,7 +26,7 @@ const KA_LU_PANEL_WORKGROUP = 256
 
 # The pivot measure `|re| + |im|` of an entry, the value of it for a `ForwardDiff.Dual`, which is
 # what a comparison of two `Dual`s compares; `Inf` for an entry with a `NaN`: a column with a `NaN`
-# then picks a row in its range, the lower one of the rows of a `NaN` or an `Inf`.
+# then picks a row in its range, the lowest of the rows that hold a `NaN` or an `Inf`.
 @inline function ka_lu_pivot_measure(a)
     m = scale_value(abs1(a))
     return isnan(m) ? oftype(m, Inf) : m
@@ -39,8 +39,9 @@ end
 end
 
 # Factorise the `nb` columns `k₀:k₀+nb-1` of the `n × n` matrix `A`, rows `k₀:n`, with one
-# workgroup of `G` work-items. The pivot search is a `@groupreduce` over the rows, which every
-# work-item reaches; `status` takes the first column whose pivot is zero.
+# workgroup of `G` work-items, and exchange each pivot row in all `n` columns. The pivot search is
+# a `@groupreduce` over the rows, which every work-item reaches; `status` takes the first column
+# whose pivot is zero.
 @kernel function ka_lu_panel_kernel!(
         A, ipiv, status, k₀::Int, nb::Int, n::Int, ::Val{G}) where {G}
     tid = @index(Local, Linear)
