@@ -96,24 +96,27 @@ end
 # Take column `k₀ + nb + g - 1` of `A`, right of the panel `k₀:k₀+nb-1`, with workgroup `g`: solve
 # `L₁₁ u = A[k₀:k₀+nb-1, jc]` by forward substitution, with the unit lower triangle of the panel,
 # store `u` there, and update the rows below by `A[i, jc] − Σₗ A[i, cₗ] u[l]`, one term after the
-# other, the terms of a column `cₗ` whose pivot is zero left out.
+# other. A column `cₗ` whose pivot is zero takes part in neither: its terms are left out.
 @kernel function ka_lu_trailing_kernel!(
         A, k₀::Int, nb::Int, n::Int, ::Val{G}, ::Val{B}) where {G, B}
     tid = @index(Local, Linear)
     g = @index(Group, Linear)
-    F = eltype(A)
     jc = k₀ + nb + g - 1
     l_u = @localmem eltype(A) (B,)
+    # `l_z[l]`: the pivot of column `cₗ` is zero, so its terms are left out, not multiplied by
+    # zero, which would carry a `NaN` or `Inf` of that column into the update
+    l_z = @localmem Bool (B,)
     r = tid
     @inbounds while r <= nb
         l_u[r] = A[k₀ + r - 1, jc]
+        l_z[r] = iszero(A[k₀ + r - 1, k₀ + r - 1])
         r += G
     end
     @synchronize()
     for l in 1:nb
         cl = k₀ + l - 1
-        @inbounds begin
-            ul = iszero(A[cl, cl]) ? zero(F) : l_u[l]
+        @inbounds if !l_z[l]
+            ul = l_u[l]
             r = l + tid
             while r <= nb
                 l_u[r] -= A[k₀ + r - 1, cl] * ul
@@ -122,14 +125,9 @@ end
         end
         @synchronize()
     end
-    # `u` into the rows of `U`, and the terms of the columns whose pivot is zero set to zero
     r = tid
     @inbounds while r <= nb
-        cr = k₀ + r - 1
-        A[cr, jc] = l_u[r]
-        if iszero(A[cr, cr])
-            l_u[r] = zero(F)
-        end
+        A[k₀ + r - 1, jc] = l_u[r]
         r += G
     end
     @synchronize()
@@ -137,7 +135,9 @@ end
     @inbounds while i <= n
         x = A[i, jc]
         for l in 1:nb
-            x -= A[i, k₀ + l - 1] * l_u[l]
+            if !l_z[l]
+                x -= A[i, k₀ + l - 1] * l_u[l]
+            end
         end
         A[i, jc] = x
         i += G

@@ -1922,6 +1922,19 @@ end
         @test ipiv == ipiv_ref
         @test isfinite.(F) == isfinite.(F_ref)
     end
+    # a `NaN` below a zero pivot is used in no update: in the rows of the panel `(5, 10)` and in
+    # the rows below it `(5, 20)`, `(17, 35)`, it stays the one entry that is not finite, as in the
+    # reference
+    for (k, r) in ((5, 10), (5, 20), (17, 35))
+        A_z, _ = ka_qr_matrix(Xoshiro(0x59 + k), T, n, n, 10)
+        A_z[:, k] .= zero(T)
+        A_z[r, k] = T(NaN)
+        F, ipiv, info = ka_lu_on_device(A_z)
+        F_ref, ipiv_ref, info_ref, _ = ka_lu_reference!(copy(A_z))
+        @test info == info_ref == k
+        @test ipiv == ipiv_ref
+        @test isfinite.(F) == isfinite.(F_ref)
+    end
     # one column, and a matrix of one entry that is zero
     F1, ipiv1, info1 = ka_lu_on_device(T[3;;])
     @test F1 == T[3;;] && ipiv1 == Int32[1] && info1 == 0
