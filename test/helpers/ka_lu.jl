@@ -13,8 +13,7 @@ using KernelAbstractions: KernelAbstractions
 using LinearAlgebra: norm
 
 # A real pivot measure as a `Float64`, the value of a `ForwardDiff.Dual`.
-ka_lu_float(x::Real) = Float64(x)
-ka_lu_float(x::ForwardDiff.Dual) = ka_lu_float(ForwardDiff.value(x))
+ka_lu_float(x) = Float64(ForwardDiff.value(x))
 
 """
     ka_lu_reference!(A) -> (A, ipiv, info, gap)

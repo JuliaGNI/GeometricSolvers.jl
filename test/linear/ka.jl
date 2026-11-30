@@ -1742,9 +1742,8 @@ end
         @test info == 0
         # one panel kernel per panel, and one kernel per panel but the last that solves for the
         # rows of `U` right of the panel and updates the columns below them; the fill of the
-        # status buffer is the `+ 1`
+        # status buffer is the `+ 1`, within the bound `2⌈n/b⌉ + 1`
         @test backend.launches[] == 2 * cld(n, b) - 1
-        @test backend.launches[] + 1 <= 2 * cld(n, b) + 1
         # the factor of the counted launches is the factor of `ka_lu!`
         F, ipiv_h, _ = ka_lu_on_device(A)
         @test Array(ipiv) == ipiv_h
@@ -1880,8 +1879,8 @@ end
 @testset "blocked LU edges on JLArray: $T" for T in ELTYPES
     n = 35
     A, _ = ka_lu_permuted(Xoshiro(0xee), T, n, 10)
-    # NaN or Inf in the pivot columns 1 and 33: no throw, a pivot row of each column in `k:n`, and
-    # a factor that is not finite
+    # NaN or Inf in the pivot columns 1 and 33: no throw, a pivot row of each column in `k:n`, a
+    # factor that is not finite, and the pivot rows and the non-finite entries of the reference
     for bad in (T(NaN), T(Inf))
         A_bad = copy(A)
         A_bad[3, 1] = bad
@@ -1889,15 +1888,39 @@ end
         F, ipiv, _ = ka_lu_on_device(A_bad)
         @test all(j -> ipiv[j] in j:n, 1:n)
         @test !all(isfinite, F)
-        # the measure of a `NaN` is `Inf`: the row of the `NaN` or the `Inf` is the pivot
-        @test ipiv[1] == 3
-        # a column of `NaN` only, right of a finite factor
+        F_ref, ipiv_ref, _, _ = ka_lu_reference!(copy(A_bad))
+        @test ipiv == ipiv_ref
+        @test isfinite.(F) == isfinite.(F_ref)
+        # an `Inf` is a largest candidate; a `NaN` below the diagonal ranks below every other one
+        @test isnan(bad) ? ipiv[1] != 3 : ipiv[1] == 3
+        # a column of `NaN` only, right of a finite factor: the diagonal row is the pivot
         A_col = copy(A)
         A_col[:, 33] .= T(NaN)
         F_col, ipiv_col, _ = ka_lu_on_device(A_col)
         @test all(j -> ipiv_col[j] in j:n, 1:n)
         @test !all(isfinite, F_col)
         @test all(isfinite, F_col[:, 1:32])
+        @test ipiv_col[33] == 33
+        F_col_ref, ipiv_col_ref, _, _ = ka_lu_reference!(copy(A_col))
+        @test ipiv_col == ipiv_col_ref
+        @test isfinite.(F_col) == isfinite.(F_col_ref)
+    end
+    # a `NaN` on the diagonal is the pivot of its column, in the first column of a panel and in
+    # the second, on a matrix whose pivots are its diagonal entries, also above an `Inf`
+    A_d, _ = ka_qr_matrix(Xoshiro(0x5e), T, n, n, 10)
+    @test ka_lu_reference!(copy(A_d))[2] == 1:n
+    for c in (1, 2), below in (false, true)
+
+        A_nan = copy(A_d)
+        A_nan[c, c] = T(NaN)
+        below && (A_nan[c + 3, c] = T(Inf))
+        F, ipiv, _ = ka_lu_on_device(A_nan)
+        @test ipiv[c] == c
+        @test !all(isfinite, F)
+        F_ref, ipiv_ref, _, _ = ka_lu_reference!(copy(A_nan))
+        @test ipiv_ref[c] == c
+        @test ipiv == ipiv_ref
+        @test isfinite.(F) == isfinite.(F_ref)
     end
     # one column, and a matrix of one entry that is zero
     F1, ipiv1, info1 = ka_lu_on_device(T[3;;])
@@ -1922,6 +1945,40 @@ end
     @test ipiv == ipiv_ref
     @test isfinite.(F) == isfinite.(F_ref)
     @test ka_lu_disagreement(F, F_ref) <= 16 * n * Float64(eps(T))
+end
+
+# A matrix at `floatmax(T) / 8` whose reference elimination overflows to `Inf` and then to `NaN`:
+# the factor has the pivot rows of the reference and is finite exactly where the reference is
+@testset "blocked LU at floatmax/8 where the reference overflows: $T" for T in REAL_ELTYPES
+    n = 35
+    tol = 16 * n * Float64(eps(T))
+    # the matrix of the factor testset at `n = 35`
+    local A
+    for seed in 1:32
+        A = ka_qr_randn(Xoshiro(0x1c + 256 * seed + n), T, n, n)
+        _, _, info_ref, gap = ka_lu_reference!(copy(A))
+        info_ref == 0 && gap > tol && break
+    end
+    A_s = A .* (floatmax(T) / 8)
+    @test all(isfinite, A_s)
+    F, ipiv, info = ka_lu_on_device(A_s)
+    F_ref, ipiv_ref, info_ref, _ = ka_lu_reference!(copy(A_s))
+    @test any(isnan, F_ref) && any(isfinite, F_ref)
+    @test info == info_ref
+    @test ipiv == ipiv_ref
+    @test isfinite.(F) == isfinite.(F_ref)
+    @test ka_lu_disagreement(F, F_ref) <= tol
+end
+
+# Two equal rows cancel exactly: the multiplier of a row by its twin is one, also for a complex
+# entry, where `z / z` is not one for some `z`
+@testset "blocked LU of two equal rows is singular: $T" for T in ELTYPES
+    rng = Xoshiro(42)
+    infos = map(1:100) do _
+        r = randn(rng, T, 2)
+        ka_lu_on_device(T[r[1] r[2]; r[1] r[2]])[3]
+    end
+    @test count(==(2), infos) == 100
 end
 
 # The workgroup memory of the kernels grows with the size of the element type; the values of the

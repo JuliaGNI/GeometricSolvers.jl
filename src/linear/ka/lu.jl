@@ -25,11 +25,14 @@ const KA_LU_WORKGROUP = 64
 const KA_LU_PANEL_WORKGROUP = 256
 
 # The pivot measure `|re| + |im|` of an entry, the value of it for a `ForwardDiff.Dual`, which is
-# what a comparison of two `Dual`s compares; `Inf` for an entry with a `NaN`: a column with a `NaN`
-# then picks a row in its range, the lowest of the rows that hold a `NaN` or an `Inf`.
-@inline function ka_lu_pivot_measure(a)
+# what a comparison of two `Dual`s compares. The measure of an entry with a `NaN` gives the pivot
+# of the first maximum, which the unblocked search finds: in the diagonal row `c` it is `Inf`, so
+# that the `NaN` there is the pivot, also against an `Inf` below it, which loses the tie to the
+# lower row; in a row below `c` it is `-1/2`, under every candidate that is no `NaN` and above the
+# empty candidate.
+@inline function ka_lu_pivot_measure(a, diagonal::Bool)
     m = scale_value(abs1(a))
-    return isnan(m) ? oftype(m, Inf) : m
+    return isnan(m) ? (diagonal ? oftype(m, Inf) : -oftype(m, 1) / 2) : m
 end
 
 # The larger of two pivot candidates `(measure, row)`, the lower row on a tie: a total order on
@@ -52,7 +55,7 @@ end
         best = none
         i = c + tid - 1
         @inbounds while i <= n
-            best = ka_lu_pivot_max(best, (ka_lu_pivot_measure(A[i, c]), Int32(i)))
+            best = ka_lu_pivot_max(best, (ka_lu_pivot_measure(A[i, c], i == c), Int32(i)))
             i += G
         end
         piv = @groupreduce(ka_lu_pivot_max, best, none)
