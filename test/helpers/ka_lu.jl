@@ -126,8 +126,7 @@ end
 # A backend that counts the launches of the two kernels of `ka_lu!` and passes them on to the
 # backend `inner`. Any other kernel that `ka_lu!` built on it would have no launch method and
 # throw, so the count holds every kernel of the factorisation; `fill!` of the status buffer builds
-# its kernel on the backend of the array, which it does not see. A kernel name that the package
-# does not define gets no method, and a launch on the backend then throws.
+# its kernel on the backend of the array, which it does not see.
 struct KALUCountingBackend{B} <: KernelAbstractions.Backend
     inner::B
     launches::Base.RefValue{Int}
@@ -145,7 +144,6 @@ function (k::KALUCountedKernel)(args...; kwargs...)
 end
 
 for name in (:ka_lu_panel_kernel!, :ka_lu_trailing_kernel!)
-    isdefined(GeometricSolvers, name) || continue
     @eval function GeometricSolvers.$name(b::KALUCountingBackend, workgroupsize)
         return KALUCountedKernel(GeometricSolvers.$name(b.inner, workgroupsize), b.launches)
     end

@@ -180,9 +180,10 @@ end
 end
 
 # The blocked LU with partial pivoting of the square `A` in place, with the pivot rows in `ipiv`
-# and the status buffer; returns the index of the first zero pivot, or 0. The kernels are built on
-# `backend`, which the three-argument method takes from `A`; the four-argument method is the seam
-# of the test that counts the launches.
+# and the status buffer; returns the index of the first zero pivot, or 0. The kernels read and
+# write by index, so a non-square `A`, an `ipiv` of another length than the order of `A` and an
+# empty `status` are refused. The kernels are built on `backend`, which the three-argument method
+# takes from `A`; the four-argument method is the seam of the test that counts the launches.
 function ka_lu!(A::AbstractGPUArray, ipiv::AbstractVector{Int32},
         status::AbstractVector{Int32})
     return ka_lu!(get_backend(A), A, ipiv, status)
@@ -191,6 +192,11 @@ end
 function ka_lu!(backend, A::AbstractGPUArray, ipiv::AbstractVector{Int32},
         status::AbstractVector{Int32})
     n = size(A, 1)
+    size(A, 2) == n ||
+        throw(DimensionMismatch("the LU factors have size $(size(A)), expected a square matrix"))
+    length(ipiv) == n ||
+        throw(DimensionMismatch("ipiv has length $(length(ipiv)), expected $n"))
+    isempty(status) && throw(DimensionMismatch("the status buffer is empty"))
     n == 0 && return 0
     fill!(status, Int32(0))
     B = KA_LU_BLOCK

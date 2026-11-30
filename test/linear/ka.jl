@@ -1741,8 +1741,9 @@ end
         info = GeometricSolvers.ka_lu!(backend, A_dev, ipiv, status)
         @test info == 0
         # one panel kernel per panel, and one kernel per panel but the last that solves for the
-        # rows of `U` right of the panel and updates the rows below them; the fill of the
-        # status buffer is the `+ 1`, within the bound `2⌈n/b⌉ + 1`
+        # rows of `U` right of the panel and updates the rows below them; with the fill of the
+        # status buffer, which the count leaves out, that is `2⌈n/b⌉`, within the bound
+        # `2⌈n/b⌉ + 1`
         @test backend.launches[] == 2 * cld(n, b) - 1
         # the factor of the counted launches is the factor of `ka_lu!`
         F, ipiv_h, _ = ka_lu_on_device(A)
@@ -1760,6 +1761,20 @@ end
         @test backend.launches[] == 0
         @test Array(status) == Int32[-1]
     end
+end
+
+@testset "blocked LU refuses buffers of other shapes on JLArray" begin
+    ipiv, status = ka_lu_buffers(5)
+    @test_throws r"^DimensionMismatch: the LU factors have size \(5, 3\), expected a square matrix$" GeometricSolvers.ka_lu!(
+        JLArray(ones(5, 3)), ipiv, status)
+    @test_throws r"^DimensionMismatch: the LU factors have size \(3, 5\), expected a square matrix$" GeometricSolvers.ka_lu!(
+        JLArray(ones(3, 5)), ipiv, status)
+    @test_throws r"^DimensionMismatch: ipiv has length 2, expected 5$" GeometricSolvers.ka_lu!(
+        JLArray(ones(5, 5)), JLArray(zeros(Int32, 2)), status)
+    @test_throws r"^DimensionMismatch: the status buffer is empty$" GeometricSolvers.ka_lu!(
+        JLArray(ones(5, 5)), ipiv, JLArray(zeros(Int32, 0)))
+    @test_throws r"^DimensionMismatch: ipiv has length 5, expected 0$" GeometricSolvers.ka_lu!(
+        JLArray(zeros(0, 0)), ipiv, status)
 end
 
 @testset "blocked LU factor on JLArray: $T, n = $n" for T in ELTYPES,

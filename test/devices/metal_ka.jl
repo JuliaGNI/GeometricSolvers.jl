@@ -201,16 +201,22 @@ if Metal.functional() && !on_virtual_gpu()
         A_z = copy(A)
         A_z[:, 33] .= zero(T)
         A_z[:, n] .= zero(T)
+        # against the reference of the matrix that the load scales: the pivot rows of the
+        # sub-group reduction of `@groupreduce` on Metal and the entries that are finite
         fac_z = GeometricSolvers.ka_factorize_lu!(fac, MtlArray(A_z))
         @test fac_z.info == 33
         @test all(isfinite, Array(fac_z.factors))
+        _, ipiv_zr, _, _ = ka_lu_reference!(A_z .* T(2.0^(-fac_z.scale_exponent)))
+        @test Array(fac_z.ipiv) == ipiv_zr
         A_nan = copy(A)
         A_nan[3, 1] = T(NaN32)
         A_nan[5, 33] = T(NaN32)
         fac_nan = GeometricSolvers.ka_factorize_lu!(fac, MtlArray(A_nan))
-        ipiv_nan = Array(fac_nan.ipiv)
-        @test all(j -> ipiv_nan[j] in j:n, 1:n)
+        F_nanr, ipiv_nanr, _, _ = ka_lu_reference!(A_nan .*
+                                                   T(2.0^(-fac_nan.scale_exponent)))
+        @test Array(fac_nan.ipiv) == ipiv_nanr
         @test !all(isfinite, Array(fac_nan.factors))
+        @test isfinite.(Array(fac_nan.factors)) == isfinite.(F_nanr)
 
         # a tie in column 33 between rows 96 and 98, which two work-items hold: the first row
         if n == 130

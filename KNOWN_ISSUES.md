@@ -846,7 +846,7 @@
 
 ### K115 · The own KA LU solve does not check the length of the vector against the order of the factor
 
-- **location:** `src/linear/ka/lu.jl:223-225` (`ka_lu_backsolve!`)
+- **location:** `src/linear/ka/lu.jl:229-231` (`ka_lu_backsolve!`)
 - **evidence:** `ka_lu_backsolve!` takes `n = length(d)` and launches its kernels with that `n`,
   which read the factor by index under `@inbounds`. A `DeviceLU` of `[4 0; 0 9]` on a `JLArray`,
   with `ldiv!!(JLArray(ones(k)), fac, JLArray(ones(k)))`: `k = 3` throws `ReadOnlyMemoryError()`
@@ -1669,22 +1669,9 @@
   `KI.localmemory(T, Val(N))`, `N` the static workgroup size, at each `@groupreduce` call
   (`KernelAbstractions/src/groupreduction.jl:207` in 0.10.9)
 
-### K176 · The own KA LU factorisation does not check the shapes of the matrix, the pivot vector and the status buffer
-
-- **location:** `src/linear/ka/lu.jl:186-211` (`ka_lu!`)
-- **evidence:** `ka_lu!` takes `n = size(A, 1)` and launches its kernels with that `n`, which
-  read and write `A`, `ipiv` and `status` by index under `@inbounds`; it does not check that `A`
-  is square, that `length(ipiv) == n` or that `status` holds an entry. A `5 × 3` matrix or a
-  shorter `ipiv` so reaches an index out of range on the device. The unblocked `ka_lu!` of
-  `1ddc98b` has the same form (`lu.jl:119-122` there). The out-of-range access is not measured
-  here: under `@inbounds` it may end the process.
-- **kind:** defect
-- **found:** 2026-11-30, the round-1 critic of DK-LU (part DK of the extension plan), by reading
-  the code
-
 ### K177 · JET's optimisation analysis of the own KA LU factorisation reports runtime dispatches inside KernelAbstractions' launch code
 
-- **location:** `src/linear/ka/lu.jl:186-211` (`ka_lu!`)
+- **location:** `src/linear/ka/lu.jl:187-217` (`ka_lu!`)
 - **evidence:** `JET.report_opt(ka_lu!, (JLArray{Float64, 2}, JLArray{Int32, 1},
   JLArray{Int32, 1}))` gives 32 reports on the blocked kernel (JET with Julia 1.13.4), against 27
   on the unblocked kernel of `1ddc98b` by the DK-LU round-1 critic's count. The critic found the
