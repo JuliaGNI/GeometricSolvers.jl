@@ -846,7 +846,7 @@
 
 ### K115 · The own KA LU solve does not check the length of the vector against the order of the factor
 
-- **location:** `src/linear/ka/lu.jl:249-251` (`ka_lu_backsolve!`)
+- **location:** `src/linear/ka/lu.jl:250-252` (`ka_lu_backsolve!`)
 - **evidence:** `ka_lu_backsolve!` takes `n = length(d)` and launches its kernels with that `n`,
   which read the factor by index under `@inbounds`. A `DeviceLU` of `[4 0; 0 9]` on a `JLArray`,
   with `ldiv!!(JLArray(ones(k)), fac, JLArray(ones(k)))`: `k = 3` throws `ReadOnlyMemoryError()`
