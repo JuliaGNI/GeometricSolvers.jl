@@ -8,9 +8,11 @@
 
 using GPUArraysCore: allowscalar
 using LinearAlgebra: BLAS, I, UpperTriangular, diagind, eigen, norm, normalize, opnorm, qr,
-                     rank
+                     rank, triu
 using Random: Xoshiro
 using Test
+
+include("../helpers/matrix.jl")
 
 allowscalar(false)
 
@@ -653,6 +655,40 @@ end
             d_ldiv = Array(G.ldiv!!(similar(x), fac, r))
             @test d_ka == d_ldiv
             @test all(isfinite, d_ka)
+        end
+    end
+end
+
+@testset "the phase split of ka_lu_large.jl runs the launches of the factorisation" begin
+    # `ka_phases!` repeats the panel and trailing launches of `ka_lu!` and `ka_qr!` by hand, on an
+    # unscaled copy of `J`: on the same `J`, the two give the same factor, bit for bit. `n = 16` is
+    # one panel and no trailing launch, `n = 35` two full panels and one of 3 columns, `n = 64`
+    # four full panels. An LU trailing launch after the first panel also exchanges the rows of the
+    # columns left of the panel.
+    G = KALULarge.GeometricSolvers
+    jl = KALULarge.select_device("jlarray"; io = devnull)
+    @testset "$T, n = $n" for T in ELTYPES, n in (16, 35, 64)
+
+        J = jl.array(T.(randn(Xoshiro(n), promote_type(T, Float64), n, n)))
+        x = jl.array(zeros(T, n))
+        prob = G.NonlinearProblem(x, KALULarge.ka_noop)
+        for M in (G.LUFactorization(), G.QRFactorization())
+            fac₁ = KALULarge.ka_factorize(G.dense_factor(M, prob, x, nothing), J)
+            # `load_factors!` copied `J` unscaled, as `ka_phases!` does
+            @test fac₁.scale_exponent == 0
+            # a second factor: `ka_phases!` writes into the buffers of the factor it is given
+            fac₂ = G.dense_factor(M, prob, x, nothing)
+            KALULarge.ka_phases!(fac₂, J)
+            @test isequal(Array(fac₂.factors), Array(fac₁.factors))
+            @test isequal(Array(fac₂.status), Array(fac₁.status))
+            if M isa G.LUFactorization
+                @test isequal(Array(fac₂.ipiv), Array(fac₁.ipiv))
+            else
+                @test isequal(Array(fac₂.τ), Array(fac₁.τ))
+                # the panel kernel writes the diagonal and the strict upper triangle of the
+                # T-factor, a buffer from `similar`, and nothing below it
+                @test isequal(triu(Array(fac₂.tfactor)), triu(Array(fac₁.tfactor)))
+            end
         end
     end
 end
