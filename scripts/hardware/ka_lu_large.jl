@@ -22,13 +22,14 @@
 #
 # Columns: `factorize` and `solve` are the median and the minimum wall time in ms of one call,
 # each followed by a device synchronisation. `phase 1` and `phase 2` split the KA factorisation:
-# for LU the pivot-swap-scale kernel against the rank-1 trailing update, for QR the panel kernel
-# against the compact WY update of the columns right of the panel. Each phase is the sum of its
-# kernel's time over the launches of one factorisation, the `n` columns of LU or the
-# `⌈n / KA_QR_BLOCK⌉` panels of QR, each launch followed by a synchronisation, as the median over
-# `reps` factorisations. The note says when the two phases do not sum to within 10 % of the
-# measured `factorize` median, which a synchronisation per launch can cause. `residual` is
-# `‖A x - b‖∞ / (‖A‖∞ ‖x‖∞)` of the last solve, computed on the host in `Float64`.
+# for LU the panel kernel against the triangular solve and update of the columns right of the
+# panel, for QR the panel kernel against the compact WY update of the columns right of the panel.
+# Each phase is the sum of its kernel's time over the launches of one factorisation, the
+# `⌈n / KA_LU_BLOCK⌉` panels of LU or the `⌈n / KA_QR_BLOCK⌉` panels of QR, each launch followed
+# by a synchronisation, as the median over `reps` factorisations. The note says when the two
+# phases do not sum to within 10 % of the measured `factorize` median, which a synchronisation per
+# launch can cause. `residual` is `‖A x - b‖∞ / (‖A‖∞ ‖x‖∞)` of the last solve, computed on the
+# host in `Float64`.
 
 using GeometricSolvers
 using GeometricSolvers: DeviceLU, DeviceQR, LUFactorization, NonlinearProblem,
@@ -75,28 +76,32 @@ function ka_solve!(d, fac, r)
     return d
 end
 
-# The two phases of `ka_lu!`, timed kernel by kernel: the pivot-swap-scale kernel of each column
-# and the rank-1 trailing update after it. The launches are those of `ka_lu!`.
+# The two phases of `ka_lu!`: the panel kernel of each panel and the triangular solve and update of
+# the columns right of it. The launches are those of `ka_lu!`.
 function ka_phases!(fac::DeviceLU, J)
     A, ipiv, status = fac.factors, fac.ipiv, fac.status
     n = size(A, 1)
     backend = get_backend(A)
+    B = GeometricSolvers.KA_LU_BLOCK
     G = GeometricSolvers.KA_LU_WORKGROUP
-    piv! = GeometricSolvers.ka_lu_pivot_swap_scale_kernel!(backend, G)
-    ger! = GeometricSolvers.ka_lu_ger_kernel!(backend)
+    Gp = GeometricSolvers.KA_LU_PANEL_WORKGROUP
+    panel! = GeometricSolvers.ka_lu_panel_kernel!(backend, Gp)
+    trailing! = GeometricSolvers.ka_lu_trailing_kernel!(backend, G)
     copyto!(A, J)
     fill!(status, Int32(0))
     KernelAbstractions.synchronize(backend)
     t1 = 0.0
     t2 = 0.0
-    for k in 1:n
+    for k₀ in 1:B:n
+        nb = min(B, n - k₀ + 1)
         t0 = time_ns()
-        piv!(A, ipiv, status, k, n, Val(G); ndrange = G)
+        panel!(A, ipiv, status, k₀, nb, n, Val(Gp); ndrange = Gp)
         KernelAbstractions.synchronize(backend)
         t1 += (time_ns() - t0) / 1e9
-        if k < n
+        nt = n - k₀ - nb + 1
+        if nt > 0
             t0 = time_ns()
-            ger!(A, k; ndrange = (n - k, n - k))
+            trailing!(A, k₀, nb, n, Val(G), Val(B); ndrange = nt * G)
             KernelAbstractions.synchronize(backend)
             t2 += (time_ns() - t0) / 1e9
         end

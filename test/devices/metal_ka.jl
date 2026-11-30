@@ -16,6 +16,7 @@ using GeometricSolvers: backsolve!, dense_factor, factorize!!, init, init_linear
 include("../helpers/matrix.jl")
 include("../helpers/metal_device.jl")
 include("../helpers/ka_qr.jl")
+include("../helpers/ka_lu.jl")
 
 if Metal.functional() && !on_virtual_gpu()
     allowscalar(false)
@@ -159,6 +160,101 @@ if Metal.functional() && !on_virtual_gpu()
         F_ref, τ_ref, info_ref = ka_qr_reference!(copy(Ad))
         @test info_ref == 0
         @test ka_qr_disagreement(value.(F_dev), value.(τ_h), value.(F_ref), value.(τ_ref)) <=
+              16 * n * Float64(eps(Float32))
+    end
+
+    # `factorize!!` of a real `Float32` matrix runs MPS on Metal, so these rows call the KA
+    # factorisation `ka_factorize_lu!` directly: with `KA_LU_BLOCK = 16`, two full panels and a
+    # partial one at n = 35, nine panels at n = 130
+    @testset "Metal KA blocked LU at n = $n: $T" for n in (35, 130), T in METAL_ELTYPES
+
+        tol = 16 * n * Float64(eps(Float32))
+        # the first seed whose pivot candidates are apart by more than `tol` in the reference
+        local A, ipiv_ref, gap
+        for seed in 1:32
+            A = ka_qr_randn(Xoshiro(0xd6 + 256 * seed + n), T, n, n)
+            _, ipiv_ref, info_ref, gap = ka_lu_reference!(copy(A))
+            info_ref == 0 && gap > tol && break
+        end
+        @test gap > tol
+        m = LUFactorization()
+        x_dev = MtlArray(zeros(T, n))
+        fac = dense_factor(m, NonlinearProblem(x_dev, metal_noop), x_dev, nothing)
+        @test fac isa DeviceLU
+        fac = GeometricSolvers.ka_factorize_lu!(fac, MtlArray(A))
+        @test fac.info == 0
+        # the factor is that of `A / 2^e`, a power of two that the load chooses
+        A_e = A .* T(2.0^(-fac.scale_exponent))
+        F_dev, ipiv_dev = Array(fac.factors), Array(fac.ipiv)
+        @test ipiv_dev == ipiv_ref
+        err, ρ = ka_lu_backward_error(A_e, F_dev, ipiv_dev)
+        @test err <= tol * ρ
+        b = ka_qr_randn(Xoshiro(0xd7 + n), T, n)
+        W = metal_wide_eltype(T)
+        x = W.(Array(GeometricSolvers.ka_lu_backsolve!(fac.factors, fac.ipiv, MtlArray(b))))
+        A_w = W.(A_e)
+        bwd = norm(A_w * x - W.(b)) / (opnorm(A_w) * norm(x) + norm(W.(b)))
+        @test bwd <= tol
+
+        # a zero column in the third panel, a second one in the last panel, and NaN in the first
+        # and the third panel
+        A_z = copy(A)
+        A_z[:, 33] .= zero(T)
+        A_z[:, n] .= zero(T)
+        # against the reference of the matrix that the load scales: the pivot rows of the
+        # sub-group reduction of `@groupreduce` on Metal and the entries that are finite
+        fac_z = GeometricSolvers.ka_factorize_lu!(fac, MtlArray(A_z))
+        @test fac_z.info == 33
+        @test all(isfinite, Array(fac_z.factors))
+        _, ipiv_zr, _, _ = ka_lu_reference!(A_z .* T(2.0^(-fac_z.scale_exponent)))
+        @test Array(fac_z.ipiv) == ipiv_zr
+        A_nan = copy(A)
+        A_nan[3, 1] = T(NaN32)
+        A_nan[5, 33] = T(NaN32)
+        fac_nan = GeometricSolvers.ka_factorize_lu!(fac, MtlArray(A_nan))
+        F_nanr, ipiv_nanr, _, _ = ka_lu_reference!(A_nan .*
+                                                   T(2.0^(-fac_nan.scale_exponent)))
+        @test Array(fac_nan.ipiv) == ipiv_nanr
+        @test !all(isfinite, Array(fac_nan.factors))
+        @test isfinite.(Array(fac_nan.factors)) == isfinite.(F_nanr)
+
+        # a tie in column 33 between rows 96 and 98, which two work-items hold: the first row
+        if n == 130
+            A_t = Matrix{T}(I, n, n) .* T(0.5)
+            A_t[96, 33] = T(4)
+            A_t[98, 33] = T(-4)
+            fac_t = GeometricSolvers.ka_factorize_lu!(fac, MtlArray(A_t))
+            @test fac_t.info == 0
+            @test Array(fac_t.ipiv)[33] == 96
+        end
+    end
+
+    # A complex matrix of `ForwardDiff.Dual` entries with many partials: the workgroup memory of
+    # the LU kernels grows with the size of the element type and fits the 32 KiB of Metal here;
+    # the values of the factor agree with the host reference of the same matrix
+    @testset "Metal KA blocked LU of a complex Dual matrix of $N partials" for N in (8, 12)
+        n = 35
+        A, _ = ka_qr_matrix(Xoshiro(9), ComplexF32, n, n, 10)
+        A = A[sortperm(rand(Xoshiro(9), n)), :]
+        rng = Xoshiro(10)
+        dual(x) = ForwardDiff.Dual{Nothing}(x,
+            ForwardDiff.Partials(ntuple(_ -> Float32(randn(rng)), Val(N))))
+        Ad = [complex(dual(real(z)), dual(imag(z))) for z in A]
+        F = eltype(Ad)
+        @test F === Complex{ForwardDiff.Dual{Nothing, Float32, N}}
+        value(z) = complex(ForwardDiff.value(real(z)), ForwardDiff.value(imag(z)))
+        finite(z) = all(isfinite, ForwardDiff.partials(real(z))) &&
+                    all(isfinite, ForwardDiff.partials(imag(z))) && isfinite(value(z))
+        A_dev = MtlArray(Ad)
+        ipiv_dev = MtlArray(zeros(Int32, n))
+        info = GeometricSolvers.ka_lu!(A_dev, ipiv_dev, MtlArray(zeros(Int32, 1)))
+        @test info == 0
+        F_dev = Array(A_dev)
+        @test all(finite, F_dev)
+        F_ref, ipiv_ref, info_ref, _ = ka_lu_reference!(copy(Ad))
+        @test info_ref == 0
+        @test Array(ipiv_dev) == ipiv_ref
+        @test ka_lu_disagreement(value.(F_dev), value.(F_ref)) <=
               16 * n * Float64(eps(Float32))
     end
 

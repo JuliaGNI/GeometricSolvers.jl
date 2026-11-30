@@ -62,6 +62,31 @@ so that a compat-only bump can be told apart from an interface change.
   the unblocked kernels held at most `65·sizeof(F)`; for a large element type this exceeds the
   device's limit, and `ka_qr!` fails at the launch: on Metal, by this count,
   `Complex{ForwardDiff.Dual{Float32, N}}` with `N ≥ 19` (K175 in `KNOWN_ISSUES.md`).
+- **The device LU of `LUFactorization` on an `AbstractGPUArray` is blocked, and a factorisation
+  of `n` columns launches `2⌈n/16⌉ − 1` kernels plus the status fill, where it launched
+  `2n − 1`.** This is the KernelAbstractions path `ka_lu!`, which `factorize!!` runs on `JLArray`,
+  on Metal for every element type but a real `Float32` (which MPS factorises), and on any device
+  array without a vendor method for its element type. The factorisation is right-looking: a
+  workgroup of 256 work-items factorises a panel of `KA_LU_BLOCK = 16` columns with partial
+  pivoting, exchanging each pivot row in every column of the matrix, and a second kernel, one
+  workgroup per column right of the panel, solves the unit lower triangular system of the panel
+  for the rows of `U` and updates the rows below them. Before, each column took one pivot kernel
+  and one rank-1 update kernel. The pivot is the row of largest `|re| + |im|`, the first row on a
+  tie, as before, and the pivot search uses KernelAbstractions' `@groupreduce` in place of a
+  hand-written local-memory tree. A column whose pivot is zero is neither divided nor used in an
+  update, and `info` is the first zero pivot, as before; the layout of `factors` and `ipiv` is
+  unchanged, so `ka_lu_backsolve!` is unchanged. A column with a `NaN` takes the pivot of the
+  first maximum, as the LU of a `StaticMatrix` does: a `NaN` on the diagonal is the pivot, and a
+  `NaN` below it ranks below every candidate that is no `NaN`. Before, the pivot of such a column
+  depended on the work-item that read the `NaN`; the pivot row is in the column's range either way.
+  `scripts/hardware/ka_lu_large.jl` splits the KA LU factorisation into the panel kernel and the
+  trailing solve and update in its `phase 1` and `phase 2` columns, and
+  `scripts/hardware/sync_cost.jl` counts `2⌈n/16⌉` launches for the KA factorisation. `ka_lu!`
+  raises a `DimensionMismatch` for a `factors` matrix that is not square, an `ipiv` whose length
+  is not its size, or an empty `status`; before, it launched its kernels on such buffers, and a
+  `5 × 3` matrix returned `info = 0` after reads and writes out of range, and a too-short `ipiv`
+  ended the process with a bus error. `ka_lu!` is not exported, and `factorize!!` always passes
+  buffers of the right shape, so no public call changes.
 
 ### Measurement scripts
 

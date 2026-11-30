@@ -49,7 +49,9 @@ Throughout this page:
   `Float32`, `Float64` and `ComplexF64`, an own recursive LU that pivots by LAPACK's rule, in
   place of `getrf!`), and
 - [`DeviceLU`](@ref) on GPU `AbstractGPUArray{T, 2}` backends such as `JLArray` and `MtlArray`
-  (`KernelAbstractions` panel pivoting and trailing-submatrix update).
+  (`KernelAbstractions` blocked right-looking LU: a one-workgroup panel kernel factorises 16
+  columns at a time with partial pivoting, and a second kernel solves the unit lower triangular
+  system of the panel for the rows of ``U`` right of it and updates the rows below them).
 
 By Higham (2002, §9.3–9.4), Gaussian elimination with partial pivoting produces a computed
 solution ``\hat{x}`` to ``A x = b`` that is the exact solution of ``(A + \Delta A)\hat{x} = b``,
