@@ -522,7 +522,7 @@
   of a `LeastSquaresProblem` with `QRFactorization(Float32)` and a `Float64` iterate calls this
   `backsolve!` on the `m × n` factor with the length-`m` right-hand side
   (`src/linear/mixed.jl:19`). The same-type solve goes to the own-kernel `backsolve_shifted!`
-  (`src/linear/ka/qr.jl:184`), which throws no error but, for complex `T`, gives a wrong
+  (`src/linear/ka/qr.jl:394`), which throws no error but, for complex `T`, gives a wrong
   solution: the cuSOLVER `geqrf!` factor has the LAPACK `τ` (H = I − τ v vᴴ), and the own
   `qadj` kernel applies I − τ v vᴴ as Hᴴ, which holds for the LAPACK factor only with
   `conj.(τ)`. A host `LAPACK.geqrf!` factor solved with `ka_qr_backsolve!` on a `JLArray` fails
@@ -762,22 +762,22 @@
 
 ### K107 · The docstrings of `StaticLU`, `StaticSVD`, `StaticLDLT` and `StaticRectQR` say that the factor is `isbits` for every element type, which is false for `BigFloat`
 
-- **location:** `src/linear/factors.jl:132` (`StaticLU`), `:173` (`StaticSVD`), `:342`
+- **location:** `src/linear/factors.jl:132` (`StaticLU`), `:173` (`StaticSVD`), `:345`
   (`StaticLDLT`), `src/linear/static/qr_rect.jl:12` (`StaticRectQR`)
 - **evidence:** each docstring says that the size parameter makes the `SMatrix` field concrete,
   "so the factor is `isbits`", with no condition on `TF`.
   `isbitstype(GeometricSolvers.StaticLU{2, BigFloat, 4})` and
   `isbitstype(GeometricSolvers.StaticQR{2, BigFloat, 4})` are `false`, and
   `isbitstype(GeometricSolvers.StaticLU{2, Float64, 4})` is `true` (Julia 1.13.4, tree of
-  `c6a2c4f`). The R1 path takes `BigFloat` through `local_array` (`src/linear/factors.jl:818`), so
-  such a factor exists. The `StaticCholesky` docstring (`src/linear/factors.jl:407-408`) states
+  `c6a2c4f`). The R1 path takes `BigFloat` through `local_array` (`src/linear/factors.jl:823`), so
+  such a factor exists. The `StaticCholesky` docstring (`src/linear/factors.jl:410-411`) states
   the condition.
 - **kind:** docs
 - **found:** #108
 
 ### K108 · A static factor with a factorisation type other than the matrix's element type throws `InexactError` for a `BigFloat` matrix whose largest entry has an exponent above `typemax(Int32)`
 
-- **location:** `src/linear/factors.jl:802` (`factor_matrix`), and `src/linear/static/svd.jl:102`
+- **location:** `src/linear/factors.jl:807` (`factor_matrix`), and `src/linear/static/svd.jl:102`
   (`svd_matrix`) and `src/linear/static/svd_rect.jl:51` (`svd_rect_matrix`), which scale always
 - **evidence:** the scale exponent of every static factor is an `Int32` field, and
   `factor_matrix` converts the exponent of `matrix_exponent` with `Int32(e)`. With
@@ -908,7 +908,7 @@
 
 ### K120 · The own KA QR solve does not check the length of the vector against the rows of the factor
 
-- **location:** `src/linear/ka/qr.jl:164-177` (`ka_qr_backsolve!`), `:184-194`
+- **location:** `src/linear/ka/qr.jl:374-387` (`ka_qr_backsolve!`), `:394-404`
   (`backsolve_shifted!` of `DeviceQR`)
 - **evidence:** `ka_qr_backsolve!` takes `m, n = size(A)` and its kernels write `d[1:m]` by index
   under `@inbounds`, whatever the length of `d`. A square `DeviceQR` of `[4 0; 0 9]` with
@@ -1224,7 +1224,7 @@
 
 ### K141 · A `ForwardDiff.Dual` matrix of subnormal values and partials 1 gives `NaN` partials where the true derivative lies above `floatmax`
 
-- **location:** `src/linear/dense.jl:204` (`load_factors!`), `src/linear/factors.jl:802`
+- **location:** `src/linear/dense.jl:204` (`load_factors!`), `src/linear/factors.jl:807`
   (`factor_matrix`)
 - **evidence:**
 
@@ -1252,7 +1252,7 @@
 
 ### K142 · Inside an Apple GPU kernel, `matrix_exponent` and `cholesky_exponent` give `e = 0` for a matrix of subnormal `Float32` entries, so an R1 static factor there takes no subnormal scale
 
-- **location:** `src/linear/factors.jl:842` (`matrix_exponent`), `:861` (`cholesky_exponent`)
+- **location:** `src/linear/factors.jl:847` (`matrix_exponent`), `:866` (`cholesky_exponent`)
 - **evidence:** both return `isfinite(m) && !iszero(m) ? clamp(exponent(m), -emax, emax) : 0`,
   and in a Metal kernel `iszero` of a subnormal `Float32` is `true`: with
   `m = reinterpret(Float32, 0x00010000)` in a kernel, `iszero(m)`, `isfinite(m)` and `m == 0f0`
@@ -1551,3 +1551,164 @@
   OpenCL kernel cannot recurse, so any reduction that reaches it fails on POCL.
 - **kind:** defect
 - **found:** 2026-11-29, part M of the extension plan (the CPU grid of `r2_throughput.jl`)
+
+### K173 · On Metal, `ka_qr!` called on a matrix of entries near `floatmin(Float32)` reports a zero diagonal entry of `R` where the host reference reports none
+
+- **location:** `src/linear/ka/qr.jl:27` (`ka_qr_panel_kernel!`, which sets the status)
+- **evidence:** `ka_qr!` on an `MtlArray` copy of `ka_qr_matrix(Xoshiro(0x5ca1e), T, 35, 35,
+  100)` (`test/helpers/ka_qr.jl`) times `floatmin(Float32)` or `floatmin(Float32) / 4` returns
+  `info = 1`, and `ka_qr_reference!` on the host returns `info = 0`, for `T = Float32` and
+  `ComplexF32` (Apple M4 Max, Metal.jl 1.12.1, Julia 1.13.4). The Apple GPU flushes subnormals to
+  zero in its arithmetic, the class of K142; which of the zero tests of the kernel reads a
+  flushed value is not established. The critic of DK-QR round 1 loaded the unblocked
+  kernels of `origin/main` at `c3d1ad4` and the blocked kernels in one session and found the same
+  `info` from both. `factorize!!` divides a matrix whose largest entry is below 1 by `2^e` first
+  (`load_factors!`, `src/linear/dense.jl:204`), so the solver path factorises such a matrix in the
+  normal range; a direct call of `ka_qr!` does not.
+- **kind:** defect
+- **found:** 2026-11-29, the critic of DK-QR round 1 (part DK of the extension plan)
+
+### K174 · For some `ForwardDiff.Dual` matrices with values or partials near the ends of the floating-point range, the blocked QR factor has more non-finite entries or less accurate values than the unblocked factor
+
+- **location:** `src/linear/ka/qr.jl:210` (`ka_qr_trailing_kernel!`, the compact WY update of
+  the columns right of a panel), `src/linear/ka/qr.jl:197-201` (`ka_qr_trailing_exponent` of a
+  `Dual`, the scale of a trailing column), and `src/linear/dense.jl:204` (`load_factors!`, with
+  `matrix_exponent` at `src/linear/factors.jl:838`) on the path of `factorize!!`
+- **evidence:** four cases, each with `ka_qr!` on a `JLArray` (Julia 1.13.4); "base" is the
+  unblocked kernel of `c3d1ad4`. In every case `info == 0`.
+
+  **Values near `floatmin`, partials of order one.**
+
+  ```julia
+  const D = ForwardDiff.Dual
+  A3 = first(ka_qr_matrix(Xoshiro(7), T, n, n, 10))   # test/helpers/ka_qr.jl
+  At = D.(A3 .* floatmin(T), one(T))                    # n = 35
+  V = A3 .* floatmin(T); P = copy(V); P[:, 1:16] .= one(T)
+  Am = D.(V, P)                                         # n = 20
+  ```
+
+  The count of factor entries with a non-finite partial, from `ka_qr!` and from `factorize!!` of
+  `QRFactorization()` on a `JLArray`, is the same for `T = Float32` and `Float64`:
+
+  | matrix | `ka_qr!`, base | `ka_qr!`, blocked | `factorize!!`, base | `factorize!!`, blocked |
+  |:--|--:|--:|--:|--:|
+  | `At` | 144 | 162 | 161 | 179 |
+  | `Am` | 49 | 69 | 58 | 78 |
+
+  In every case the values are finite. The trailing update applies the reflectors of a panel
+  together, through the triangular factor `T` of the compact WY form, where the unblocked kernel
+  applies them one at a time; with values near `floatmin` the partials of the reflectors are of
+  order `1 / floatmin` (largest finite one on `At`: `1.64e38` in `Float32`, `8.66e307` in
+  `Float64`), and their products leave the range in more entries. The power of two that scales a
+  trailing `Dual` column does not cause it: with `ka_qr_trailing_exponent` of a `Dual` set to 0,
+  so that no `Dual` column is scaled, the counts of `ka_qr!` are the same. `load_factors!` takes
+  the scale of the matrix from the values alone (`matrix_exponent`), so `factorize!!` raises the
+  partials by the same large `2^-e` as the values: on `D.(T.(M2) .* floatmin(T), one(T))`,
+  `M2 = ones(20, 20) .+ 1e-3 .* randn(Xoshiro(1), 20, 20)`, `ka_qr!` gives no non-finite partial
+  and `factorize!!` gives 400, on `c3d1ad4` and on the blocked kernel alike. The entry does not
+  claim that the true derivative is finite.
+
+  **One column of subnormal values, partials zero.** `V = copy(A3)` with `n = 35` and
+  `V[:, 20] .*= s`, and `D.(V, zero(T))`. The values of the factor disagree with `ka_qr!` of `V`
+  by `ka_qr_disagreement` (`test/helpers/ka_qr.jl`), in units of `eps(T)`:
+
+  | `T`, `s` | base | blocked |
+  |:--|--:|--:|
+  | `Float32`, `1e-40` | 0 | 366 |
+  | `Float32`, `1e-44` | 0 | 2 |
+  | `Float64`, `1e-310` | 0 | 1710 |
+  | `Float64`, `1e-320` | 0 | 1.12e13 |
+
+  The trailing kernel never scales a `Dual` column up (`e ≥ 0`), so a column of subnormal values
+  goes through the update at its own scale and loses significand bits; the plain column is
+  scaled up first. No partial is involved.
+
+  **One value at `floatmax`, partials from 0 up to `floatmax`.** `V = copy(A3)` with `n = 35` and
+  `V[3, 20] = floatmax(T)`; partials `P = ones(T, 35, 35)` with column 20 set to `A3[:, 20]`
+  scaled to the norm `p`; `D.(V, P)`. Counts of factor entries:
+
+  | `T`, `p` | non-finite values, base / blocked | non-finite partials, base / blocked |
+  |:--|--:|--:|
+  | `Float32`, 0, 1 or `0.9 floatmax` | 0 / 0 | 274 / 263 |
+  | `Float64`, 0 or 1 | 0 / 0 | 274 / 263 |
+  | `Float64`, `0.9 floatmax` | 0 / 273 | 275 / 275 |
+
+  `ka_qr!` of `V` gives finite values on both kernels.
+
+  **A value near `floatmin` beside a partial near `floatmax`.** The `17 × 17` identity in
+  `ForwardDiff.Dual{Nothing, Float32, 1}` with `A[1, 17] = Dual(2^-110, 2^127)` and
+  `A[17, 17] = Dual(2^-110, 0)`. The cap by the values gives `e = 0`, so the column is not
+  scaled, and `y = Tᴴ w` doubles the partial of row 1 to `Inf`: the blocked kernel gives
+  `R[1, 17]` the partial `-Inf` and 17 factor entries a non-finite partial, the base kernel
+  `R[1, 17] = Dual(-7.70372e-34, -1.7014118e38)` and none. `info == 0` on both.
+- **kind:** defect
+- **found:** 2026-11-29, the critics of DK-QR verify rounds 3 and 5 (part DK of the extension
+  plan), on the form that clause 6 of DK-QR prescribes; the counts of the blocked kernel are those
+  of its trailing scale from the largest component of a `Dual` column, capped by its values;
+  the found-late findings of verify round 5 are the second and the third case; the fourth case
+  is CodeRabbit's review of pull request #158, 2026-11-29, reproduced 2026-11-30
+
+### K178 · A trailing QR column whose largest entry is within the headroom of `floatmax` loses the entries that its scale takes below the floating-point range, where the unblocked kernel keeps them
+
+- **location:** `src/linear/ka/qr.jl:191` (`ka_qr_trailing_exponent` of an `IEEEFloat`),
+  `src/linear/ka/qr.jl:173` (`ka_qr_headroom`) and `src/linear/ka/qr.jl:210`
+  (`ka_qr_trailing_kernel!`, which scales the column by `2^-e` and back)
+- **evidence:** the `17 × 17` identity with `A[1, 17] = big` and `A[17, 17] = small`, through
+  `ka_qr!` (Julia 1.13.4). The first panel changes only the signs of rows 1:16 of column 17, so
+  `R[17, 17]` is `-small`. A trailing column of 17 rows has the headroom `h = 11`, so the trailing
+  kernel scales it down only where `big ≥ 2^(exponent(floatmax) - 10)`, `2^117` in `Float32` and
+  `2^1013` in `Float64`, by `2^e` with `e = exponent(big) - exponent(floatmax) + 11`; below that
+  `small` keeps its value. "reference" is `ka_qr_reference!` (`test/helpers/ka_qr.jl`), the
+  unblocked algorithm on the host:
+
+  | array, `T`, `big`, `small` | `info`, reference | `info`, blocked | `R[17, 17]`, blocked |
+  |:--|--:|--:|--:|
+  | `JLArray`, `Float64`, `2^900`, `2^-900` | 0 | 0 | `-2^-900` |
+  | `JLArray`, `Float64`, `2^1020`, `2^-1020` | 0 | 0 | `-2^-1020` |
+  | `JLArray`, `Float64`, `2^1023`, `2^-1070` | 0 | 17 | 0 |
+  | `JLArray`, `Float32`, `2^124`, `2^-124` | 0 | 0 | `-2^-124` |
+  | `JLArray`, `Float32`, `2^127`, `2^-140` | 0 | 17 | 0 |
+  | `MtlArray`, `Float32`, `2^100`, `2^-100` | 0 | 0 | `-2^-100` |
+  | `MtlArray`, `Float32`, `2^120`, `2^-120` | 0 | 0 | `-2^-120` |
+  | `MtlArray`, `Float32`, `2^124`, `2^-124` | 0 | 17 | 0 |
+
+  The `MtlArray` rows hold for `ComplexF32` too, and `factorize!!` of `QRFactorization()` on an
+  `MtlArray` (`scale_exponent = 0`) gives the same `info` at `2^100` and `2^124` (Apple M4 Max,
+  Metal.jl 1.12.1). On the host an entry below `2^e` times the smallest subnormal becomes zero:
+  `2^-140` scaled by `2^-11` is below `2^-149`. The Apple GPU flushes subnormals to zero, the class
+  of K142 and K173, so there an entry below `2^e floatmin` becomes zero: `2^-124` scaled by `2^-8`
+  is `2^-132`. No headroom removes either loss: the scale down is what keeps `w = Vᴴ c` and
+  `y = Tᴴ w` finite for a column near `floatmax`.
+- **kind:** defect
+- **found:** 2026-11-30, the review of pull request #158 (DK-QR, part DK of the extension plan),
+  for the uncapped scale of the head `1ddc98b`; this entry records what the headroom of the
+  trailing scale leaves
+
+### K175 · For a large element type, the panel kernel of the blocked QR needs more workgroup memory than the device allows, where the unblocked kernels fit
+
+- **location:** `src/linear/ka/qr.jl:27` (`ka_qr_panel_kernel!`: `l_z` at `:32` and the four
+  `@groupreduce` calls at `:41`, `:50`, `:88`, `:117`)
+- **evidence:** the panel kernel holds `l_z`, 16 entries of the element type `F`, and each of its
+  four `@groupreduce` calls reserves the workgroup size, 64, entries of its operand type, two in
+  `F` and two in `real(F)`: `144·sizeof(F) + 128·sizeof(real(F))` bytes. The unblocked kernels of
+  `c3d1ad4` hold at most `65·sizeof(F)` (`ka_qr_qadj_kernel!`, `qr.jl:71-72` there). With Metal's
+  32 KiB, this exceeds the limit for `Complex{ForwardDiff.Dual{Float32, N}}` with `N ≥ 19` and for
+  `ForwardDiff.Dual{Float32, N}` with `N ≥ 30`; with CUDA's 48 KiB of static shared memory, it
+  exceeds it for `ForwardDiff.Dual{Float64, N}` with `N ≥ 22`,
+  `Complex{ForwardDiff.Dual{Float64, N}}` with `N ≥ 14` and the nested
+  `Dual{Dual{Float64, 4}, 4}`. The unblocked kernels exceed the same limits only from `N = 63`,
+  `126`, `94` and `47` in the order of these four classes, and fit for the nested `Dual`. The
+  bounds are computed from the formula, whose byte count Metal's launch error reports: with `T` in
+  workgroup memory as well, `400·sizeof(F) + 128·sizeof(real(F))` bytes, `ka_qr!` of a `35 × 35`
+  `Complex{ForwardDiff.Dual{Nothing, Float32, N}}` matrix on an `MtlArray` throws
+  `Threadgroup memory size (33408) exceeds the maximum threadgroup memory allowed (32768)` for
+  `N = 8` and `(48256)` for `N = 12` (Apple M4 Max, Metal.jl 1.12.1, Julia 1.13.4), and the same
+  matrices factorise with `T` in the device buffer.
+  The bounds themselves are not measured: a probe of `ka_qr!` on Metal at `N = 18, 19` (complex)
+  and `N = 29, 30` (real) did not finish within 25 minutes of Apple's GPU compiler. CUDA is not
+  measured. The error is raised at the launch, before any entry is written.
+- **kind:** defect
+- **found:** 2026-11-29, the branch verifier of DK-QR (part DK of the extension plan), on the form
+  that decision 5 and clause 5 of DK-QR prescribe: KernelAbstractions reserves
+  `KI.localmemory(T, Val(N))`, `N` the static workgroup size, at each `@groupreduce` call
+  (`KernelAbstractions/src/groupreduction.jl:207` in 0.10.9)

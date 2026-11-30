@@ -245,16 +245,19 @@ end
 
 The Householder QR factors of a dense `m × n` device matrix (`m ≥ n`), with `factors` the `m × n`
 device buffer in the factor element type (`R` on and above the diagonal of its leading `n × n`
-block, reflectors below it), `τ` the reflector scale vector of length `n`, `rhs` the
-right-hand-side buffer of the factor element type, which is `nothing` only where the working
-element type is the factor's and the problem is not a `LeastSquaresProblem`, `info` the index of
-the first zero diagonal entry of `R`, or 0, `scale_exponent` the exponent `e` of the power of two
-`2^e` that the matrix was divided by, and `status` the 1-element `Int32` device status buffer.
+block, reflectors below it), `τ` the reflector scale vector of length `n`, `tfactor` the
+`KA_QR_BLOCK × KA_QR_BLOCK` device buffer of the upper triangular factor `T` of the compact WY form
+of a panel, which the blocked factorisation writes, `rhs` the right-hand-side buffer of the factor
+element type, which is `nothing` only where the working element type is the factor's and the
+problem is not a `LeastSquaresProblem`, `info` the index of the first zero diagonal entry of `R`,
+or 0, `scale_exponent` the exponent `e` of the power of two `2^e` that the matrix was divided by,
+and `status` the 1-element `Int32` device status buffer.
 """
 struct DeviceQR{A <: AbstractMatrix, T <: AbstractVector,
     V <: Union{Nothing, AbstractVector}, S <: AbstractVector{Int32}}
     factors::A
     τ::T
+    tfactor::A
     rhs::V
     info::Int
     scale_exponent::Int
@@ -523,9 +526,10 @@ function init_linear(
     n = length(x)
     factors = similar(x, F, n, n)
     τ = similar(x, F, n)
+    tfactor = similar(x, F, KA_QR_BLOCK, KA_QR_BLOCK)
     rhs = F === T ? nothing : similar(x, F, n)
     status = similar(x, Int32, 1)
-    return DeviceQR(factors, τ, rhs, 0, 0, status)
+    return DeviceQR(factors, τ, tfactor, rhs, 0, 0, status)
 end
 
 function init_linear(
@@ -652,8 +656,9 @@ function init_linear(m::QRFactorization, ::Nothing, x::AbstractGPUArray{T, 1},
     n = length(x)
     factors = similar(x, F, m_rows, n)
     τ = similar(x, F, n)
+    tfactor = similar(x, F, KA_QR_BLOCK, KA_QR_BLOCK)
     status = similar(x, Int32, 1)
-    return DeviceQR(factors, τ, similar(x, F, m_rows), 0, 0, status)
+    return DeviceQR(factors, τ, tfactor, similar(x, F, m_rows), 0, 0, status)
 end
 
 function init_linear(

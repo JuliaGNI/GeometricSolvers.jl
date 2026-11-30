@@ -71,8 +71,11 @@ backward error bound
   standard complex sign selection),
 - [`DenseQR`](@ref) on host `Array{T, 2}` (LAPACK `geqrf!` / `ormqr!` / `unmqr!` and
   `BLAS.trsv!`), and
-- [`DeviceQR`](@ref) on GPU `AbstractGPUArray{T, 2}` backends (`KernelAbstractions` column-norm
-  reduction and reflector application).
+- [`DeviceQR`](@ref) on GPU `AbstractGPUArray{T, 2}` backends (vendor `geqrf!` for a
+  `CuMatrix` or `ROCMatrix` of a `BlasFloat` with the CUDA or AMDGPU extension loaded; otherwise
+  `KernelAbstractions` blocked Householder QR: a one-workgroup panel kernel factorises 16 columns
+  at a time and builds the triangular factor ``T`` of their compact WY form ``I - V T V^*``, and a
+  second kernel applies ``I - V T^* V^*`` to the columns right of the panel).
 
 By Higham (2002, Theorem 19.4, §19.3), Householder QR factorization and triangular
 back-substitution are unconditionally backward stable, with a normwise backward error of order

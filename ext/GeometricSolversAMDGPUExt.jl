@@ -48,10 +48,10 @@ function GeometricSolvers.factorize!!(
 ) where {T <: BlasFloat}
     e = GeometricSolvers.load_factors!(fac.factors, J)
     isempty(fac.factors) &&
-        return DeviceQR(fac.factors, fac.τ, fac.rhs, 0, e, fac.status)
+        return DeviceQR(fac.factors, fac.τ, fac.tfactor, fac.rhs, 0, e, fac.status)
     AMDGPU.rocSOLVER.geqrf!(fac.factors, fac.τ)
     info = _rocsolver_qr_info(fac.factors)
-    return DeviceQR(fac.factors, fac.τ, fac.rhs, info, e, fac.status)
+    return DeviceQR(fac.factors, fac.τ, fac.tfactor, fac.rhs, info, e, fac.status)
 end
 
 # The `m × n` factor, `m ≥ n`, and the length-`m` right-hand side `d`: `ormqr!` applies Qᴴ to `d`

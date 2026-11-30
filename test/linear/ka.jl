@@ -1,3 +1,4 @@
+using ForwardDiff: ForwardDiff
 using GPUArraysCore: AbstractGPUArray, allowscalar
 using JLArrays: JLArray, JLMatrix, JLVector
 using LinearAlgebra: BlasFloat, I
@@ -12,6 +13,7 @@ using GeometricSolvers: JACOBI_MAX_SWEEPS, backsolve!, dense_factor, exact_solve
                         jacobi_rotation, jacobi_tolerance, ldiv!!, returncode
 
 include("../helpers/matrix.jl")
+include("../helpers/ka_qr.jl")
 
 const PRECISION_PAIRS = (map(T -> (T, Nothing), ELTYPES)...,
     map(T -> (T, Float32), filter(T -> real(T) === Float64, ELTYPES))...)
@@ -295,7 +297,8 @@ function ka_check_inferred_and_scaled(m, prob_dev, x_dev, A_dev, b_dev)
     fac_sc = fac isa DeviceLU ?
              DeviceLU(fac.factors, fac.ipiv, fac.rhs, fac.info, e_sc, fac.status) :
              fac isa DeviceQR ?
-             DeviceQR(fac.factors, fac.τ, fac.rhs, fac.info, e_sc, fac.status) :
+             DeviceQR(
+        fac.factors, fac.τ, fac.tfactor, fac.rhs, fac.info, e_sc, fac.status) :
              DeviceSVD(fac.factors, fac.U, fac.S, fac.VT, fac.V, fac.σ̂, fac.flag,
         fac.tmp, fac.rhs, fac.info, fac.rank, e_sc)
     d_sc = ldiv!!(similar(x_dev), fac_sc, b_dev)
@@ -1214,4 +1217,549 @@ end
     r_zero = JLArray(zeros(Float64, 4))
     rk_zero, nn_zero = factor_diagnostics(similar(x), fac_svd_f32, r_zero, 0.0)
     @test rk_zero === Int32(2) && nn_zero === 0.0
+end
+
+# The shapes of the blocked Householder QR with the block size `b = KA_QR_BLOCK = 16`: one column;
+# a partial panel, one full panel, and a full panel and a partial one (`b - 1`, `b`, `b + 3`); the
+# same at two panels (`2b - 1`, `2b`, `2b + 3`); several panels; and a rectangular matrix.
+const KA_QR_SHAPES = ((1, 1), (15, 15), (16, 16), (19, 19), (31, 31), (32, 32), (35, 35),
+    (130, 130), (40, 35))
+
+# The device buffers of `ka_qr!` for `n` columns: `τ`, the triangular factor `T` of the compact WY
+# form and the status.
+function ka_qr_buffers(::Type{F}, n::Int) where {F}
+    b = GeometricSolvers.KA_QR_BLOCK
+    return JLArray(zeros(F, n)), JLArray(zeros(F, b, b)), JLArray(zeros(Int32, 1))
+end
+
+# `ka_qr!` on a copy of the host matrix `A`: the factor and `τ` on the host, and `info`.
+function ka_qr_on_device(A::Matrix{F}) where {F}
+    A_dev = JLArray(A)
+    τ, Tw, status = ka_qr_buffers(F, size(A, 2))
+    info = GeometricSolvers.ka_qr!(A_dev, τ, Tw, status)
+    return Array(A_dev), Array(τ), info
+end
+
+@testset "blocked Householder QR launches at most 2⌈n/b⌉ + 1 kernels on JLArray" begin
+    b = GeometricSolvers.KA_QR_BLOCK
+    @test b == 16
+    @testset "(m, n) = ($m, $n)" for (m, n) in KA_QR_SHAPES
+        A, _ = ka_qr_matrix(Xoshiro(0x1a + m + n), Float64, m, n, 10)
+        A_dev = JLArray(A)
+        τ, Tw, status = ka_qr_buffers(Float64, n)
+        backend = KAQRCountingBackend(KernelAbstractions.get_backend(A_dev))
+        info = GeometricSolvers.ka_qr!(backend, A_dev, τ, Tw, status)
+        @test info == 0
+        # one panel kernel per panel and one trailing update per panel but the last, the fill of
+        # the status buffer not counted; with the fill the count is within the bound
+        @test backend.launches[] == 2 * cld(n, b) - 1
+        @test backend.launches[] + 1 <= 2 * cld(n, b) + 1
+        # the factor of the counted launches is the factor of `ka_qr!`
+        F_ref, τ_ref, _ = ka_qr_on_device(A)
+        @test ka_qr_disagreement(Array(A_dev), Array(τ), F_ref, τ_ref) <= 8 * eps(Float64)
+    end
+
+    @testset "n = 0 returns 0 and launches nothing" begin
+        A_dev = JLArray(zeros(Float64, 0, 0))
+        τ, Tw, status = ka_qr_buffers(Float64, 0)
+        backend = KAQRCountingBackend(KernelAbstractions.get_backend(A_dev))
+        # the status buffer is not filled either
+        fill!(status, Int32(-1))
+        @test GeometricSolvers.ka_qr!(backend, A_dev, τ, Tw, status) == 0
+        @test backend.launches[] == 0
+        @test Array(status) == Int32[-1]
+    end
+
+    @testset "a buffer of T of another size is refused before a launch" begin
+        b = GeometricSolvers.KA_QR_BLOCK
+        # the larger buffer first: without the check, a smaller one is written past its end
+        for dims in ((b, b + 1), (b - 1, b), (1, 1))
+            A_dev = JLArray(Matrix{Float64}(I, 4, 4))
+            τ, _, status = ka_qr_buffers(Float64, 4)
+            backend = KAQRCountingBackend(KernelAbstractions.get_backend(A_dev))
+            r = @test_throws DimensionMismatch("the buffer of T is not KA_QR_BLOCK × KA_QR_BLOCK") GeometricSolvers.ka_qr!(
+                backend, A_dev, τ, JLArray(zeros(dims)), status)
+            r isa Test.Pass || break
+            @test backend.launches[] == 0
+            @test Array(A_dev) == Matrix{Float64}(I, 4, 4)
+        end
+    end
+
+    @testset "a buffer of T of another element type is refused before a launch" begin
+        b = GeometricSolvers.KA_QR_BLOCK
+        A_dev = JLArray(Matrix{Float64}(I, 4, 4))
+        τ, _, status = ka_qr_buffers(Float64, 4)
+        backend = KAQRCountingBackend(KernelAbstractions.get_backend(A_dev))
+        Tw32 = JLArray(zeros(Float32, b, b))
+        # the signature refuses the buffer, so the error is a `MethodError` with no message of
+        # the package
+        # ast-grep-ignore: test-throws-bare-type
+        @test_throws MethodError GeometricSolvers.ka_qr!(backend, A_dev, τ, Tw32, status)
+        # ast-grep-ignore: test-throws-bare-type
+        @test_throws MethodError GeometricSolvers.ka_qr!(A_dev, τ, Tw32, status)
+        @test backend.launches[] == 0
+        @test Array(A_dev) == Matrix{Float64}(I, 4, 4)
+    end
+end
+
+@testset "blocked Householder QR factor on JLArray: $T, (m, n) = ($m, $n)" for T in ELTYPES,
+    (m, n) in (KA_QR_SHAPES..., (200, 130))
+
+    W = ka_qr_wide(T)
+    tol = 16 * n * Float64(eps(real(T)))
+    A, κ = ka_qr_matrix(Xoshiro(0xdc + m + n), T, m, n, 100)
+    @test κ <= 100
+    F_dev, τ_dev, info = ka_qr_on_device(A)
+    @test info == 0
+    # `A = Q R`, with `Q` formed from the stored reflectors in the wide type
+    R = W[i <= j ? F_dev[i, j] : zero(W) for i in 1:n, j in 1:n]
+    Q = ka_qr_thin_q(F_dev, τ_dev, W)
+    A_w = W.(A)
+    @test norm(A_w - Q * R) <= tol * norm(A_w)
+    @test norm(Q' * Q - I) <= tol
+    # `R`, the reflectors and `τ` of the unblocked algorithm in the same precision: the phase of
+    # `R`'s diagonal and the `τ` convention of `ka_qr_backsolve!`
+    F_ref, τ_ref, info_ref = ka_qr_reference!(copy(A))
+    @test info_ref == 0
+    @test ka_qr_disagreement(F_dev, τ_dev, F_ref, τ_ref) <= tol
+end
+
+@testset "blocked Householder QR backward error of the solve: $T, κ∞ = $κ_t" for T in ELTYPES,
+    κ_t in (10, 1000)
+
+    R = real(T)
+    W = ka_qr_wide(T)
+    m_qr = QRFactorization()
+    @testset "(m, n) = ($m, $n)" for (m, n) in (KA_QR_SHAPES..., (200, 130))
+        A, κ = ka_qr_matrix(Xoshiro(0x5b + m + n + κ_t), T, m, n, κ_t)
+        # a single column has κ∞ = 1
+        @test n == 1 ? isapprox(κ, 1; rtol = 8 * eps(Float64)) : 0.99 * κ_t <= κ <= κ_t
+        A_w = W.(A)
+        if m == n
+            b = ka_qr_randn(Xoshiro(0x5c + n), T, n)
+            x_dev = JLArray(zeros(T, n))
+            prob = NonlinearProblem(x_dev, ka_noop)
+            fac = factorize!!(dense_factor(m_qr, prob, x_dev, nothing), m_qr, JLArray(A))
+            @test fac.info == 0
+            x = W.(Array(ldiv!!(similar(x_dev), fac, JLArray(b))))
+        else
+            # a consistent right-hand side, so that the least-squares solution solves `A x = b`
+            b = T.(A_w * W.(ka_qr_randn(Xoshiro(0x5c + n), T, n)))
+            A_dev = JLArray(A)
+            τ, Tw, status = ka_qr_buffers(T, n)
+            @test GeometricSolvers.ka_qr!(A_dev, τ, Tw, status) == 0
+            d = GeometricSolvers.ka_qr_backsolve!(A_dev, τ, JLArray(b))
+            x = W.(Array(d)[1:n])
+        end
+        b_w = W.(b)
+        bwd = norm(A_w * x - b_w) / (opnorm(A_w) * norm(x) + norm(b_w))
+        @test bwd <= 16 * n * Float64(eps(R))
+    end
+end
+
+@testset "blocked Householder QR status: zero column at k = $k, $T" for T in ELTYPES,
+    k in (1, 32, 33, 35)
+
+    n = 35
+    A, _ = ka_qr_matrix(Xoshiro(0x57 + k), T, n, n, 10)
+    A[:, k] .= zero(T)
+    F_dev, τ_dev, info = ka_qr_on_device(A)
+    @test info == k
+    @test τ_dev[k] == 0
+    @test iszero(F_dev[k, k])
+    @test all(isfinite, F_dev) && all(isfinite, τ_dev)
+    # a second zero column after the first: the first zero diagonal entry of `R` is the status
+    if k < n
+        A[:, n] .= zero(T)
+        _, τ2, info2 = ka_qr_on_device(A)
+        @test info2 == k
+        @test τ2[k] == 0 && τ2[n] == 0
+    end
+    # the columns after the zero one are factorised as the reference factorises them
+    F_ref, τ_ref, info_ref = ka_qr_reference!(copy(A))
+    F2, τ2, _ = ka_qr_on_device(A)
+    @test info_ref == k
+    @test ka_qr_disagreement(F2, τ2, F_ref, τ_ref) <= 16 * n * Float64(eps(real(T)))
+end
+
+@testset "blocked Householder QR edges on JLArray: $T" for T in ELTYPES
+    n = 35
+    A, _ = ka_qr_matrix(Xoshiro(0xed), T, n, n, 10)
+
+    # NaN in columns 1 and 33: no throw, a non-finite `R`, and the status the reference computes
+    A_nan = copy(A)
+    A_nan[3, 1] = T(NaN)
+    A_nan[5, 33] = T(NaN)
+    F_nan, _, info_nan = ka_qr_on_device(A_nan)
+    _, _, info_nan_ref = ka_qr_reference!(copy(A_nan))
+    @test !all(isfinite, F_nan[1:n, 1:n])
+    @test info_nan == info_nan_ref
+
+    # Inf in column 33 of an otherwise finite matrix: no throw, a non-finite factor
+    A_inf = copy(A)
+    A_inf[5, 33] = T(Inf)
+    F_inf, _, info_inf = ka_qr_on_device(A_inf)
+    _, _, info_inf_ref = ka_qr_reference!(copy(A_inf))
+    @test !all(isfinite, F_inf)
+    @test info_inf == info_inf_ref
+
+    # the triangular factor buffer is the factor's own: `factorize!!` passes it on
+    x = JLArray(zeros(T, n))
+    m_qr = QRFactorization()
+    fac = dense_factor(m_qr, NonlinearProblem(x, ka_noop), x, nothing)
+    @test fac.tfactor isa JLArray{T, 2}
+    @test size(fac.tfactor) == (GeometricSolvers.KA_QR_BLOCK, GeometricSolvers.KA_QR_BLOCK)
+    fac2 = factorize!!(fac, m_qr, JLArray(A))
+    @test fac2.tfactor === fac.tfactor
+    @test fac2.factors === fac.factors && fac2.τ === fac.τ
+    # the rectangular factor of a least-squares problem has the same buffer
+    fac_ls = GeometricSolvers.init_linear(m_qr, nothing, x, n + 5)
+    @test fac_ls.tfactor isa JLArray{T, 2}
+    @test size(fac_ls.tfactor) ==
+          (GeometricSolvers.KA_QR_BLOCK, GeometricSolvers.KA_QR_BLOCK)
+end
+
+# Each column is scaled by its largest entry, as in the unblocked algorithm: at a matrix scaled to
+# an end of the exponent range the factor is finite where the reference is, and agrees with it there
+@testset "blocked Householder QR at scale $label: $T" for T in REAL_ELTYPES,
+    (label, s) in (("4√floatmax", 4 * sqrt(floatmax(T))), ("floatmax/8", floatmax(T) / 8),
+        ("floatmin", floatmin(T)))
+
+    n = 35
+    A, _ = ka_qr_matrix(Xoshiro(0x5ca1e), T, n, n, 100)
+    A_s = A .* s
+    @test all(isfinite, A_s)
+    F_dev, τ_dev, info = ka_qr_on_device(A_s)
+    F_ref, τ_ref, info_ref = ka_qr_reference!(copy(A_s))
+    @test info == info_ref
+    @test isfinite.(F_dev) == isfinite.(F_ref)
+    @test isfinite.(τ_dev) == isfinite.(τ_ref)
+    @test ka_qr_disagreement(F_dev, τ_dev, F_ref, τ_ref) <= 16 * n * Float64(eps(T))
+end
+
+# Columns whose norm is close to `floatmax`, right of the first panel: the update of a trailing
+# column scales it by a power of two, so the factor is finite where the reference is
+@testset "blocked Householder QR of columns of norm near floatmax: $T" for T in ELTYPES
+    R = real(T)
+    # 130 columns of entries `1 + 0.1 randn`, the largest entry `floatmax / 8`: the reference
+    # overflows in a few entries, the factor in the same ones
+    M = ones(130, 130) .+ 0.1 .* randn(Xoshiro(2), 130, 130)
+    A = T.(M ./ maximum(abs, M)) .* (floatmax(R) / 8)
+    @test all(isfinite, A)
+    F_dev, τ_dev, info = ka_qr_on_device(A)
+    F_ref, τ_ref, info_ref = ka_qr_reference!(copy(A))
+    @test info == info_ref == 0
+    @test isfinite.(F_dev) == isfinite.(F_ref)
+    @test ka_qr_disagreement(F_dev, τ_dev, F_ref, τ_ref) <= 16 * 130 * Float64(eps(R))
+    # 20 nearly parallel columns of entries `1 + 10⁻³ randn`, the largest column norm
+    # `0.9 floatmax`, imaginary in a complex type: the factor is finite, and it is `2^k` times the
+    # factor of `2^-k A` in `R`, with the same reflectors and `τ`
+    M2 = ones(20, 20) .+ 1e-3 .* randn(Xoshiro(1), 20, 20)
+    A2 = (T <: Complex ? T(im) : one(T)) .*
+         T.(M2 .* (0.9 * floatmax(R) / maximum(norm.(eachcol(M2)))))
+    @test all(isfinite, A2)
+    F2, τ2, info2 = ka_qr_on_device(A2)
+    @test info2 == 0
+    @test all(isfinite, F2) && all(isfinite, τ2)
+    k = exponent(floatmax(R)) - 4
+    F1, τ1, _ = ka_qr_on_device(A2 .* R(2)^(-k))
+    F1_k = [i <= j ? F1[i, j] * R(2)^k : F1[i, j] for i in 1:20, j in 1:20]
+    @test ka_qr_disagreement(F2, τ2, F1_k, τ1) <= 8 * Float64(eps(R))
+    # a trailing column of entries near `floatmin` below a first entry `floatmax / 4`: the scale
+    # is taken from rows `k₀:m` of the column, row `k₀ = 1` included
+    n = 35
+    A3, _ = ka_qr_matrix(Xoshiro(0x70), T, n, n, 10)
+    A3[:, 20] .*= T(4 * floatmin(R))
+    A3[1, 20] = T(floatmax(R) / 4)
+    F3, τ3, info3 = ka_qr_on_device(A3)
+    F3_ref, τ3_ref, info3_ref = ka_qr_reference!(copy(A3))
+    @test info3 == info3_ref == 0
+    @test all(isfinite, F3_ref) && all(isfinite, F3)
+    @test ka_qr_disagreement(F3, τ3, F3_ref, τ3_ref) <= 16 * n * Float64(eps(R))
+end
+
+# The 17 × 17 identity with `2^(exponent(floatmax) ÷ 2)` in row 1 and `4 floatmin` on the diagonal
+# of column 17: the first panel changes only the signs of rows 1:16 of column 17, so `R[17, 17]` is
+# `-4 floatmin`. The trailing update scales a column down only near `floatmax`, at or above
+# `2^(exponent(floatmax) - ka_qr_headroom(17) + 1)`, so it keeps the small entry, directly and
+# through `factorize!!`
+@testset "blocked Householder QR keeps a small pivot below a large trailing entry: $T" for T in ELTYPES
+    R = real(T)
+    small = 4 * floatmin(R)
+    A = Matrix{T}(I, 17, 17)
+    A[1, 17] = ldexp(one(R), exponent(floatmax(R)) ÷ 2)
+    A[17, 17] = small
+    F, _, info = ka_qr_on_device(A)
+    @test info == 0
+    @test isapprox(F[17, 17], -small; rtol = 8 * eps(R))
+    m = QRFactorization()
+    x_dev = JLArray(zeros(T, 17))
+    fac = dense_factor(m, NonlinearProblem(x_dev, ka_noop), x_dev, nothing)
+    fac = factorize!!(fac, m, JLArray(A))
+    @test fac.info == 0
+    @test isapprox(Array(fac.factors)[17, 17], -ldexp(small, -fac.scale_exponent);
+        rtol = 8 * eps(R))
+    # `2^p` in row 1 and `2^-p` on the diagonal, `p` = 112 in `Float32` and 900 in `Float64`: a
+    # column whose largest entry is far above `2^(exponent(floatmax) ÷ 2)` and below the headroom
+    # is not scaled, so `2^-p` stays in the normal range and the factor agrees with the reference
+    p = R == Float32 ? 112 : 900
+    Ap = Matrix{T}(I, 17, 17)
+    Ap[1, 17] = ldexp(one(R), p)
+    Ap[17, 17] = ldexp(one(R), -p)
+    Fp, τp, infop = ka_qr_on_device(Ap)
+    Fp_ref, τp_ref, infop_ref = ka_qr_reference!(copy(Ap))
+    @test infop == infop_ref == 0
+    @test isapprox(Fp[17, 17], -ldexp(one(R), -p); rtol = 8 * eps(R))
+    @test ka_qr_disagreement(Fp, τp, Fp_ref, τp_ref) <= 16 * 17 * Float64(eps(R))
+end
+
+# The headroom of a trailing column of `len` rows is the smallest `h` with
+# `2^h ≥ 16 KA_QR_BLOCK √len`. An `IEEEFloat` column is scaled up to [1, 2) below 1, down to
+# [2^t, 2^(t + 1)), `t = exponent(floatmax) - h`, at or above `2^(t + 1)`, and not otherwise;
+# where `t < 0`, every column is scaled to [2^t, 2^(t + 1))
+@testset "blocked Householder QR headroom of a trailing column" begin
+    b = GeometricSolvers.KA_QR_BLOCK
+    headroom = GeometricSolvers.ka_qr_headroom
+    trailing_exponent = GeometricSolvers.ka_qr_trailing_exponent
+    lens = vcat(1:4096, [2^20 - 1, 2^20, 2^20 + 1, 10^9])
+    @test all(len -> 2.0^headroom(len) >= 16 * b * sqrt(len), lens)
+    @test all(len -> 2.0^(headroom(len) - 1) < 16 * b * sqrt(len), lens)
+    @test headroom(17) == 11 && headroom(64) == 11 && headroom(65) == 12
+    # `Float64`, 17 rows: `t = 1012`
+    @test trailing_exponent(Float64, 2.0^900, 2.0^900, 17) == 0
+    @test trailing_exponent(Float64, 2.0^1012, 2.0^1012, 17) == 0
+    @test trailing_exponent(Float64, 2.0^1015, 2.0^1015, 17) == 3
+    @test trailing_exponent(Float64, 2.0^-5, 2.0^-5, 17) == -5
+    @test trailing_exponent(Float64, 1.0, 1.0, 17) == 0
+    # `Float16`, `2^20` rows: `h = 18`, `t = -3`
+    @test trailing_exponent(Float16, Float16(2)^-5, Float16(2)^-5, 2^20) == -2
+    @test trailing_exponent(Float16, Float16(8), Float16(8), 2^20) == 6
+end
+
+# A `ForwardDiff.Dual` column of norm near `floatmax`: the trailing update scales its value and
+# partials by one power of two, so the factor is finite in its values and partials
+@testset "blocked Householder QR of Dual columns of norm near floatmax: $R" for R in REAL_ELTYPES
+    D(x, p) = ForwardDiff.Dual(x, p)
+    value(x) = ForwardDiff.value.(x)
+    partial(x) = map(y -> ForwardDiff.partials(y, 1), x)
+    dual_finite(x) = isfinite(ForwardDiff.value(x)) &&
+                     all(isfinite, ForwardDiff.partials(x))
+    M2 = ones(20, 20) .+ 1e-3 .* randn(Xoshiro(1), 20, 20)
+    A2 = R.(M2 .* (0.9 * floatmax(R) / maximum(norm.(eachcol(M2)))))
+    @test all(isfinite, A2)
+    Ad = D.(A2, one(R))
+    F2, τ2, info2 = ka_qr_on_device(Ad)
+    @test info2 == 0
+    @test all(dual_finite, F2) && all(dual_finite, τ2)
+    # a complex matrix of `Dual` real and imaginary parts
+    Ac = complex.(D.(A2, one(R)), D.(A2 ./ 4, zero(R)))
+    Fc, τc, infoc = ka_qr_on_device(Ac)
+    @test infoc == 0
+    @test all(z -> dual_finite(real(z)) && dual_finite(imag(z)), Fc)
+    @test all(z -> dual_finite(real(z)) && dual_finite(imag(z)), τc)
+    # the factor is `2^k` times the factor of `2^-k A`, with the same reflectors and `τ`, in the
+    # values; the partials are compared on a direction of the size of `A2`, because the partials
+    # of the reflectors and `τ` in the direction of ones are subnormal
+    k = exponent(floatmax(R)) - 4
+    F1, τ1, _ = ka_qr_on_device(Ad .* R(2)^(-k))
+    F1_k = [i <= j ? F1[i, j] * R(2)^k : F1[i, j] for i in 1:20, j in 1:20]
+    @test ka_qr_disagreement(value(F2), value(τ2), value(F1_k), value(τ1)) <=
+          8 * Float64(eps(R))
+    Ap = D.(A2, A2 .* R.(1 .+ 0.1 .* randn(Xoshiro(3), 20, 20)))
+    Fp, τp, infop = ka_qr_on_device(Ap)
+    @test infop == 0
+    @test all(dual_finite, Fp) && all(dual_finite, τp)
+    Fq, τq, _ = ka_qr_on_device(Ap .* R(2)^(-k))
+    Fq_k = [i <= j ? Fq[i, j] * R(2)^k : Fq[i, j] for i in 1:20, j in 1:20]
+    @test ka_qr_disagreement(value(Fp), value(τp), value(Fq_k), value(τq)) <=
+          8 * Float64(eps(R))
+    @test ka_qr_disagreement(partial(Fp), partial(τp), partial(Fq_k), partial(τq)) <=
+          8 * Float64(eps(R))
+    # through `factorize!!` of `QRFactorization()` on a `JLArray`
+    m = QRFactorization()
+    x_dev = JLArray(zeros(eltype(Ad), 20))
+    fac = dense_factor(m, NonlinearProblem(x_dev, ka_noop), x_dev, nothing)
+    fac = factorize!!(fac, m, JLArray(Ad))
+    @test fac isa DeviceQR
+    @test fac.info == 0
+    @test all(dual_finite, Array(fac.factors)) && all(dual_finite, Array(fac.τ))
+end
+
+struct KAQRNestedTag end
+
+# A `ForwardDiff.Dual` whose value and partials differ widely in size: the power of two of a
+# trailing column is taken from its largest component, value or partial, and scales a `Dual`
+# column only down, to `2^(exponent(floatmax) ÷ 2)`, and only so far that its largest value stays
+# at least `floatmin · 2^precision`
+@testset "blocked Householder QR of Dual values and partials apart in size: $R" for R in REAL_ELTYPES
+    D(x, p) = ForwardDiff.Dual(x, p)
+    value(x) = ForwardDiff.value.(x)
+    partials_finite(x) = all(isfinite, ForwardDiff.partials(x))
+    dual_finite(x) = isfinite(ForwardDiff.value(x)) && partials_finite(x)
+    nested_finite(x) = dual_finite(ForwardDiff.value(x)) &&
+                       all(dual_finite, ForwardDiff.partials(x))
+    to_norm(X, s) = R.(Float64.(X) .* (s / maximum(norm.(eachcol(Float64.(X))))))
+    function via_factorize(A)
+        m = QRFactorization()
+        x_dev = JLArray(zeros(eltype(A), size(A, 2)))
+        fac = dense_factor(m, NonlinearProblem(x_dev, ka_noop), x_dev, nothing)
+        fac = factorize!!(fac, m, JLArray(A))
+        return Array(fac.factors), Array(fac.τ), fac.info
+    end
+    # values of order one, partials of column norm `0.9 floatmax`
+    @testset "values of order one, partials near floatmax, n = $n" for n in (20, 35)
+        M2 = ones(n, n) .+ 1e-3 .* randn(Xoshiro(1), n, n)
+        A = D.(R.(M2), to_norm(M2, 0.9 * floatmax(R)))
+        F, τ, info = ka_qr_on_device(A)
+        @test info == 0
+        @test all(dual_finite, F) && all(dual_finite, τ)
+        F_s, τ_s, info_s = via_factorize(A)
+        @test info_s == 0
+        @test all(dual_finite, F_s) && all(dual_finite, τ_s)
+        # a nested `Dual` whose inner partials are the large ones
+        A_n = ForwardDiff.Dual{KAQRNestedTag}.(A, one.(A))
+        F_n, τ_n, info_n = ka_qr_on_device(A_n)
+        @test info_n == 0
+        @test all(nested_finite, F_n) && all(nested_finite, τ_n)
+        # a nested `Dual` whose outer partials carry the large inner partials
+        A_o = ForwardDiff.Dual{KAQRNestedTag}.(D.(R.(M2), one(R)),
+            D.(zero(R), to_norm(M2, 0.9 * floatmax(R))))
+        F_o, τ_o, info_o = ka_qr_on_device(A_o)
+        @test info_o == 0
+        @test all(nested_finite, F_o) && all(nested_finite, τ_o)
+    end
+    # a complex matrix of real values near `floatmin` and imaginary values of order one, whose
+    # imaginary partials have column norm `0.9 floatmax`: the imaginary values bound the scale too
+    M2 = ones(20, 20) .+ 1e-3 .* randn(Xoshiro(1), 20, 20)
+    A_c = complex.(D.(R.(M2) .* floatmin(R), zero(R)),
+        D.(R.(M2), to_norm(M2, 0.9 * floatmax(R))))
+    F_c, τ_c, info_c = ka_qr_on_device(A_c)
+    @test info_c == 0
+    @test all(z -> dual_finite(real(z)) && dual_finite(imag(z)), F_c)
+    @test all(z -> dual_finite(real(z)) && dual_finite(imag(z)), τ_c)
+    n = 35
+    A3 = first(ka_qr_matrix(Xoshiro(7), R, n, n, 10))
+    # small values, partials of column norm `0.9 floatmax`: the values agree with the host
+    # reference of the plain matrix
+    @testset "values $vs times a matrix of κ∞ = 10, partials near floatmax" for vs in (1e-3, 1e-6)
+        V = A3 .* R(vs)
+        F, τ, info = ka_qr_on_device(D.(V, to_norm(A3, 0.9 * floatmax(R))))
+        @test info == 0
+        @test all(partials_finite, F) && all(partials_finite, τ)
+        F_ref, τ_ref, info_ref = ka_qr_reference!(copy(V))
+        @test info_ref == 0
+        @test ka_qr_disagreement(value(F), value(τ), F_ref, τ_ref) <=
+              16 * n * Float64(eps(R))
+    end
+    # values far below the partials: the scale of a `Dual` column keeps its values normal, so the
+    # values agree with the host reference of the plain matrix; the partials are not finite here
+    vs_far = R === Float32 ? 1e-25 : 1e-200
+    @testset "values $vs_far times a matrix of κ∞ = 10, partials near floatmax" begin
+        V = A3 .* R(vs_far)
+        F, τ, info = ka_qr_on_device(D.(V, to_norm(A3, 0.9 * floatmax(R))))
+        @test info == 0
+        F_ref, τ_ref, info_ref = ka_qr_reference!(copy(V))
+        @test info_ref == 0
+        @test ka_qr_disagreement(value(F), value(τ), F_ref, τ_ref) <=
+              16 * n * Float64(eps(R))
+    end
+    # small upper triangular values whose entries above the diagonal are `g` times the diagonal,
+    # partials of column norm `0.9 floatmax`: each reflector is a unit vector, so the factor is
+    # exact; the scale keeps the largest value of a column at least `floatmin · 2^precision`, so
+    # the entries `g ≥ 2^-precision` times it stay normal, and the values of the factor agree
+    # entry by entry with the host reference of the plain matrix
+    @testset "graded upper triangular values far below the partials" begin
+        vsc, g = R === Float32 ? (2.0^-60, 2.0^-20) : (2.0^-480, 2.0^-50)
+        rng = Xoshiro(11)
+        U = [i == j ? 1 + 0.1 * rand(rng) : (i < j ? g * (1 + rand(rng)) : 0.0)
+             for i in 1:n, j in 1:n]
+        V = R.(U .* vsc)
+        F, _, info = ka_qr_on_device(D.(V, to_norm(U, 0.9 * floatmax(R))))
+        F_ref, _, info_ref = ka_qr_reference!(copy(V))
+        @test info == 0 && info_ref == 0
+        F_v = value(F)
+        @test all(abs(F_v[i, j] - F_ref[i, j]) <= 8 * eps(R) * abs(F_ref[i, j])
+        for j in 1:n for i in 1:j)
+    end
+    # values of order one, a first partial of column norm `0.9 floatmax` and a second one far
+    # smaller: the scale of a `Dual` column goes down only to `2^(exponent(floatmax) ÷ 2)`, so the
+    # second partials agree with those of the matrix that carries the second partial alone
+    @testset "a partial near floatmax beside a partial far below one" begin
+        M2 = ones(n, n) .+ 1e-3 .* randn(Xoshiro(1), n, n)
+        P1 = to_norm(M2, 0.9 * floatmax(R))
+        P2 = R.(M2 .* (Float64(floatmin(R)) *
+                 2.0^(exponent(floatmax(R)) ÷ 2 + precision(R))))
+        A_2 = [ForwardDiff.Dual(R(M2[i, j]), P1[i, j], P2[i, j]) for i in 1:n, j in 1:n]
+        F_2, τ_2, info_2 = ka_qr_on_device(A_2)
+        F_1, τ_1, info_1 = ka_qr_on_device(D.(R.(M2), P2))
+        @test info_2 == 0 && info_1 == 0
+        partial(x, k) = map(y -> ForwardDiff.partials(y, k), x)
+        @test ka_qr_disagreement(partial(F_2, 2), partial(τ_2, 2), partial(F_1, 1),
+            partial(τ_1, 1)) <= 8 * Float64(eps(R))
+    end
+    # one column of values `vs_far` times those of a matrix of κ∞ = 10 and partials of column
+    # norm `0.2 floatmax`, through `factorize!!` and `ldiv!!`: the values of `x` agree entry by
+    # entry with `x` of the plain matrix
+    @testset "factorize!! and ldiv!! of one column of small values and large partials" begin
+        function solve_on_device(A::Matrix{F}, b::Vector{F}) where {F}
+            m = QRFactorization()
+            x_dev = JLArray(zeros(F, n))
+            fac = dense_factor(m, NonlinearProblem(x_dev, ka_noop), x_dev, nothing)
+            fac = factorize!!(fac, m, JLArray(A))
+            x = Array(ldiv!!(JLArray(zeros(F, n)), fac, JLArray(b)))
+            return x, fac.info
+        end
+        V = copy(A3)
+        V[:, 20] .*= R(vs_far)
+        P = ones(R, n, n)
+        P[:, 20] .= to_norm(A3[:, 20:20], 0.2 * floatmax(R))
+        b = R.(randn(Xoshiro(5), n))
+        x_d, info_d = solve_on_device(D.(V, P), D.(b, zero(R)))
+        x_p, info_p = solve_on_device(V, b)
+        @test info_d == 0 && info_p == 0
+        @test all(isfinite, x_p)
+        @test maximum(abs.(value(x_d) .- x_p) ./ abs.(x_p)) <= 16 * n * eps(R)
+    end
+    # values near `floatmin`; partials of one in the columns of the first panel and of the size of
+    # the values right of it
+    V = A3 .* floatmin(R)
+    P = copy(V)
+    P[:, 1:GeometricSolvers.KA_QR_BLOCK] .= one(R)
+    F, τ, info = ka_qr_on_device(D.(V, P))
+    @test info == 0
+    @test all(partials_finite, F) && all(partials_finite, τ)
+    # values of order one with one column near `floatmin`, partials 2, through `factorize!!`
+    M = ones(130, 130) .+ 0.1 .* randn(Xoshiro(2), 130, 130)
+    M[:, 20] .*= 4 * floatmin(R)
+    F, τ, info = via_factorize(D.(R.(M), R(2)))
+    @test info == 0
+    @test all(dual_finite, F) && all(dual_finite, τ)
+    # values near `floatmin`, partials of one
+    M2 = ones(20, 20) .+ 1e-3 .* randn(Xoshiro(1), 20, 20)
+    F, τ, info = ka_qr_on_device(D.(R.(M2) .* floatmin(R), one(R)))
+    @test info == 0
+    @test all(partials_finite, F) && all(partials_finite, τ)
+end
+
+# A complex matrix of `ForwardDiff.Dual` entries with many partials, the element type whose panel
+# kernel needs the most workgroup memory of the Metal rows: the values of the factor agree with the
+# host reference of the same matrix, and every value and partial is finite
+@testset "blocked Householder QR of a complex Dual matrix of $N partials" for N in (8, 12)
+    n = 35
+    A, _ = ka_qr_matrix(Xoshiro(7), ComplexF32, n, n, 10)
+    rng = Xoshiro(8)
+    dual(x) = ForwardDiff.Dual{Nothing}(x,
+        ForwardDiff.Partials(ntuple(_ -> Float32(randn(rng)), Val(N))))
+    Ad = [complex(dual(real(z)), dual(imag(z))) for z in A]
+    @test eltype(Ad) === Complex{ForwardDiff.Dual{Nothing, Float32, N}}
+    value(z) = complex(ForwardDiff.value(real(z)), ForwardDiff.value(imag(z)))
+    finite(z) = all(isfinite, ForwardDiff.partials(real(z))) &&
+                all(isfinite, ForwardDiff.partials(imag(z))) && isfinite(value(z))
+    F, τ, info = ka_qr_on_device(Ad)
+    @test info == 0
+    @test all(finite, F) && all(finite, τ)
+    F_ref, τ_ref, info_ref = ka_qr_reference!(copy(Ad))
+    @test info_ref == 0
+    @test ka_qr_disagreement(value.(F), value.(τ), value.(F_ref), value.(τ_ref)) <=
+          16 * n * Float64(eps(Float32))
 end

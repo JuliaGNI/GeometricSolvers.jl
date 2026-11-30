@@ -49,7 +49,8 @@ end
     @test fieldnames(DenseLU) == (:factors, :ipiv, :rhs, :info, :scale_exponent)
     @test fieldnames(DeviceLU) == (:factors, :ipiv, :rhs, :info, :scale_exponent, :status)
     @test fieldnames(DenseQR) == (:factors, :τ, :work, :rhs, :info, :scale_exponent)
-    @test fieldnames(DeviceQR) == (:factors, :τ, :rhs, :info, :scale_exponent, :status)
+    @test fieldnames(DeviceQR) ==
+          (:factors, :τ, :tfactor, :rhs, :info, :scale_exponent, :status)
     @test fieldnames(DenseSVD) ==
           (:factors, :U, :S, :VT, :work, :rwork, :tmp, :rhs, :info, :rank, :scale_exponent)
     @test fieldnames(DeviceSVD) ==

@@ -9,6 +9,60 @@ so that a compat-only bump can be told apart from an interface change.
 
 ## [Unreleased] — targeting 0.1.1
 
+### New Features
+
+- **The device Householder QR of `QRFactorization` on an `AbstractGPUArray` is blocked, and a
+  factorisation of `n` columns launches `2⌈n/16⌉ − 1` kernels plus the status fill, where it
+  launched `2n − 1`.** This is the KernelAbstractions path `ka_qr!`, which Metal runs for every
+  element type because Metal has no vendor QR, and which `JLArray` and any device array without a
+  vendor method run. A workgroup factorises a panel of `KA_QR_BLOCK = 16` columns and builds the
+  triangular factor `T` of its compact WY form `I − V T Vᴴ`; a second kernel applies
+  `I − V Tᴴ Vᴴ` to the columns right of the panel, one column per workgroup. Before, each column
+  took one reflector kernel with a single work-item and one apply kernel. The reflector convention
+  (`H_k = I − τ_k v_k v_kᴴ`, real `τ`, implicit `v_k[k] = 1`, `R[k,k] = −phase·σ`), the stored
+  layout of `factors` and `τ` and the status `info` (the first zero diagonal entry of `R`) are
+  unchanged, so `ka_qr_backsolve!` and the conversion of a vendor `geqrf!` factor stay as they
+  are. The column reductions of the panel kernel and the workgroup reduction of
+  `ka_qr_qadj_kernel!` (the `Qᴴ` apply of the solve) use KernelAbstractions' `@groupreduce` in
+  place of a hand-written local-memory tree. `DeviceQR` has a new field `tfactor`, the `16 × 16`
+  device buffer of `T`, which `init_linear` allocates for a square and a rectangular matrix; its
+  type is the type parameter `A` of `factors`, so `DeviceQR{A, T, V, S}` keeps its four
+  parameters. The positional constructor takes it after `τ`:
+  `DeviceQR(factors, τ, tfactor, rhs, info, scale_exponent, status)`. `DeviceQR` is neither
+  exported nor public, so only code that builds one positionally must pass the buffer, and
+  `ka_qr!` raises a `DimensionMismatch` for a `tfactor` that is not `KA_QR_BLOCK × KA_QR_BLOCK`.
+  `scripts/hardware/ka_lu_large.jl` splits the KA QR factorisation into the panel kernel and the
+  trailing compact WY update in its `phase 1` and `phase 2` columns. The trailing kernel scales
+  each column right of the panel by `2^-e` before the update and the result back by `2^e`, so
+  that `w = Vᴴ c` and `y = Tᴴ w` stay below `floatmax` for a column of norm near it; a power of two
+  is exact unless an entry leaves the floating-point range. For an `IEEEFloat` or `Complex` of
+  one, a column whose largest real or imaginary part in rows `k₀:m` is below 1 is scaled up to a
+  largest part in [1, 2), a column whose largest part is within a headroom of `h` bits of
+  `floatmax` is scaled down to a largest part in `[2^t, 2^(t + 1))`, `t = exponent(floatmax) - h`,
+  and a column between the two is not scaled, so that an entry far smaller than the largest does
+  not leave the range and turn a nonzero pivot into a zero one. `h` is the smallest headroom with
+  which every partial sum of `w`, `y` and `V y` stays below `2^exponent(floatmax)` for a column of
+  `len` rows, `h = 4 + log2(KA_QR_BLOCK) + ⌈log2(len) / 2⌉` (11 for 17 to 64 rows): columns with
+  entries `2^900` and `2^-900` in `Float64`, and `2^100` with `2^-100` in `Float32` on Metal, give
+  `info = 0` and keep the small entry in `R`. Within the headroom the scale can still take an
+  entry out of the range: `2^127` with `2^-140` in `Float32`, and `2^124` with `2^-124` in
+  `Float32` on Metal (it flushes `2^-132`) report `info` as singular where the unblocked algorithm
+  does not (K178 in `KNOWN_ISSUES.md`). For a `ForwardDiff.Dual` (also in a `Complex`, and nested)
+  one `e` scales value and partials together: it comes from the largest magnitude of the value and
+  of each partial, and the column is only scaled down, to a largest component of about
+  `2^(exponent(floatmax) ÷ 2)`, and only so far that its largest value stays at least
+  `floatmin · 2^precision`, so that values far below the partials keep their significand bits. A
+  `Dual` matrix with partials of column norm near `floatmax` and values of order one gives a finite
+  factor in values and partials. A `Dual` matrix of values near `floatmin` and partials of order one
+  can give non-finite partials in some entries, and a `Dual` column of subnormal values, or with a
+  value at `floatmax` and partials near `floatmax`, can give less accurate values or non-finite
+  values where the unblocked kernel gave neither (K174 in `KNOWN_ISSUES.md`). Any other element
+  type, such as `BigFloat`, is not scaled. The panel kernel builds `T` in `tfactor` and holds
+  `144·sizeof(F) + 128·sizeof(real(F))` bytes of workgroup memory for the element type `F`, where
+  the unblocked kernels held at most `65·sizeof(F)`; for a large element type this exceeds the
+  device's limit, and `ka_qr!` fails at the launch: on Metal, by this count,
+  `Complex{ForwardDiff.Dual{Float32, N}}` with `N ≥ 19` (K175 in `KNOWN_ISSUES.md`).
+
 ### Measurement scripts
 
 - **`scripts/r2_throughput.jl` reports three more R2 `Newton()` rows.**
