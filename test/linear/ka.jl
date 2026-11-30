@@ -1251,8 +1251,8 @@ end
         backend = KAQRCountingBackend(KernelAbstractions.get_backend(A_dev))
         info = GeometricSolvers.ka_qr!(backend, A_dev, τ, Tw, status)
         @test info == 0
-        # one panel kernel per panel and one trailing update per panel but the last; the fill of
-        # the status buffer is the `+ 1`
+        # one panel kernel per panel and one trailing update per panel but the last, the fill of
+        # the status buffer not counted; with the fill the count is within the bound
         @test backend.launches[] == 2 * cld(n, b) - 1
         @test backend.launches[] + 1 <= 2 * cld(n, b) + 1
         # the factor of the counted launches is the factor of `ka_qr!`
@@ -1481,8 +1481,9 @@ end
 
 # The 17 × 17 identity with `2^(exponent(floatmax) ÷ 2)` in row 1 and `4 floatmin` on the diagonal
 # of column 17: the first panel changes only the signs of rows 1:16 of column 17, so `R[17, 17]` is
-# `-4 floatmin`. The trailing update scales a column down only above `2^(exponent(floatmax) ÷ 2)`,
-# so it keeps the small entry, directly and through `factorize!!`
+# `-4 floatmin`. The trailing update scales a column down only near `floatmax`, at or above
+# `2^(exponent(floatmax) - ka_qr_headroom(17) + 1)`, so it keeps the small entry, directly and
+# through `factorize!!`
 @testset "blocked Householder QR keeps a small pivot below a large trailing entry: $T" for T in ELTYPES
     R = real(T)
     small = 4 * floatmin(R)
@@ -1499,6 +1500,41 @@ end
     @test fac.info == 0
     @test isapprox(Array(fac.factors)[17, 17], -ldexp(small, -fac.scale_exponent);
         rtol = 8 * eps(R))
+    # `2^p` in row 1 and `2^-p` on the diagonal, `p` = 112 in `Float32` and 900 in `Float64`: a
+    # column whose largest entry is far above `2^(exponent(floatmax) ÷ 2)` and below the headroom
+    # is not scaled, so `2^-p` stays in the normal range and the factor agrees with the reference
+    p = R == Float32 ? 112 : 900
+    Ap = Matrix{T}(I, 17, 17)
+    Ap[1, 17] = ldexp(one(R), p)
+    Ap[17, 17] = ldexp(one(R), -p)
+    Fp, τp, infop = ka_qr_on_device(Ap)
+    Fp_ref, τp_ref, infop_ref = ka_qr_reference!(copy(Ap))
+    @test infop == infop_ref == 0
+    @test isapprox(Fp[17, 17], -ldexp(one(R), -p); rtol = 8 * eps(R))
+    @test ka_qr_disagreement(Fp, τp, Fp_ref, τp_ref) <= 16 * 17 * Float64(eps(R))
+end
+
+# The headroom of a trailing column of `len` rows is the smallest `h` with
+# `2^h ≥ 16 KA_QR_BLOCK √len`. An `IEEEFloat` column is scaled up to [1, 2) below 1, down to
+# [2^t, 2^(t + 1)), `t = exponent(floatmax) - h`, at or above `2^(t + 1)`, and not otherwise;
+# where `t < 0`, every column is scaled to [2^t, 2^(t + 1))
+@testset "blocked Householder QR headroom of a trailing column" begin
+    b = GeometricSolvers.KA_QR_BLOCK
+    headroom = GeometricSolvers.ka_qr_headroom
+    trailing_exponent = GeometricSolvers.ka_qr_trailing_exponent
+    lens = vcat(1:4096, [2^20 - 1, 2^20, 2^20 + 1, 10^9])
+    @test all(len -> 2.0^headroom(len) >= 16 * b * sqrt(len), lens)
+    @test all(len -> 2.0^(headroom(len) - 1) < 16 * b * sqrt(len), lens)
+    @test headroom(17) == 11 && headroom(64) == 11 && headroom(65) == 12
+    # `Float64`, 17 rows: `t = 1012`
+    @test trailing_exponent(Float64, 2.0^900, 2.0^900, 17) == 0
+    @test trailing_exponent(Float64, 2.0^1012, 2.0^1012, 17) == 0
+    @test trailing_exponent(Float64, 2.0^1015, 2.0^1015, 17) == 3
+    @test trailing_exponent(Float64, 2.0^-5, 2.0^-5, 17) == -5
+    @test trailing_exponent(Float64, 1.0, 1.0, 17) == 0
+    # `Float16`, `2^20` rows: `h = 18`, `t = -3`
+    @test trailing_exponent(Float16, Float16(2)^-5, Float16(2)^-5, 2^20) == -2
+    @test trailing_exponent(Float16, Float16(8), Float16(8), 2^20) == 6
 end
 
 # A `ForwardDiff.Dual` column of norm near `floatmax`: the trailing update scales its value and

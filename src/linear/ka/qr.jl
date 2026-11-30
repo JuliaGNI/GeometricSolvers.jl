@@ -154,28 +154,52 @@ end
     return a
 end
 
-# The exponent of the power of two that scales a trailing column of real type `R` whose components
-# have the largest magnitude `a` and whose values, `scale_value` of each entry, have the largest
-# magnitude `v`. An `IEEEFloat` column whose largest entry is below one is scaled up to it, and one
-# whose largest entry is above `2^(exponent(floatmax) ÷ 2)` is scaled down to it; a column between
-# the two is not scaled, so an entry far smaller than the largest does not leave the range. One
-# power of two scales the value and the partials of a `ForwardDiff.Dual` together, so a `Dual`
-# column is scaled only down, and only so far that its largest component is about
-# `2^(exponent(floatmax) ÷ 2)`: a component far smaller than the largest is then not raised out of
-# the range. The values bound it as well: `2^-e v ≥ floatmin · 2^precision`, so that the largest
-# value, and every value down to `2^-precision` times it, stays normal where the partials are far
-# larger than the values. A zero `v` has the exponent 0 here, and its bound,
-# `-exponent(floatmin) - precision`, is above every `e` in `Float32` and `Float64`. Any other type
-# that is no `IEEEFloat` is not scaled.
-@inline function ka_qr_trailing_exponent(::Type{R}, a, v) where {R <: Base.IEEEFloat}
+# The headroom `h` below `floatmax` of a trailing column of `len` rows: a column whose real and
+# imaginary parts are below `μ = 2^(exponent(floatmax) - h + 1)` keeps every partial sum of
+# `w = Vᴴ c`, `y = Tᴴ w` and `V y` below `2^exponent(floatmax)`. In exact arithmetic,
+# `‖v_l‖² = 2 / τ_l ≤ 2` with `τ_l ∈ [1, 2]` and `|c_i| ≤ √2 μ`, so a partial sum of `w_l` is
+# at most `‖v_l‖ ‖c‖ ≤ 2 √len μ`. `T[1:j-1, j] = -τ_j z`, with `z` the coefficients of
+# `H_1 ⋯ H_(j-1)` applied to `v_j` one reflector at a time, each at most
+# `τ_l ‖v_l‖ ‖v_j‖ ≤ 2 ‖v_j‖` as `τ_l ‖v_l‖ = 2 / ‖v_l‖ ≤ 2`; so `|T_lj| ≤ 2 τ_j ‖v_j‖ ≤ 4`,
+# and a partial sum of `y_j` is at most `nb · 4 · 2 √len μ = 8 nb √len μ`. `y` holds the
+# coefficients of `(I − V Tᴴ Vᴴ) c` taken one reflector at a time, so `|y_l| ≤ 2 ‖c‖`, and a
+# partial sum of `V y` is at most `nb · 2√2 √len μ`, below the bound on `y`. The largest,
+# `8 nb √len μ = 16 nb √len 2^(exponent(floatmax) - h)`, is at most `2^exponent(floatmax)`, about
+# half of `floatmax`, where `2^h ≥ 16 nb √len`; that factor 2 absorbs the rounding of the sums.
+# With `nb ≤ KA_QR_BLOCK ≤ 2^top_set_bit(KA_QR_BLOCK - 1)` and `len ≤ 2^top_set_bit(len - 1)`,
+# the smallest such `h` is `4 + top_set_bit(KA_QR_BLOCK - 1) + cld(top_set_bit(len - 1), 2)`:
+# `h = 10` for `5 ≤ len ≤ 16`, `h = 11` for `17 ≤ len ≤ 64`, and one more for each factor 4 of
+# `len`.
+@inline ka_qr_headroom(len::Int) = 4 + Base.top_set_bit(KA_QR_BLOCK - 1) +
+                                   cld(Base.top_set_bit(len - 1), 2)
+
+# The exponent of the power of two that scales a trailing column of real type `R` and `len` rows
+# whose components have the largest magnitude `a` and whose values, `scale_value` of each entry,
+# have the largest magnitude `v`. An `IEEEFloat` column whose largest entry is below one is scaled
+# up to a largest entry in [1, 2), and one whose largest entry is at or above `2^(t + 1)`,
+# `t = exponent(floatmax) - h` with `h` the headroom of `ka_qr_headroom(len)`, is scaled down to
+# a largest entry in [2^t, 2^(t + 1)); a column between the two is not scaled, so an entry far
+# smaller than the largest does not leave the range. Where `t < 0`, every column is scaled to a
+# largest entry in [2^t, 2^(t + 1)). One power of two scales the value and the partials of a
+# `ForwardDiff.Dual` together, so a `Dual` column is scaled only down, and only so far that its
+# largest component is about `2^(exponent(floatmax) ÷ 2)`: a component far smaller than the
+# largest is then not raised out of the range. The values bound it as well:
+# `2^-e v ≥ floatmin · 2^precision`, so that the largest value, and every value down to
+# `2^-precision` times it, stays normal where the partials are far larger than the values. A zero
+# `v` has the exponent 0 here, and its bound, `-exponent(floatmin) - precision`, is above every
+# `e` in `Float32` and `Float64`. Any other type that is no `IEEEFloat` is not scaled.
+@inline function ka_qr_trailing_exponent(
+        ::Type{R}, a, v, len::Int) where {R <: Base.IEEEFloat}
     e = ka_qr_column_exponent(a)
-    return e < 0 ? e : max(0, e - exponent(floatmax(R)) ÷ 2)
+    t = exponent(floatmax(R)) - ka_qr_headroom(len)
+    return max(e - t, min(e, 0))
 end
-@inline function ka_qr_trailing_exponent(::Type{<:ForwardDiff.Dual}, a::P, v::P) where {P}
+@inline function ka_qr_trailing_exponent(
+        ::Type{<:ForwardDiff.Dual}, a::P, v::P, len::Int) where {P}
     e = ka_qr_column_exponent(a) - exponent(floatmax(P)) ÷ 2
     return max(0, min(e, ka_qr_column_exponent(v) - exponent(floatmin(P)) - precision(P)))
 end
-@inline ka_qr_trailing_exponent(::Type, a, v) = 0
+@inline ka_qr_trailing_exponent(::Type, a, v, len::Int) = 0
 
 # Apply `I − V Tᴴ Vᴴ` of the panel `k₀:k₀+nb-1` to column `k₀ + nb + g - 1` of `A`, rows `k₀:m`,
 # with workgroup `g`: `w = Vᴴ c`, `y = Tᴴ w` and `c ← c − V y`. The column is taken as `2^-e c`
@@ -204,7 +228,7 @@ end
     end
     amax = @groupreduce(max, a, zero(P))
     vmax = @groupreduce(max, v, zero(P))
-    e = ka_qr_trailing_exponent(R, amax, vmax)
+    e = ka_qr_trailing_exponent(R, amax, vmax, m - k₀ + 1)
     i = k₀ + tid - 1
     @inbounds while i <= m
         A[i, jc] = ldexp2(A[i, jc], -e)
