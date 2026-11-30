@@ -68,9 +68,11 @@ so that a compat-only bump can be told apart from an interface change.
   on Metal for every element type but a real `Float32` (which MPS factorises), and on any device
   array without a vendor method for its element type. The factorisation is right-looking: a
   workgroup of 256 work-items factorises a panel of `KA_LU_BLOCK = 16` columns with partial
-  pivoting, exchanging each pivot row in every column of the matrix, and a second kernel, one
-  workgroup per column right of the panel, solves the unit lower triangular system of the panel
-  for the rows of `U` and updates the rows below them. Before, each column took one pivot kernel
+  pivoting, exchanging each pivot row in the columns of the panel, and a second kernel, one
+  workgroup per column outside the panel, applies the panel's row exchanges to its column and,
+  for a column right of the panel, solves the unit lower triangular system of the panel for the
+  rows of `U` and updates the rows below them; the last panel, after which no second kernel runs,
+  exchanges its rows in the columns left of it itself. Before, each column took one pivot kernel
   and one rank-1 update kernel. The pivot is the row of largest `|re| + |im|`, the first row on a
   tie, as before, and the pivot search uses KernelAbstractions' `@groupreduce` in place of a
   hand-written local-memory tree. A column whose pivot is zero is neither divided nor used in an
@@ -80,13 +82,16 @@ so that a compat-only bump can be told apart from an interface change.
   `NaN` below it ranks below every candidate that is no `NaN`. Before, the pivot of such a column
   depended on the work-item that read the `NaN`; the pivot row is in the column's range either way.
   `scripts/hardware/ka_lu_large.jl` splits the KA LU factorisation into the panel kernel and the
-  trailing solve and update in its `phase 1` and `phase 2` columns, and
-  `scripts/hardware/sync_cost.jl` counts `2⌈n/16⌉` launches for the KA factorisation. `ka_lu!`
+  trailing kernel in its `phase 1` and `phase 2` columns, the row exchanges outside the panel in
+  phase 2 but those of the last panel, and `scripts/hardware/sync_cost.jl` counts `2⌈n/16⌉` launches for the KA factorisation. `ka_lu!`
   raises a `DimensionMismatch` for a `factors` matrix that is not square, an `ipiv` whose length
   is not its size, or an empty `status`; before, it launched its kernels on such buffers, and a
   `5 × 3` matrix returned `info = 0` after reads and writes out of range, and a too-short `ipiv`
   ended the process with a bus error. `ka_lu!` is not exported, and `factorize!!` always passes
-  buffers of the right shape, so no public call changes.
+  buffers of the right shape, so no public call changes. The row exchanges outside the panel run
+  on the workgroups of the second kernel, not on the one workgroup of the panel kernel, which
+  took about a fifth of the factorisation time at `n = 4096` on Metal `Float32` when it exchanged
+  each pivot row in every column of the matrix (K179, closed).
 
 ### Measurement scripts
 

@@ -12,9 +12,9 @@
 # it, in the order of the pivots; for a column right of the panel it then solves `L₁₁ U₁₂ = A₁₂`
 # for the rows `k₀:k₁` with the unit lower triangle `L₁₁` of the panel, and updates the rows below
 # by `A₂₂ − L₂₁ U₁₂`. The last panel, after which no second kernel runs, exchanges its rows in the
-# columns left of it itself. A column whose pivot is zero is neither divided nor used in an update, as in the
-# LU of a `StaticMatrix`. A factorisation of `n` columns so launches `2⌈n / KA_LU_BLOCK⌉ − 1`
-# kernels besides the fill of the status buffer.
+# columns left of it itself. A column whose pivot is zero is neither divided nor used in an update,
+# as in the LU of a `StaticMatrix`. A factorisation of `n` columns so launches
+# `2⌈n / KA_LU_BLOCK⌉ − 1` kernels besides the fill of the status buffer.
 
 using KernelAbstractions: @groupreduce, @localmem, @synchronize
 
