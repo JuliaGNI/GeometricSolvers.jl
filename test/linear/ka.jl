@@ -1479,6 +1479,28 @@ end
     @test ka_qr_disagreement(F3, τ3, F3_ref, τ3_ref) <= 16 * n * Float64(eps(R))
 end
 
+# The 17 × 17 identity with `2^(exponent(floatmax) ÷ 2)` in row 1 and `4 floatmin` on the diagonal
+# of column 17: the first panel changes only the signs of rows 1:16 of column 17, so `R[17, 17]` is
+# `-4 floatmin`. The trailing update scales a column down only above `2^(exponent(floatmax) ÷ 2)`,
+# so it keeps the small entry, directly and through `factorize!!`
+@testset "blocked Householder QR keeps a small pivot below a large trailing entry: $T" for T in ELTYPES
+    R = real(T)
+    small = 4 * floatmin(R)
+    A = Matrix{T}(I, 17, 17)
+    A[1, 17] = ldexp(one(R), exponent(floatmax(R)) ÷ 2)
+    A[17, 17] = small
+    F, _, info = ka_qr_on_device(A)
+    @test info == 0
+    @test isapprox(F[17, 17], -small; rtol = 8 * eps(R))
+    m = QRFactorization()
+    x_dev = JLArray(zeros(T, 17))
+    fac = dense_factor(m, NonlinearProblem(x_dev, ka_noop), x_dev, nothing)
+    fac = factorize!!(fac, m, JLArray(A))
+    @test fac.info == 0
+    @test isapprox(Array(fac.factors)[17, 17], -ldexp(small, -fac.scale_exponent);
+        rtol = 8 * eps(R))
+end
+
 # A `ForwardDiff.Dual` column of norm near `floatmax`: the trailing update scales its value and
 # partials by one power of two, so the factor is finite in its values and partials
 @testset "blocked Householder QR of Dual columns of norm near floatmax: $R" for R in REAL_ELTYPES
