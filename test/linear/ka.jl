@@ -1764,7 +1764,7 @@ end
 end
 
 @testset "blocked LU factor on JLArray: $T, n = $n" for T in ELTYPES,
-    n in (1, 31, 32, 35, 65, 130)
+    n in (1, 15, 16, 19, 31, 32, 35, 65, 130)
 
     tol = 16 * n * Float64(eps(real(T)))
     # the first seed whose pivot candidates are apart by more than `tol` in the reference, so that
@@ -1789,7 +1789,7 @@ end
     R = real(T)
     W = ka_lu_wide(T)
     m_lu = LUFactorization()
-    @testset "n = $n" for n in (1, 31, 32, 35, 65, 130)
+    @testset "n = $n" for n in (1, 15, 16, 19, 31, 32, 35, 65, 130)
         A, κ = ka_lu_permuted(Xoshiro(0x5d + n + κ_t), T, n, κ_t)
         # a single column has κ∞ = 1
         @test n == 1 ? isapprox(κ, 1; rtol = 8 * eps(Float64)) : 0.99 * κ_t <= κ <= κ_t
