@@ -1799,10 +1799,10 @@ end
         backend = KALUCountingBackend(KernelAbstractions.get_backend(A_dev))
         info = GeometricSolvers.ka_lu!(backend, A_dev, ipiv, status)
         @test info == 0
-        # one panel kernel per panel, and one kernel per panel but the last that solves for the
-        # rows of `U` right of the panel and updates the rows below them; with the fill of the
-        # status buffer, which the count leaves out, that is `2⌈n/b⌉`, within the bound
-        # `2⌈n/b⌉ + 1`
+        # one panel kernel per panel, and one kernel per panel but the last that applies the
+        # panel's row exchanges to the columns left and right of it, solves for the rows of `U`
+        # right of the panel and updates the rows below them; with the fill of the status buffer,
+        # which the count leaves out, that is `2⌈n/b⌉`, within the bound `2⌈n/b⌉ + 1`
         @test backend.launches[] == 2 * cld(n, b) - 1
         # the factor of the counted launches is the factor of `ka_lu!`
         F, ipiv_h, _ = ka_lu_on_device(A)
@@ -1852,8 +1852,6 @@ end
     F, ipiv, info = ka_lu_on_device(A)
     @test info == 0
     @test ipiv == ipiv_ref
-    # the last column has one candidate row, its own
-    @test ipiv[n] == n
     err, ρ = ka_lu_backward_error(A, F, ipiv)
     @test err <= tol * ρ
 end

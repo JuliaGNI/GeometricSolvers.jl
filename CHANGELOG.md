@@ -81,10 +81,11 @@ so that a compat-only bump can be told apart from an interface change.
   first maximum, as the LU of a `StaticMatrix` does: a `NaN` on the diagonal is the pivot, and a
   `NaN` below it ranks below every candidate that is no `NaN`. Before, the pivot of such a column
   depended on the work-item that read the `NaN`; the pivot row is in the column's range either way.
-  `scripts/hardware/ka_lu_large.jl` splits the KA LU factorisation into the panel kernel and the
-  trailing kernel in its `phase 1` and `phase 2` columns, the row exchanges outside the panel in
-  phase 2 but those of the last panel, and `scripts/hardware/sync_cost.jl` counts `2⌈n/16⌉`
-  launches for the KA factorisation. `ka_lu!` raises a `DimensionMismatch` for a `factors` matrix
+  `scripts/hardware/ka_lu_large.jl` splits the KA LU factorisation into the panel kernel, in its
+  `phase 1` column, and the trailing kernel, in its `phase 2` column. The row exchanges outside the
+  panel are in phase 2, except those of the last panel, which the panel kernel makes, so they are in
+  phase 1. `scripts/hardware/sync_cost.jl` counts `2⌈n/16⌉` launches for the KA factorisation.
+  `ka_lu!` raises a `DimensionMismatch` for a `factors` matrix
   that is not square, an `ipiv` whose length is not its size, or an empty `status`; before, it
   launched its kernels on such buffers, and a `5 × 3` matrix returned `info = 0` after reads and
   writes out of range, and a too-short `ipiv` ended the process with a bus error. `ka_lu!` is not

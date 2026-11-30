@@ -22,9 +22,10 @@
 #
 # Columns: `factorize` and `solve` are the median and the minimum wall time in ms of one call,
 # each followed by a device synchronisation. `phase 1` and `phase 2` split the KA factorisation:
-# for LU the panel kernel against the row exchanges in the columns left and right of the panel and
-# the triangular solve and update of the columns right of it, for QR the panel kernel against the
-# compact WY update of the columns right of the panel.
+# for LU the panel kernel against the row exchanges in the columns left and right of the panel,
+# but those of the last panel, which its panel kernel makes, and the triangular solve and update of
+# the columns right of it, for QR the panel kernel against the compact WY update of the columns
+# right of the panel.
 # Each phase is the sum of its kernel's time over the launches of one factorisation, the
 # `⌈n / KA_LU_BLOCK⌉` panels of LU or the `⌈n / KA_QR_BLOCK⌉` panels of QR, each launch followed
 # by a synchronisation, as the median over `reps` factorisations. The note says when the two
