@@ -5,13 +5,13 @@
 #
 # The factorisation is blocked and right-looking: the columns are taken in panels of `KA_LU_BLOCK`
 # columns, the last panel holding the remainder. One workgroup factorises a panel `k₀:k₁` column by
-# column: the pivot of column `c` is the row of largest `|re| + |im|` in rows `c:n`, the lower row
+# column: the pivot of column `c` is the row of largest `|re| + |im|` in rows `c:n`, the first row
 # on a tie; it is exchanged with row `c` in every column of the matrix; the entries below the pivot
 # are divided by it, and the columns of the panel right of `c` are updated. A second kernel takes
 # each column right of the panel with one workgroup: it solves `L₁₁ U₁₂ = A₁₂` for the rows
 # `k₀:k₁` with the unit lower triangle `L₁₁` of the panel, and updates the rows below by
 # `A₂₂ − L₂₁ U₁₂`. A column whose pivot is zero is neither divided nor used in an update, as in the
-# unblocked elimination. A factorisation of `n` columns so launches `2⌈n / KA_LU_BLOCK⌉ − 1`
+# LU of a `StaticMatrix`. A factorisation of `n` columns so launches `2⌈n / KA_LU_BLOCK⌉ − 1`
 # kernels besides the fill of the status buffer.
 
 using KernelAbstractions: @groupreduce, @localmem, @synchronize
@@ -26,16 +26,16 @@ const KA_LU_PANEL_WORKGROUP = 256
 
 # The pivot measure `|re| + |im|` of an entry, the value of it for a `ForwardDiff.Dual`, which is
 # what a comparison of two `Dual`s compares. The measure of an entry with a `NaN` gives the pivot
-# of the first maximum, which the unblocked search finds: in the diagonal row `c` it is `Inf`, so
-# that the `NaN` there is the pivot, also against an `Inf` below it, which loses the tie to the
-# lower row; in a row below `c` it is `-1/2`, under every candidate that is no `NaN` and above the
-# empty candidate.
+# of the first maximum, which the search of the LU of a `StaticMatrix` finds: in the diagonal row
+# `c` it is `Inf`, so that the `NaN` there is the pivot, also against an `Inf` below it, which
+# loses the tie to the first row; in a row below `c` it is `-1/2`, under every candidate that is
+# no `NaN` and above the empty candidate.
 @inline function ka_lu_pivot_measure(a, diagonal::Bool)
     m = scale_value(abs1(a))
     return isnan(m) ? (diagonal ? oftype(m, Inf) : -oftype(m, 1) / 2) : m
 end
 
-# The larger of two pivot candidates `(measure, row)`, the lower row on a tie: a total order on
+# The larger of two pivot candidates `(measure, row)`, the first row on a tie: a total order on
 # candidates of measures that are no `NaN`, with `(-1, typemax(Int32))` below every candidate.
 @inline function ka_lu_pivot_max(x, y)
     return y[1] > x[1] || (y[1] == x[1] && y[2] < x[2]) ? y : x

@@ -26,10 +26,10 @@
 # panel, for QR the panel kernel against the compact WY update of the columns right of the panel.
 # Each phase is the sum of its kernel's time over the launches of one factorisation, the
 # `⌈n / KA_LU_BLOCK⌉` panels of LU or the `⌈n / KA_QR_BLOCK⌉` panels of QR, each launch followed
-# by a synchronisation, as the median over
-# `reps` factorisations. The note says when the two phases do not sum to within 10 % of the
-# measured `factorize` median, which a synchronisation per launch can cause. `residual` is
-# `‖A x - b‖∞ / (‖A‖∞ ‖x‖∞)` of the last solve, computed on the host in `Float64`.
+# by a synchronisation, as the median over `reps` factorisations. The note says when the two
+# phases do not sum to within 10 % of the measured `factorize` median, which a synchronisation per
+# launch can cause. `residual` is `‖A x - b‖∞ / (‖A‖∞ ‖x‖∞)` of the last solve, computed on the
+# host in `Float64`.
 
 using GeometricSolvers
 using GeometricSolvers: DeviceLU, DeviceQR, LUFactorization, NonlinearProblem,

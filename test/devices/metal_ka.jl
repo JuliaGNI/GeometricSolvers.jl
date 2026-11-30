@@ -212,7 +212,7 @@ if Metal.functional() && !on_virtual_gpu()
         @test all(j -> ipiv_nan[j] in j:n, 1:n)
         @test !all(isfinite, Array(fac_nan.factors))
 
-        # a tie in column 33 between rows 96 and 98, which two work-items hold: the lower row
+        # a tie in column 33 between rows 96 and 98, which two work-items hold: the first row
         if n == 130
             A_t = Matrix{T}(I, n, n) .* T(0.5)
             A_t[96, 33] = T(4)

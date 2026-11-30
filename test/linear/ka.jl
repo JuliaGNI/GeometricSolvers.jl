@@ -1741,7 +1741,7 @@ end
         info = GeometricSolvers.ka_lu!(backend, A_dev, ipiv, status)
         @test info == 0
         # one panel kernel per panel, and one kernel per panel but the last that solves for the
-        # rows of `U` right of the panel and updates the columns below them; the fill of the
+        # rows of `U` right of the panel and updates the rows below them; the fill of the
         # status buffer is the `+ 1`, within the bound `2⌈n/b⌉ + 1`
         @test backend.launches[] == 2 * cld(n, b) - 1
         # the factor of the counted launches is the factor of `ka_lu!`
@@ -1853,7 +1853,7 @@ end
     end
 end
 
-@testset "blocked LU pivot ties pick the lower row: $T" for T in ELTYPES
+@testset "blocked LU pivot ties pick the first row: $T" for T in ELTYPES
     n = 300
     @test GeometricSolvers.KA_LU_PANEL_WORKGROUP == 256
     # a tie between rows `r₁ < r₂` of column `c`, where the work-item `(i - c) mod 256 + 1` of the
