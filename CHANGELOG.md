@@ -92,8 +92,8 @@ so that a compat-only bump can be told apart from an interface change.
   `Options` of one solve, so a caller can run a single call with another `max_iterations` or
   tolerance without rebuilding the solver.** The keyword replaces the `Options` that `init`
   stored for that call only; a call without it uses the solver's own `options`, as before. An
-  `options` that is not `Options{real(eltype(x))}` raises an `ArgumentError` before the call
-  writes to `solver` or `x`. The keyword reaches every `NonlinearSolver` route: a
+  `options` of type `Options{R}` with `R` other than `real(eltype(x))` raises an `ArgumentError`
+  before the call writes to `solver` or `x`. The keyword reaches every `NonlinearSolver` route: a
   `NonlinearProblem`, a `LeastSquaresProblem`, a `StationarityProblem`, and `BlockEliminated` and
   `Deflated` of a `StationarityProblem`. A warm call with the keyword allocates nothing (0 bytes
   measured for a `Fallback` of two `Anderson` methods on an `R^3` `Vector{Float64}`). The

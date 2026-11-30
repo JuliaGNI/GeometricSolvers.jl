@@ -495,8 +495,8 @@ reallocating. The keyword `options` takes the [`Options`](@ref) of this solve in
 `options` that [`init`](@ref) stored, such as another `max_iterations` or tolerance for one call;
 the solver keeps its own `options` for the calls without the keyword. An `x` whose element type or
 length differs from the iterate of `init` raises an `ArgumentError`, and so do an `x` of another
-type, a `p` of another type than those of `init`, an `options` that is not an
-`Options{real(eltype(x))}`, and any `ForwardDiff.Dual` in `x` or `p`. A refused call
+type, a `p` of another type than those of `init`, an `options` of type `Options{R}` with `R` other
+than `real(eltype(x))`, and any `ForwardDiff.Dual` in `x` or `p`. A refused call
 changes neither `solver` nor `x`, except a datum `b` that the solve of a `StationarityProblem`
 refuses after `refactorize = true` has dropped the factor.
 
