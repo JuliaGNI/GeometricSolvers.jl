@@ -1766,9 +1766,10 @@ end
 end
 
 # The sizes of the blocked LU with the block size `b = KA_LU_BLOCK = 16`: one column; a partial
-# panel, one full panel, and a full panel and a partial one (`b - 1`, `b`, `b + 3`); the same at
-# two panels (`2b - 1`, `2b`, `2b + 3`); and several panels.
-const KA_LU_SIZES = (1, 15, 16, 19, 31, 32, 35, 130)
+# panel, one full panel, a full panel and a last panel of one column, and a full panel and a
+# partial one (`b - 1`, `b`, `b + 1`, `b + 3`); the same at two panels (`2b - 1`, `2b`, `2b + 1`,
+# `2b + 3`); and several panels.
+const KA_LU_SIZES = (1, 15, 16, 17, 19, 31, 32, 33, 35, 130)
 
 # The device buffers of `ka_lu!` for `n` columns: the pivot rows and the status.
 ka_lu_buffers(n::Int) = JLArray(zeros(Int32, n)), JLArray(zeros(Int32, 1))
@@ -1836,7 +1837,7 @@ end
 end
 
 @testset "blocked LU factor on JLArray: $T, n = $n" for T in ELTYPES,
-    n in (1, 15, 16, 19, 31, 32, 35, 65, 130)
+    n in (1, 15, 16, 17, 19, 31, 32, 33, 35, 65, 130)
 
     tol = 16 * n * Float64(eps(real(T)))
     # the first seed whose pivot candidates are apart by more than `tol` in the reference, so that
@@ -1851,6 +1852,8 @@ end
     F, ipiv, info = ka_lu_on_device(A)
     @test info == 0
     @test ipiv == ipiv_ref
+    # the last column has one candidate row, its own
+    @test ipiv[n] == n
     err, ρ = ka_lu_backward_error(A, F, ipiv)
     @test err <= tol * ρ
 end
@@ -1861,7 +1864,7 @@ end
     R = real(T)
     W = ka_lu_wide(T)
     m_lu = LUFactorization()
-    @testset "n = $n" for n in (1, 15, 16, 19, 31, 32, 35, 65, 130)
+    @testset "n = $n" for n in (1, 15, 16, 17, 19, 31, 32, 33, 35, 65, 130)
         A, κ = ka_lu_permuted(Xoshiro(0x5d + n + κ_t), T, n, κ_t)
         # a single column has κ∞ = 1
         @test n == 1 ? isapprox(κ, 1; rtol = 8 * eps(Float64)) : 0.99 * κ_t <= κ <= κ_t
