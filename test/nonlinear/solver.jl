@@ -558,6 +558,24 @@ end
     end
 end
 
+# a zero residual at `(√2, ∛3)` that Gauss–Newton does not reach in one step from `(1, 1)`
+lsq_residual!(r, x, p) = (r .= (x[1]^2 - 2, x[2]^3 - 3, x[1] * x[2] - sqrt(2) * cbrt(3)); r)
+
+@testset "solve! takes the options of one call on a least-squares problem" begin
+    solver = init(LeastSquaresProblem(lsq_residual!, 3), ones(2), GaussNewton(), nothing;
+        max_iterations = 1)
+    @test solve!(solver, ones(2), nothing)[2].code == MAXITERS
+    x, st = solve!(solver, ones(2), nothing; options = Options(Float64; max_iterations = 50))
+    @test st.code == SUCCESS
+    @test norm(x .- [sqrt(2), cbrt(3)]) <= 1e-8
+    @test solve!(solver, ones(2), nothing)[2].code == MAXITERS
+    @test solver.options.max_iterations == 1
+    x₀ = ones(2)
+    @test_throws r"^ArgumentError: options are Options\{Float32\}" solve!(
+        solver, x₀, nothing; options = Options(Float32))
+    @test x₀ == ones(2)
+end
+
 @testset "needs_jacobian: a method of `false` evaluates no Jacobian" begin
     p = [0.7, 0.9, 0.5]
     prob = NonlinearProblem(pco_residual!, pco_no_jacobian!)

@@ -95,8 +95,10 @@ so that a compat-only bump can be told apart from an interface change.
   `options` of type `Options{R}` with `R` other than `real(eltype(x))` raises an `ArgumentError`
   before the call writes to `solver` or `x`. The keyword reaches every `NonlinearSolver` route: a
   `NonlinearProblem`, a `LeastSquaresProblem`, a `StationarityProblem`, and `BlockEliminated` and
-  `Deflated` of a `StationarityProblem`. A warm call with the keyword allocates nothing (0 bytes
-  measured for a `Fallback` of two `Anderson` methods on an `R^3` `Vector{Float64}`). The
+  `Deflated` of a `StationarityProblem`. The keyword adds no allocation to a warm call: a warm call
+  with it allocates what the same call without it allocates, which is nothing for a `Fallback`
+  of two `Anderson` methods on an `R^3` `Vector{Float64}` (0 bytes measured), while the
+  stationarity routes allocate with or without it. The
   `solve!` of `ReparametrizedSolver` does not take it. Before, a caller that wanted per-call
   options had to call `solve!!(solver.state, solver.prob, x, solver.method, p, options)` on
   undocumented fields. No call without the keyword changes.
