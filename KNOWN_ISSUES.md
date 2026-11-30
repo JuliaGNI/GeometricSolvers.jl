@@ -522,7 +522,7 @@
   of a `LeastSquaresProblem` with `QRFactorization(Float32)` and a `Float64` iterate calls this
   `backsolve!` on the `m × n` factor with the length-`m` right-hand side
   (`src/linear/mixed.jl:19`). The same-type solve goes to the own-kernel `backsolve_shifted!`
-  (`src/linear/ka/qr.jl:370`), which throws no error but, for complex `T`, gives a wrong
+  (`src/linear/ka/qr.jl:394`), which throws no error but, for complex `T`, gives a wrong
   solution: the cuSOLVER `geqrf!` factor has the LAPACK `τ` (H = I − τ v vᴴ), and the own
   `qadj` kernel applies I − τ v vᴴ as Hᴴ, which holds for the LAPACK factor only with
   `conj.(τ)`. A host `LAPACK.geqrf!` factor solved with `ka_qr_backsolve!` on a `JLArray` fails
@@ -908,7 +908,7 @@
 
 ### K120 · The own KA QR solve does not check the length of the vector against the rows of the factor
 
-- **location:** `src/linear/ka/qr.jl:350-363` (`ka_qr_backsolve!`), `:370-380`
+- **location:** `src/linear/ka/qr.jl:374-387` (`ka_qr_backsolve!`), `:394-404`
   (`backsolve_shifted!` of `DeviceQR`)
 - **evidence:** `ka_qr_backsolve!` takes `m, n = size(A)` and its kernels write `d[1:m]` by index
   under `@inbounds`, whatever the length of `d`. A square `DeviceQR` of `[4 0; 0 9]` with
@@ -1570,8 +1570,8 @@
 
 ### K174 · For some `ForwardDiff.Dual` matrices with values or partials near the ends of the floating-point range, the blocked QR factor has more non-finite entries or less accurate values than the unblocked factor
 
-- **location:** `src/linear/ka/qr.jl:186` (`ka_qr_trailing_kernel!`, the compact WY update of
-  the columns right of a panel), `src/linear/ka/qr.jl:174-177` (`ka_qr_trailing_exponent` of a
+- **location:** `src/linear/ka/qr.jl:210` (`ka_qr_trailing_kernel!`, the compact WY update of
+  the columns right of a panel), `src/linear/ka/qr.jl:197-201` (`ka_qr_trailing_exponent` of a
   `Dual`, the scale of a trailing column), and `src/linear/dense.jl:204` (`load_factors!`, with
   `matrix_exponent` at `src/linear/factors.jl:838`) on the path of `factorize!!`
 - **evidence:** four cases, each with `ka_qr!` on a `JLArray` (Julia 1.13.4); "base" is the
@@ -1648,33 +1648,41 @@
   the found-late findings of verify round 5 are the second and the third case; the fourth case
   is CodeRabbit's review of pull request #158, 2026-11-29, reproduced 2026-11-30
 
-### K178 · A trailing QR column whose largest entry is above `2^(exponent(floatmax) ÷ 2)` loses the entries that its scale takes below the floating-point range, where the unblocked kernel keeps them
+### K178 · A trailing QR column whose largest entry is within the headroom of `floatmax` loses the entries that its scale takes below the floating-point range, where the unblocked kernel keeps them
 
-- **location:** `src/linear/ka/qr.jl:170-173` (`ka_qr_trailing_exponent` of an `IEEEFloat`) and
-  `src/linear/ka/qr.jl:186` (`ka_qr_trailing_kernel!`, which scales the column by `2^-e` and back)
+- **location:** `src/linear/ka/qr.jl:191` (`ka_qr_trailing_exponent` of an `IEEEFloat`),
+  `src/linear/ka/qr.jl:173` (`ka_qr_headroom`) and `src/linear/ka/qr.jl:210`
+  (`ka_qr_trailing_kernel!`, which scales the column by `2^-e` and back)
 - **evidence:** the `17 × 17` identity with `A[1, 17] = big` and `A[17, 17] = small`, through
-  `factorize!!` of `QRFactorization()` (`scale_exponent = 0`) and through `ka_qr!` (Julia
-  1.13.4). The first panel changes only the signs of rows 1:16 of column 17, so `R[17, 17]` is
-  `-small`. The trailing kernel scales column 17 down by `2^(exponent(big) - exponent(floatmax) ÷ 2)`
-  and so takes `small` below the subnormals, or into them:
+  `ka_qr!` (Julia 1.13.4). The first panel changes only the signs of rows 1:16 of column 17, so
+  `R[17, 17]` is `-small`. A trailing column of 17 rows has the headroom `h = 11`, so the trailing
+  kernel scales it down only where `big ≥ 2^(exponent(floatmax) - 10)`, `2^117` in `Float32` and
+  `2^1013` in `Float64`, by `2^e` with `e = exponent(big) - exponent(floatmax) + 11`; below that
+  `small` keeps its value. "reference" is `ka_qr_reference!` (`test/helpers/ka_qr.jl`), the
+  unblocked algorithm on the host:
 
-  | array, `T`, `big`, `small` | `info`, base | `info`, blocked | `R[17, 17]`, blocked |
+  | array, `T`, `big`, `small` | `info`, reference | `info`, blocked | `R[17, 17]`, blocked |
   |:--|--:|--:|--:|
-  | `JLArray`, `Float64`, `2^900`, `2^-900` | 0 | 17 | 0 |
-  | `MtlArray`, `Float32`, `2^100`, `2^-100` | not measured | 17 | 0 |
-  | `JLArray`, `Float32`, `2^100`, `2^-100` | 0 | 0 | `-2^-100` |
+  | `JLArray`, `Float64`, `2^900`, `2^-900` | 0 | 0 | `-2^-900` |
+  | `JLArray`, `Float64`, `2^1020`, `2^-1020` | 0 | 0 | `-2^-1020` |
+  | `JLArray`, `Float64`, `2^1023`, `2^-1070` | 0 | 17 | 0 |
+  | `JLArray`, `Float32`, `2^124`, `2^-124` | 0 | 0 | `-2^-124` |
+  | `JLArray`, `Float32`, `2^127`, `2^-140` | 0 | 17 | 0 |
+  | `MtlArray`, `Float32`, `2^100`, `2^-100` | 0 | 0 | `-2^-100` |
+  | `MtlArray`, `Float32`, `2^120`, `2^-120` | 0 | 0 | `-2^-120` |
+  | `MtlArray`, `Float32`, `2^124`, `2^-124` | 0 | 17 | 0 |
 
-  "base" is the unblocked kernel of `98a33ac`. On the host `2^-137` is a subnormal that keeps the
-  power of two; the Apple GPU flushes it to zero, the class of K142 and K173. A column whose
-  largest entry is at most `2^(exponent(floatmax) ÷ 2)` is not scaled down, so `small` stays in
-  range there: `2^63` and `4 floatmin(Float32)`, and `2^511` and `4 floatmin(Float64)`, give
-  `info = 0` and `R[17, 17] = -small` on the host and, in `Float32` and `ComplexF32`, on Metal
-  (Apple M4 Max, Metal.jl 1.12.1). Above that, with `e = exponent(big) - exponent(floatmax) ÷ 2`,
-  an entry below `2^e` times the smallest subnormal becomes zero, and on a device that flushes
-  subnormals an entry below `2^e floatmin`.
+  The `MtlArray` rows hold for `ComplexF32` too, and `factorize!!` of `QRFactorization()` on an
+  `MtlArray` (`scale_exponent = 0`) gives the same `info` at `2^100` and `2^124` (Apple M4 Max,
+  Metal.jl 1.12.1). On the host an entry below `2^e` times the smallest subnormal becomes zero:
+  `2^-140` scaled by `2^-11` is below `2^-149`. The Apple GPU flushes subnormals to zero, the class
+  of K142 and K173, so there an entry below `2^e floatmin` becomes zero: `2^-124` scaled by `2^-8`
+  is `2^-132`. No headroom removes either loss: the scale down is what keeps `w = Vᴴ c` and
+  `y = Tᴴ w` finite for a column near `floatmax`.
 - **kind:** defect
 - **found:** 2026-11-30, the review of pull request #158 (DK-QR, part DK of the extension plan),
-  for the uncapped scale of the head `1ddc98b`; this entry records what the cap leaves
+  for the uncapped scale of the head `1ddc98b`; this entry records what the headroom of the
+  trailing scale leaves
 
 ### K175 · For a large element type, the panel kernel of the blocked QR needs more workgroup memory than the device allows, where the unblocked kernels fit
 

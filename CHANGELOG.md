@@ -37,13 +37,17 @@ so that a compat-only bump can be told apart from an interface change.
   that `w = Vᴴ c` and `y = Tᴴ w` stay below `floatmax` for a column of norm near it; a power of two
   is exact unless an entry leaves the floating-point range. For an `IEEEFloat` or `Complex` of
   one, a column whose largest real or imaginary part in rows `k₀:m` is below 1 is scaled up to a
-  largest part in [1, 2), a column whose largest part is above `2^(exponent(floatmax) ÷ 2)` is
-  scaled down to about that power, and a column between the two is not scaled, so that an entry
-  far smaller than the largest does not leave the range and turn a nonzero pivot into a zero one.
-  Above that power the scale can still take an entry out of the range: a column with entries
-  `2^900` and `2^-900` in `Float64` reports `info` as singular where the unblocked kernel does
-  not, and so does `2^100` with `2^-100` in `Float32` on Metal, which flushes the subnormal
-  `2^-137` (K178 in `KNOWN_ISSUES.md`). For a `ForwardDiff.Dual` (also in a `Complex`, and nested)
+  largest part in [1, 2), a column whose largest part is within a headroom of `h` bits of
+  `floatmax` is scaled down to a largest part in `[2^t, 2^(t + 1))`, `t = exponent(floatmax) - h`,
+  and a column between the two is not scaled, so that an entry far smaller than the largest does
+  not leave the range and turn a nonzero pivot into a zero one. `h` is the smallest headroom with
+  which every partial sum of `w`, `y` and `V y` stays below `2^exponent(floatmax)` for a column of
+  `len` rows, `h = 4 + log2(KA_QR_BLOCK) + ⌈log2(len) / 2⌉` (11 for 17 to 64 rows): columns with
+  entries `2^900` and `2^-900` in `Float64`, and `2^100` with `2^-100` in `Float32` on Metal, give
+  `info = 0` and keep the small entry in `R`. Within the headroom the scale can still take an
+  entry out of the range: `2^127` with `2^-140` in `Float32`, and `2^124` with `2^-124` in
+  `Float32` on Metal (it flushes `2^-132`) report `info` as singular where the unblocked algorithm
+  does not (K178 in `KNOWN_ISSUES.md`). For a `ForwardDiff.Dual` (also in a `Complex`, and nested)
   one `e` scales value and partials together: it comes from the largest magnitude of the value and
   of each partial, and the column is only scaled down, to a largest component of about
   `2^(exponent(floatmax) ÷ 2)`, and only so far that its largest value stays at least
