@@ -1724,3 +1724,18 @@
   `Float64` and `ComplexF32`, and `test/quality/jet.jl` passes.
 - **kind:** upstream
 - **found:** 2026-11-30, the round-1 critic of DK-LU (part DK of the extension plan)
+
+### K179 · The panel kernel of the blocked LU exchanges each pivot row in every column of the matrix with its one workgroup, which takes about a fifth of the factorisation time at `n = 4096` on Metal
+
+- **location:** `src/linear/ka/lu.jl:66-72` (`ka_lu_panel_kernel!`, the row exchange)
+- **evidence:** the panel kernel runs one workgroup of `KA_LU_PANEL_WORKGROUP = 256` work-items,
+  and for each of the `n` pivots it exchanges rows `c` and `p` in all `n` columns, so the
+  exchanges in the columns outside the panel, `O(n²)` entries in all, run on one workgroup while
+  the rest of the device waits. The trailing kernel then reads `L₂₁` once per column. In one run
+  of the PR review of #159 under load (Apple M4 Max, Metal.jl 1.12.1, Julia 1.13.4, `Float32`),
+  the off-panel exchanges took about 56 ms of 267 ms at `n = 4096`. The blocked LU takes
+  264.829 ms there against 70.183 ms for MPS, 3.77×, above the design's target of 3×. Two ways
+  out, not measured: the trailing kernel, which owns column `jc`, applies the panel's exchanges to
+  it (LAPACK `laswp` per column), or extra workgroups exchange the columns left of the panel.
+- **kind:** defect
+- **found:** 2026-11-30, the review of #159 (DK-LU); kept as a follow-up part by the user
