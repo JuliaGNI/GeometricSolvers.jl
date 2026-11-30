@@ -52,7 +52,7 @@ fixed weights of the members kept sum to zero. The step is `STALLED` when every 
 The tuple form takes the weight rule as its second positional argument: a `weights` keyword
 after a tuple makes the tuple a single member.
 """
-struct Additive{M <: Tuple, W <: WeightRule}
+struct Additive{M <: Tuple, W <: WeightRule} <: NonlinearMethod
     members::M
     weights::W
     # `adapt` rebuilds an `Additive` through this constructor, and a device kernel cannot format a

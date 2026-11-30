@@ -12,7 +12,7 @@ for the remainder of the solve once
 Calling `step!!` on a state that has not been initialised by `start!!`
 (`!isfinite(state.fnorm₀)`) fails closed with `NONFINITE` and a zero step norm.
 """
-struct Switch{M, N, R <: Real}
+struct Switch{M, N, R <: Real} <: NonlinearMethod
     first::M
     second::N
     threshold::R

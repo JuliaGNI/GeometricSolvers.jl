@@ -122,7 +122,7 @@ block factors are dense. Only a RASPEN product reads the global Jacobian, so on 
 or a `Picard` outer with a line search — raises an `ArgumentError` at `init_state`: the ForwardDiff
 Jacobian of the global residual writes a dense Jacobian only.
 """
-struct RAS{P, R <: Real, B <: Union{Nothing, Real}}
+struct RAS{P, R <: Real, B <: Union{Nothing, Real}} <: NonlinearMethod
     partition::P
     max_iterations::Int
     rtol::R

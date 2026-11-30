@@ -45,7 +45,7 @@ The [`solve!!`](@ref) status of a `LeftPreconditioned` solve is the one of the l
 that residual. `init_state` raises the `ArgumentError` of an inner [`RAS`](@ref) for a problem
 without block residuals.
 """
-struct LeftPreconditioned{O, I}
+struct LeftPreconditioned{O, I} <: NonlinearMethod
     outer::O
     inner::I
 end

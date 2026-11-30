@@ -153,6 +153,14 @@ so that a compat-only bump can be told apart from an interface change.
     cost of a wait, the missed wait was about 0.15 ms per step on an Apple M4 Max.
   - **Not fixed:** the launches, the bare `synchronize` calls and the waits on Metal and CUDA
     come from a reading of the source (K92).
+- **`NonlinearMethod` is a new exported abstract type, the supertype of every nonlinear method.**
+  `Newton` (and so `GaussNewton()` and `QuasiNewton(m)`), `Picard`, `Additive`, `Anderson`,
+  `Broyden`, `Continuation`, `Fallback`, `Multiplicative`, `LeftPreconditioned`, `RAS`, `Repeat`
+  and `Switch` subtype it, so another package can write one method that dispatches on any method
+  of this package instead of a `Union` that goes stale when a method is added. The problem
+  transforms `Deflated`, `BlockEliminated`, `VariableProjection` and `Reparametrized`, and
+  `PerSystem`, are not methods and do not subtype it. The type has no field and no method of its
+  own, and no signature names it: `init` and `solve` take the method untyped, so no call changes.
 
 ### Bug Fixes
 
