@@ -61,14 +61,14 @@ so that a compat-only bump can be told apart from an interface change.
   pivoting, exchanging each pivot row in every column of the matrix, and a second kernel, one
   workgroup per column right of the panel, solves the unit lower triangular system of the panel
   for the rows of `U` and updates the rows below them. Before, each column took one pivot kernel
-  and one rank-1 update kernel. The pivot is the row of largest `|re| + |im|`, the lower row on a
+  and one rank-1 update kernel. The pivot is the row of largest `|re| + |im|`, the first row on a
   tie, as before, and the pivot search uses KernelAbstractions' `@groupreduce` in place of a
   hand-written local-memory tree. A column whose pivot is zero is neither divided nor used in an
   update, and `info` is the first zero pivot, as before; the layout of `factors` and `ipiv` is
   unchanged, so `ka_lu_backsolve!` is unchanged. A column with a `NaN` takes the pivot of the
   first maximum, as the LU of a `StaticMatrix` does: a `NaN` on the diagonal is the pivot, and a
-  `NaN` below it ranks below every other candidate. Before, the pivot of such a column depended
-  on the work-item that read the `NaN`; the pivot row is in the column's range either way.
+  `NaN` below it ranks below every candidate that is no `NaN`. Before, the pivot of such a column
+  depended on the work-item that read the `NaN`; the pivot row is in the column's range either way.
   `scripts/hardware/ka_lu_large.jl` splits the KA LU factorisation into the panel kernel and the
   trailing solve and update in its `phase 1` and `phase 2` columns, and
   `scripts/hardware/sync_cost.jl` counts `2⌈n/16⌉` launches for the KA factorisation.
