@@ -76,8 +76,10 @@ function ka_solve!(d, fac, r)
     return d
 end
 
-# The two phases of `ka_lu!`: the panel kernel of each panel and the triangular solve and update of
-# the columns right of it. The launches are those of `ka_lu!`.
+# The two phases of `ka_lu!`: the panel kernel of each panel, and the trailing kernel, which
+# applies the panel's row exchanges to the columns left and right of the panel and solves for and
+# updates the columns right of it. The row exchanges outside the panel are in phase 2, except
+# those of the last panel in the columns left of it. The launches are those of `ka_lu!`.
 function ka_phases!(fac::DeviceLU, J)
     A, ipiv, status = fac.factors, fac.ipiv, fac.status
     n = size(A, 1)
@@ -101,7 +103,7 @@ function ka_phases!(fac::DeviceLU, J)
         nt = n - k₀ - nb + 1
         if nt > 0
             t0 = time_ns()
-            trailing!(A, k₀, nb, n, Val(G), Val(B); ndrange = nt * G)
+            trailing!(A, ipiv, k₀, nb, n, Val(G), Val(B); ndrange = (nt + k₀ - 1) * G)
             KernelAbstractions.synchronize(backend)
             t2 += (time_ns() - t0) / 1e9
         end
