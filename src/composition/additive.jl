@@ -78,6 +78,8 @@ end
 
 Adapt.@adapt_structure Additive
 
+needs_jacobian(m::Additive) = any(needs_jacobian, m.members)
+
 # State of `Additive`: member states, residual buffer, per-member R3 candidate buffers,
 # combined direction and trial-iterate buffers, and the R3 Gram workspace.
 struct AdditiveState{S <: Tuple, FX, XS, FXS, D, XT, W}

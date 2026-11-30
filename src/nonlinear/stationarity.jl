@@ -580,13 +580,13 @@ function _solve_stationarity(prob::StatProb, x₀, method, p, b, options, kwargs
     return x_sol, status
 end
 
-function _solve_stationarity_solver!(solver::NonlinearSolver, x, p, b)
+function _solve_stationarity_solver!(solver::NonlinearSolver, x, p, b, options)
     b_raw = _resolve_datum(solver.prob, p, b)
     _validate_stationarity_solve(solver.prob, x, b_raw)
     solver.x = x
     solver.p = p
-    st, pr, m, opt = solver.state, solver.prob, solver.method, solver.options
-    x₊, status, state = solve!!(st, pr, x, m, p, opt; b = b)
+    st, pr, m = solver.state, solver.prob, solver.method
+    x₊, status, state = solve!!(st, pr, x, m, p, options; b = b)
     solver.x = x₊
     solver.state === state || (solver.state = state)
     return solver.x, status

@@ -988,7 +988,8 @@ end
 # full state, as `solve!` on the problem itself does, and carries the per-solve datum `b`.
 function solve!(
         solver::NonlinearSolver{T, P, M, O, S, X, Q}, x, p = solver.p;
-        b = nothing, refactorize::Bool = false) where {
+        b = nothing, refactorize::Bool = false,
+        options::Options = solver.options) where {
         T, P <: Deflated{<:StationarityProblem}, M, O, S, X, Q}
     if has_dual_type(typeof(x)) || has_dual_type(typeof(p))
         throw(ArgumentError(
@@ -1004,11 +1005,12 @@ function solve!(
     p isa Q || throw(ArgumentError(
         "`solve!` needs parameters of type $Q, like those given to `init`; " *
         "got type $(typeof(p))"))
+    check_options(T, options)
     refactorize && (solver.state = drop_factor!!(solver.state, solver.method))
     solver.x = x
     solver.p = p
     x₊, status, state = solve!!(
-        solver.state, solver.prob, x, solver.method, p, solver.options; b = b)
+        solver.state, solver.prob, x, solver.method, p, options; b = b)
     solver.x = x₊
     solver.state === state || (solver.state = state)
     return solver.x, status

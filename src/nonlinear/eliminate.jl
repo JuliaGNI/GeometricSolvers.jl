@@ -2723,7 +2723,8 @@ function init(
 end
 
 function _solve_elim_stationarity_solver!(
-        solver::NonlinearSolver{T, P, M, O, S, X, Q}, x, p, b) where {T, P, M, O, S, X, Q}
+        solver::NonlinearSolver{T, P, M, O, S, X, Q}, x, p, b,
+        options) where {T, P, M, O, S, X, Q}
     if has_dual_type(typeof(b))
         throw(ArgumentError(
             "solve! does not accept ForwardDiff.Dual inputs; use solve(prob, x₀, method, p) for implicit differentiation"))
@@ -2732,8 +2733,7 @@ function _solve_elim_stationarity_solver!(
     _validate_elim_x(prob_b, x, p)
     solver.x = x
     solver.p = p
-    x₊, status, state = solve!!(
-        solver.state, prob_b, x, solver.method, p, solver.options)
+    x₊, status, state = solve!!(solver.state, prob_b, x, solver.method, p, options)
     solver.x = x₊
     solver.state === state || (solver.state = state)
     return solver.x, status

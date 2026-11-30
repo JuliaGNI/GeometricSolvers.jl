@@ -40,6 +40,8 @@ end
 
 Adapt.@adapt_structure Picard
 
+needs_jacobian(::Picard{<:Real, <:Static}) = false
+
 @inline function picard_jvpprep(m::Picard, prob::NonlinearProblem, Fx, x, p)
     if prob.J !== nothing
         return Fx === nothing ? nothing : jacobian_matrix_jvp(m.globalization, x, Fx)

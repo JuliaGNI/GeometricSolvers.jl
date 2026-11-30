@@ -93,6 +93,29 @@ so that a compat-only bump can be told apart from an interface change.
   The row exchanges outside the panel run on the workgroups of the second kernel, not on the one
   workgroup of the panel kernel, which took about a fifth of the factorisation time at `n = 4096`
   on Metal `Float32` when it exchanged each pivot row in every column of the matrix (K179, closed).
+- **`solve!(solver::NonlinearSolver, x, p = solver.p; b, refactorize, options = solver.options)`
+  and `solve!(solver::NonlinearSolver; b, refactorize, options = solver.options)` take the
+  `Options` of one solve, so a caller can run a single call with another `max_iterations` or
+  tolerance without rebuilding the solver.** The keyword replaces the `Options` that `init`
+  stored for that call only; a call without it uses the solver's own `options`, as before. An
+  `options` of type `Options{R}` with `R` other than `real(eltype(x))` raises an `ArgumentError`
+  before the call writes to `solver` or `x`. The keyword reaches every `NonlinearSolver` route: a
+  `NonlinearProblem`, a `LeastSquaresProblem`, a `StationarityProblem`, and `BlockEliminated` and
+  `Deflated` of a `StationarityProblem`. The keyword adds no allocation to a warm call: a warm call
+  with it allocates what the same call without it allocates, which is nothing for a `Fallback`
+  of two `Anderson` methods on an `R^3` `Vector{Float64}` (0 bytes measured), while the
+  stationarity routes allocate with or without it. The
+  `solve!` of `ReparametrizedSolver` does not take it. Before, a caller that wanted per-call
+  options had to call `solve!!(solver.state, solver.prob, x, solver.method, p, options)` on
+  undocumented fields. No call without the keyword changes.
+- **`GeometricSolvers.needs_jacobian(method) -> Bool` says whether a solve with `method` may
+  evaluate the problem's Jacobian or a Jacobian–vector product, from `J` or by automatic
+  differentiation, so a caller can give a `NonlinearProblem` a stub `J` that is never called.**
+  It is `false` for `Picard` with `Static` globalization, and for `Anderson`, `Broyden`,
+  `Repeat`, `Switch`, `Additive`, `Multiplicative` and `Fallback` when it is `false` for every
+  member; it is `true` for every other method. The function is declared `public` and not
+  exported. The docstring of `Fallback` now documents its field `members`, the tuple of members
+  in run order, which a caller may read.
 
 ### Measurement scripts
 

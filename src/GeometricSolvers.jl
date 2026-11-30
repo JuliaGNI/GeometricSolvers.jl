@@ -61,7 +61,7 @@ export solve_batch!
 export BatchParams, BatchSummary, BatchEliminated, DepositedMoments, batch_summary,
        deposited_moments, eliminated_indices, reset_batch!
 
-public solve!!, sciml_retcode, certify
+public solve!!, sciml_retcode, certify, needs_jacobian
 public continuation_steps
 public matrix_free
 

@@ -506,6 +506,100 @@ end
     @test st.code == SUCCESS && st.iterations == 0 && st.fnorm == 5.0
 end
 
+# `x = cos(p .* x)` componentwise, a contraction that Picard needs tens of steps for, with a distinct
+# frequency per component.
+pco_residual!(y, x, p) = (y .= x .- cos.(p .* x); y)
+pco_no_jacobian!(J, x, p) = throw(ErrorException("the Jacobian is evaluated"))
+
+@testset "solve! takes the options of one call and keeps its own" begin
+    p = [0.7, 0.9, 0.5]
+    solver = init(
+        NonlinearProblem(pco_residual!), zeros(3), Picard(), p; max_iterations = 2)
+    stored = solver.options
+
+    x = zeros(3)
+    xs, st = solve!(solver, x, p; options = Options(Float64; max_iterations = 100))
+    @test st.code == SUCCESS && st.iterations > 2
+    @test xs === x
+    @test norm(pco_residual!(zeros(3), x, p)) <= 1e-6
+    @test solver.options === stored
+
+    # the call without the keyword reads the options of `init` again
+    @test solve!(solver, zeros(3), p)[2].code == MAXITERS
+    solver.x .= 0
+    st₀ = solve!(solver; options = Options(Float64; max_iterations = 100))[2]
+    @test st₀.code == SUCCESS && st₀.iterations == st.iterations
+
+    # options of another precision are refused before the solve writes anything
+    x₀ = zeros(3)
+    held = solver.x
+    @test_throws r"^ArgumentError: options are Options\{Float32\}" solve!(
+        solver, x₀, p; options = Options(Float32))
+    @test x₀ == zeros(3)
+    @test solver.x === held
+end
+
+@testset "solve! takes the options of one call on a stationarity problem" begin
+    pr = StationarityProblem(
+        (x, p) -> sum(x .^ 4) / 4 + sum(x .^ 2) / 2 + x[1] * x[3] / 4; b = [1.0, -2.0, 0.5])
+    for prob in (pr, BlockEliminated(pr, [1, 2]; outer = [3]), Deflated(pr, [fill(5.0, 3)]))
+        solver = init(prob, zeros(3), Newton(); max_iterations = 1)
+        @test solve!(solver, zeros(3), nothing)[2].code == MAXITERS
+        x, st = solve!(solver, zeros(3), nothing; options = Options(Float64; max_iterations = 50))
+        @test st.code == SUCCESS
+        # the stationarity equations `x₁³ + x₁ + x₃/4 + 1 = 0`, `x₂³ + x₂ - 2 = 0` and
+        # `x₃³ + x₃ + x₁/4 + 1/2 = 0`
+        @test norm(x .^ 3 .+ x .+ [x[3], 0, x[1]] ./ 4 .+ [1.0, -2.0, 0.5]) <= 1e-8
+        @test solve!(solver, zeros(3), nothing)[2].code == MAXITERS
+        x₀ = zeros(3)
+        @test_throws r"^ArgumentError: options are Options\{Float32\}" solve!(
+            solver, x₀, nothing; options = Options(Float32))
+        @test x₀ == zeros(3)
+    end
+end
+
+# a zero residual at `(√2, ∛3)` that Gauss–Newton does not reach in one step from `(1, 1)`
+lsq_residual!(r, x, p) = (r .= (x[1]^2 - 2, x[2]^3 - 3, x[1] * x[2] - sqrt(2) * cbrt(3)); r)
+
+@testset "solve! takes the options of one call on a least-squares problem" begin
+    solver = init(LeastSquaresProblem(lsq_residual!, 3), ones(2), GaussNewton(), nothing;
+        max_iterations = 1)
+    @test solve!(solver, ones(2), nothing)[2].code == MAXITERS
+    x, st = solve!(solver, ones(2), nothing; options = Options(Float64; max_iterations = 50))
+    @test st.code == SUCCESS
+    @test norm(x .- [sqrt(2), cbrt(3)]) <= 1e-8
+    @test solve!(solver, ones(2), nothing)[2].code == MAXITERS
+    @test solver.options.max_iterations == 1
+    x₀ = ones(2)
+    @test_throws r"^ArgumentError: options are Options\{Float32\}" solve!(
+        solver, x₀, nothing; options = Options(Float32))
+    @test x₀ == ones(2)
+end
+
+@testset "needs_jacobian: a method of `false` evaluates no Jacobian" begin
+    p = [0.7, 0.9, 0.5]
+    prob = NonlinearProblem(pco_residual!, pco_no_jacobian!)
+    free = (Picard(), Picard(; damping = 0.5, globalization = Static(0.8)), Anderson(4),
+        Broyden(3), Repeat(Picard(), 2), Switch(Picard(), Anderson(2)),
+        Additive(Picard(), Picard(; damping = 0.5)), Multiplicative(Picard(), Picard()),
+        Fallback(Anderson(4), Anderson(Picard(; damping = 0.5), 6)))
+    for m in free
+        @test !GeometricSolvers.needs_jacobian(m)
+        x, st = solve(prob, zeros(3), m, p)
+        @test st.code == SUCCESS
+        @test norm(pco_residual!(zeros(3), x, p)) <= 1e-6
+    end
+    # each of these reads the Jacobian, alone or through one member
+    reads = (Newton(), Picard(; globalization = Backtracking()), Anderson(Newton()),
+        Broyden(Newton()), Repeat(Newton(), 2), Switch(Picard(), Newton()),
+        Switch(Newton(), Picard()), Additive(Picard(), Newton()),
+        Multiplicative(Newton(), Picard()), Fallback(Newton(), Anderson(4)))
+    for m in reads
+        @test GeometricSolvers.needs_jacobian(m)
+        @test_throws r"^the Jacobian is evaluated" solve(prob, zeros(3), m, p)
+    end
+end
+
 @testset "JET.@test_opt on solve for Newton() and Picard()" begin
     prob = NonlinearProblem((y, q) -> y .^ 2 .- q)
     for T in ELTYPES, m in (Newton(), Picard())

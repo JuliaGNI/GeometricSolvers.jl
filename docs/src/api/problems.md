@@ -115,7 +115,10 @@ problem) that holds a copy of an array `x₀` and `p`, `solve!(solver)` solves i
 `solver.x` and returns `(solver.x, status)`, and `solve!(solver, x, p)` solves from another `x`
 with other `p` of the same types, in place into an array `x`; on a [`NonlinearSolver`](@ref), with
 `refactorize = true` its first step factorises afresh, where a [`Newton`](@ref) with
-`keep_factor = true` would otherwise start on the factor of the last solve. `init`, `solve!` and
+`keep_factor = true` would otherwise start on the factor of the last solve, and the keyword
+`options` takes the [`Options`](@ref) of one solve in place of those of `init`.
+[`needs_jacobian`](@ref) tells whether a method may evaluate the Jacobian of the problem, so that a
+caller can give a [`NonlinearProblem`](@ref) a `J` that is never called. `init`, `solve!` and
 `solve` are the
 functions of CommonSolve.jl, which the package extends on its own types, and
 `solve!(init(args...))` returns what `solve(args...)` returns on primal inputs. [`solve!!`](@ref) takes a solver
@@ -132,6 +135,7 @@ solve
 solve!
 solve_batch!
 solve!!
+needs_jacobian
 PerSystem
 ```
 

@@ -261,6 +261,8 @@ end
 
 const MultisecantMethod{m} = Union{Anderson{m}, Broyden{m}}
 
+needs_jacobian(m::MultisecantMethod) = needs_jacobian(m.member)
+
 @inline function effective_kappa_bar(a::MultisecantMethod, ::Type{R}) where {R <: Real}
     return a.κ_bar === nothing ? inv(sqrt(eps(R))) : R(a.κ_bar)
 end
