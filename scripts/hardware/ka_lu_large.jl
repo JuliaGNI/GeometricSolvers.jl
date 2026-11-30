@@ -22,8 +22,10 @@
 #
 # Columns: `factorize` and `solve` are the median and the minimum wall time in ms of one call,
 # each followed by a device synchronisation. `phase 1` and `phase 2` split the KA factorisation:
-# for LU the panel kernel against the triangular solve and update of the columns right of the
-# panel, for QR the panel kernel against the compact WY update of the columns right of the panel.
+# for LU the panel kernel against the row exchanges in the columns left and right of the panel,
+# but those of the last panel, which its panel kernel makes, and the triangular solve and update of
+# the columns right of it, for QR the panel kernel against the compact WY update of the columns
+# right of the panel.
 # Each phase is the sum of its kernel's time over the launches of one factorisation, the
 # `⌈n / KA_LU_BLOCK⌉` panels of LU or the `⌈n / KA_QR_BLOCK⌉` panels of QR, each launch followed
 # by a synchronisation, as the median over `reps` factorisations. The note says when the two
@@ -76,8 +78,10 @@ function ka_solve!(d, fac, r)
     return d
 end
 
-# The two phases of `ka_lu!`: the panel kernel of each panel and the triangular solve and update of
-# the columns right of it. The launches are those of `ka_lu!`.
+# The two phases of `ka_lu!`: the panel kernel of each panel, and the trailing kernel, which
+# applies the panel's row exchanges to the columns left and right of the panel and solves for and
+# updates the columns right of it. The row exchanges outside the panel are in phase 2, except
+# those of the last panel in the columns left of it. The launches are those of `ka_lu!`.
 function ka_phases!(fac::DeviceLU, J)
     A, ipiv, status = fac.factors, fac.ipiv, fac.status
     n = size(A, 1)
@@ -101,7 +105,7 @@ function ka_phases!(fac::DeviceLU, J)
         nt = n - k₀ - nb + 1
         if nt > 0
             t0 = time_ns()
-            trailing!(A, k₀, nb, n, Val(G), Val(B); ndrange = nt * G)
+            trailing!(A, ipiv, k₀, nb, n, Val(G), Val(B); ndrange = (nt + k₀ - 1) * G)
             KernelAbstractions.synchronize(backend)
             t2 += (time_ns() - t0) / 1e9
         end
