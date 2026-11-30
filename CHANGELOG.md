@@ -36,18 +36,24 @@ so that a compat-only bump can be told apart from an interface change.
   each column right of the panel by `2^-e` before the update and the result back by `2^e`, so
   that `w = Vᴴ c` and `y = Tᴴ w` stay below `floatmax` for a column of norm near it; a power of two
   is exact unless an entry leaves the floating-point range. For an `IEEEFloat` or `Complex` of
-  one, `2^e` is the power of two of the largest real or imaginary part of the column in rows
-  `k₀:m`. For a `ForwardDiff.Dual` (also in a `Complex`, and nested) one `e` scales value and
-  partials together: it comes from the largest magnitude of the value and of each partial, and
-  the column is only scaled down, to a largest component of about `2^(exponent(floatmax) ÷ 2)`,
-  and only so far that its largest value stays at least `floatmin · 2^precision`, so that values
-  far below the partials keep their significand bits. A `Dual` matrix with partials of column
-  norm near `floatmax` and values of order one gives a finite factor in values and partials. A
-  `Dual` matrix of values near `floatmin` and partials of order one can give non-finite partials
-  in some entries, and a `Dual` column of subnormal values, or with a value at `floatmax` and
-  partials near `floatmax`, can give less accurate values or non-finite values where the
-  unblocked kernel gave neither (K174 in `KNOWN_ISSUES.md`). Any other element type, such as
-  `BigFloat`, is not scaled. The panel kernel builds `T` in `tfactor` and holds
+  one, a column whose largest real or imaginary part in rows `k₀:m` is below 1 is scaled up to a
+  largest part in [1, 2), a column whose largest part is above `2^(exponent(floatmax) ÷ 2)` is
+  scaled down to about that power, and a column between the two is not scaled, so that an entry
+  far smaller than the largest does not leave the range and turn a nonzero pivot into a zero one.
+  Above that power the scale can still take an entry out of the range: a column with entries
+  `2^900` and `2^-900` in `Float64` reports `info` as singular where the unblocked kernel does
+  not, and so does `2^100` with `2^-100` in `Float32` on Metal, which flushes the subnormal
+  `2^-137` (K178 in `KNOWN_ISSUES.md`). For a `ForwardDiff.Dual` (also in a `Complex`, and nested)
+  one `e` scales value and partials together: it comes from the largest magnitude of the value and
+  of each partial, and the column is only scaled down, to a largest component of about
+  `2^(exponent(floatmax) ÷ 2)`, and only so far that its largest value stays at least
+  `floatmin · 2^precision`, so that values far below the partials keep their significand bits. A
+  `Dual` matrix with partials of column norm near `floatmax` and values of order one gives a finite
+  factor in values and partials. A `Dual` matrix of values near `floatmin` and partials of order one
+  can give non-finite partials in some entries, and a `Dual` column of subnormal values, or with a
+  value at `floatmax` and partials near `floatmax`, can give less accurate values or non-finite
+  values where the unblocked kernel gave neither (K174 in `KNOWN_ISSUES.md`). Any other element
+  type, such as `BigFloat`, is not scaled. The panel kernel builds `T` in `tfactor` and holds
   `144·sizeof(F) + 128·sizeof(real(F))` bytes of workgroup memory for the element type `F`, where
   the unblocked kernels held at most `65·sizeof(F)`; for a large element type this exceeds the
   device's limit, and `ka_qr!` fails at the launch: on Metal, by this count,

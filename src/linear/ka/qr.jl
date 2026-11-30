@@ -156,15 +156,21 @@ end
 
 # The exponent of the power of two that scales a trailing column of real type `R` whose components
 # have the largest magnitude `a` and whose values, `scale_value` of each entry, have the largest
-# magnitude `v`. One power of two scales the value and the partials of a `ForwardDiff.Dual`
-# together, so a `Dual` column is scaled only down, and only so far that its largest component is
-# about `2^(exponent(floatmax) ÷ 2)`: a component far smaller than the largest is then not raised
-# out of the range. The values bound it as well: `2^-e v ≥ floatmin · 2^precision`, so that the
-# largest value, and every value down to `2^-precision` times it, stays normal where the partials
-# are far larger than the values. A zero `v` has the exponent 0 here, and its bound,
+# magnitude `v`. An `IEEEFloat` column whose largest entry is below one is scaled up to it, and one
+# whose largest entry is above `2^(exponent(floatmax) ÷ 2)` is scaled down to it; a column between
+# the two is not scaled, so an entry far smaller than the largest does not leave the range. One
+# power of two scales the value and the partials of a `ForwardDiff.Dual` together, so a `Dual`
+# column is scaled only down, and only so far that its largest component is about
+# `2^(exponent(floatmax) ÷ 2)`: a component far smaller than the largest is then not raised out of
+# the range. The values bound it as well: `2^-e v ≥ floatmin · 2^precision`, so that the largest
+# value, and every value down to `2^-precision` times it, stays normal where the partials are far
+# larger than the values. A zero `v` has the exponent 0 here, and its bound,
 # `-exponent(floatmin) - precision`, is above every `e` in `Float32` and `Float64`. Any other type
 # that is no `IEEEFloat` is not scaled.
-@inline ka_qr_trailing_exponent(::Type{<:Base.IEEEFloat}, a, v) = ka_qr_column_exponent(a)
+@inline function ka_qr_trailing_exponent(::Type{R}, a, v) where {R <: Base.IEEEFloat}
+    e = ka_qr_column_exponent(a)
+    return e < 0 ? e : max(0, e - exponent(floatmax(R)) ÷ 2)
+end
 @inline function ka_qr_trailing_exponent(::Type{<:ForwardDiff.Dual}, a::P, v::P) where {P}
     e = ka_qr_column_exponent(a) - exponent(floatmax(P)) ÷ 2
     return max(0, min(e, ka_qr_column_exponent(v) - exponent(floatmin(P)) - precision(P)))
