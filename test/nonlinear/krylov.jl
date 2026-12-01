@@ -811,7 +811,7 @@ end
     @test st.fnorm < 1 - 2.5e-5
 end
 
-# `F(x) = x - 1` from `x = 0` with `μ = 10`: the regularized direction reduces `‖F‖` by `10/11` per
+# `F(x) = x - 1` from `x = 0` with `μ = 10`: the regularized direction scales `‖F‖` by `10/11` per
 # step, whose residual ratio on `J + μ I` is no bound on `‖F + J d‖`. With a step kind that reads
 # that ratio, the solve stalls at `‖F‖ = √3` after 2 iterations; with the measured slope it takes
 # the steps of the dense `Newton`, which measures the slope of a regularized step too. The

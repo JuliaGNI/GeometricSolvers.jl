@@ -1300,7 +1300,8 @@
 - **location:** `src/nonlinear/newton.jl:1977` (the dense `DogLeg`, `dogleg_step` on the
   regularized Jacobian), `:2451` (`dogleg_step_mf` on `GMRES`, on the Arnoldi relation of the inner
   solve on `J + μ I`, `RegularizedJVP`, `:2348`), `:2649` (the `DogLeg` on `MINRESQLP`,
-  `SymmetricJVP` of the operator on `J + μ I`, `:2556`), `:2632` (`steihaug_step!!` on that operator)
+  `SymmetricJVP` of the operator on `J + μ I`, `:2556`), `:2632` (`steihaug_step!!` on that
+  operator)
 - **evidence:** The model of each trust-region step is built on `J + μ I`, so its predicted
   reduction is that of the regularized system and not of `‖F‖`. With `F(x) = x − 1` on three
   entries (`½‖x − 1‖²` as a `StationarityProblem` for `MINRESQLP`), `x₀ = 0` and
