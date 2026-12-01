@@ -757,9 +757,10 @@
   `LUFactorization()`, `LDLTFactorization()` and `CholeskyFactorization()` alike; `ComplexF64`
   gives `SUCCESS` (Julia 1.13.4, tree of `cd5834b`). The static R1 path and the dense factors
   themselves take `BigFloat` (`test/linear/cholesky.jl`). GeometricIntegratorsBase's
-  GeometricSolvers extension reaches it on 0.1.1: a harmonic oscillator with a `BigFloat` initial
-  condition, integrated by `ImplicitMidpoint()` with `solver = Newton()`, raises the same
-  `UndefRefError` at its first step (GeometricIntegratorsBase PR #67, Julia 1.13.4).
+  GeometricSolvers extension reaches the defect on GeometricSolvers 0.1.1: a harmonic oscillator
+  with a `BigFloat` initial condition, integrated by `ImplicitMidpoint()` with
+  `solver = Newton()`, raises the same `UndefRefError` at its first step (GeometricIntegratorsBase
+  PR #67, Julia 1.13.4).
 - **kind:** found late
 - **found:** 2026-11-22
 
