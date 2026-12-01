@@ -86,9 +86,11 @@ For each outer iterate `z`, the inner subproblem
 ``\\min_y \\tfrac{1}{2}\\|r(y, z)\\|_2^2`` is solved for ``y^*(z)`` (in one linear least-squares
 solve ``y^*(z) = -\\Phi(z)^+ r(0, z)`` with ``\\Phi(z) = \\partial r / \\partial y`` when
 `linear_inner = true`, or by a Gauss–Newton iteration with step halving, warm-started from `y_warm`,
-when `linear_inner = false`, in which a step that the halvings do not bring below the residual it
-starts from is not taken and ends the iteration). `linsolve` factorises ``\\Phi(z)`` when
-`linear_inner = true`; with `linear_inner = false` the linear solver of `inner_method` (`inner_method.linsolve` for a `Newton`,
+when `linear_inner = false`, in which a step that the halvings leave above the residual it starts
+from is not taken and ends the iteration; a step that keeps the residual is taken, because near a
+minimum it still lowers the gradient that the iteration's test reads). `linsolve` factorises ``\\Phi(z)`` when
+`linear_inner = true`; with `linear_inner = false` the linear solver of `inner_method`
+(`inner_method.linsolve` for a `Newton`,
 or a linear method itself) does, in the iteration and in the reduced Jacobian. The iteration
 reads the tolerances and `max_iterations` of `inner_options` as [`BlockEliminated`](@ref) does,
 against the 2-norm, so their `norm` has no effect. The outer solver steps on the reduced residual
@@ -895,7 +897,7 @@ end
             r_next = prob_in.F(x_next, p)
             fnorm_next = R(rnorm(r_next))
         end
-        if !(isfinite(fnorm_next) && fnorm_next < fnorm_r0)
+        if !(isfinite(fnorm_next) && fnorm_next <= fnorm_r0)
             x = _scatter_yz_r1(y, z, Y, Z, Val(N))
             r_curr = prob_in.F(x, p)
             fnorm_r0 = R(rnorm(r_curr))
@@ -1912,7 +1914,7 @@ function _eliminate_vp_r3!(
             prob_in.F(ws.r_buf, ws.x_buf, p)
             fnorm_next = R(rnorm(ws.r_buf))
         end
-        if !(isfinite(fnorm_next) && fnorm_next < fnorm_r0)
+        if !(isfinite(fnorm_next) && fnorm_next <= fnorm_r0)
             _scatter_yz!(ws.x_buf, ws.y_warm, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
             prob_in.F(ws.Fz_buf, ws.x_buf, p)
             fnorm_r0 = R(rnorm(ws.Fz_buf))
