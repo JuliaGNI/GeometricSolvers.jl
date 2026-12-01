@@ -26,15 +26,16 @@ end
     Core.eval(fixture,
         :(GeometricSolvers.init_state(m::FixtureStep, prob, x, p) = nothing))
 
-    # The first argument of each `init_state` method of the package is the method: split every
-    # `Union` (the combinator list of `composition/implicit.jl`, the `MultisecantMethod` alias),
-    # unwrap each member to its type name, and leave out `Any`, the untyped method of the methods
-    # that pass it on to an inner problem (the deflated, reparametrized, stationarity and
-    # eliminated problems).
+    # The first argument of each `init_state` method of the package is the method: take the bound
+    # of a type variable (`m::M … where {M <: T}`), split every `Union` (the combinator list of
+    # `composition/implicit.jl`, the `MultisecantMethod` alias), unwrap each member to its type
+    # name, and leave out `Any`: the deflated, reparametrized, stationarity and eliminated
+    # problems take the method untyped and pass it on to their inner problem.
     derived = Set{Any}()
     for m in methods(init_state)
         m.module === GeometricSolvers || continue
         first_arg = Base.unwrap_unionall(m.sig).parameters[2]
+        first_arg isa TypeVar && (first_arg = first_arg.ub)
         for member in Base.uniontypes(first_arg)
             member === Any && continue
             push!(derived, Base.unwrap_unionall(member).name.wrapper)
