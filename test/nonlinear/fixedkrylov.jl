@@ -329,8 +329,8 @@ end
     x₀ = T[0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 0.25, 1.25]
     lin = fixed(M; maxiter = 20, forcing = FixedForcing(T(1e-6)))
     prob = NonlinearProblem(r5_diagonal!)
-    x_s, st_s = solve(prob, copy(x₀), Newton(; linsolve = lin))
-    x_b, st_b = solve(prob, copy(x₀), Newton(; linsolve = lin, globalization = Backtracking()))
+    _, st_s = solve(prob, copy(x₀), Newton(; linsolve = lin))
+    _, st_b = solve(prob, copy(x₀), Newton(; linsolve = lin, globalization = Backtracking()))
     @test st_s.code == st_b.code == SUCCESS
     @test st_b.iterations == st_s.iterations > 1
     @test st_b.jvp_calls == st_s.jvp_calls

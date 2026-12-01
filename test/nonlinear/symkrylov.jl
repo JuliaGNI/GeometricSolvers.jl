@@ -749,8 +749,8 @@ end
         prob = StationarityProblem(QuarticAction(d); b = -(d .* T.(X_IND) .+
                                                            T.(X_IND) .^ 3))
         lin = MINRESQLP(; forcing = FixedForcing(1e-6))
-        x_s, st_s = solve(prob, T.(X0_IND), Newton(; linsolve = lin))
-        x_b, st_b = solve(prob, T.(X0_IND),
+        _, st_s = solve(prob, T.(X0_IND), Newton(; linsolve = lin))
+        _, st_b = solve(prob, T.(X0_IND),
             Newton(; linsolve = lin, globalization = Backtracking()))
         @test st_s.code == st_b.code == SUCCESS
         @test st_b.iterations == st_s.iterations > 1

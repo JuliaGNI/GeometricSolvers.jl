@@ -862,8 +862,8 @@ end
 @testset "A step that meets the forcing term takes no product for its slope, $T" for T in REAL_ELTYPES
     x₀ = T.(collect(R5_COUPLED_X))
     lin = GMRES(; maxiter = 8, forcing = FixedForcing(1e-6))
-    x_s, st_s = solve(r5_coupled(T), copy(x₀), Newton(; linsolve = lin))
-    x_b, st_b = solve(r5_coupled(T), copy(x₀),
+    _, st_s = solve(r5_coupled(T), copy(x₀), Newton(; linsolve = lin))
+    _, st_b = solve(r5_coupled(T), copy(x₀),
         Newton(; linsolve = lin, globalization = Backtracking()))
     @test st_s.code == st_b.code == SUCCESS
     @test st_b.iterations == st_s.iterations > 1
