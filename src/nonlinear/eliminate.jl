@@ -26,8 +26,9 @@ at the warm start. The cap stands alone before the first outer residual exists, 
 without them. The inner iteration is Newton's method with step halving (at most 8 halvings per
 step) and at most `max_iterations` steps of `inner_options` (50 without them). A step that the
 halvings do not bring below the inner residual it starts from is not taken and ends the iteration,
-with the iterate it starts from kept; a step after a projection ``y \\leftarrow J_{yy}^+ J_{yy} y``
-onto the row space of a rank-deficient ``J_{yy}`` is taken. `inner_method` supplies only the
+with the iterate it starts from kept. A rank-deficient ``J_{yy}`` first projects
+``y \\leftarrow J_{yy}^+ J_{yy} y`` onto its row space, and the step then starts from the projected
+iterate and its residual. `inner_method` supplies only the
 linear solver of these steps and of the Schur complement
 (`inner_method.linsolve` for a `Newton`, or a linear method itself). The inner iteration reads
 only `f_abstol`, `f_reltol` and `max_iterations` of `inner_options`, against the 2-norm, so their
@@ -89,8 +90,9 @@ solve ``y^*(z) = -\\Phi(z)^+ r(0, z)`` with ``\\Phi(z) = \\partial r / \\partial
 `linear_inner = true`, or by a Gauss–Newton iteration with step halving, warm-started from `y_warm`,
 when `linear_inner = false`, in which a step that the halvings leave above the residual it starts
 from is not taken and ends the iteration; a step that keeps the residual is taken, because near a
-minimum it still lowers the gradient that the iteration's test reads, and a step after a
-projection ``y \\leftarrow \\Phi^+ \\Phi y`` for a rank-deficient ``\\Phi`` is always taken).
+minimum it still lowers the gradient that the iteration's test reads; a rank-deficient ``\\Phi``
+first projects ``y \\leftarrow \\Phi^+ \\Phi y``, and the step then starts from the projected
+iterate and its residual).
 `linsolve` factorises ``\\Phi(z)`` when `linear_inner = true`; with `linear_inner = false` the
 linear solver of `inner_method` (`inner_method.linsolve` for a `Newton`,
 or a linear method itself) does, in the iteration and in the reduced Jacobian. The iteration
@@ -732,10 +734,13 @@ end
         J_full = _inner_jac_r1(backend, prob_in, x, p)
         J_yy = J_full[E_y, Y]
         fac_yy = factorize!!(nothing, ls_y, J_yy)
-        projected = returncode(fac_yy) != SUCCESS || _is_rank_deficient(fac_yy, Ny)
-        if projected
+        if returncode(fac_yy) != SUCCESS || _is_rank_deficient(fac_yy, Ny)
             failed = true
             y = ldiv!!(nothing, fac_yy, J_yy * y)
+            x = _scatter_yz_r1(y, z, Y, Z, Val(N))
+            F_full = _inner_res_r1(prob_in, x, p)
+            Fy = F_full[E_y]
+            fnorm_y = R(rnorm(Fy))
         end
         dy = ldiv!!(nothing, fac_yy, Fy)
         if !all(isfinite, dy)
@@ -757,7 +762,7 @@ end
             Fy_next = F_next[E_y]
             fnorm_next = R(rnorm(Fy_next))
         end
-        if !projected && !(isfinite(fnorm_next) && fnorm_next < fnorm_y)
+        if !(isfinite(fnorm_next) && fnorm_next < fnorm_y)
             stopped = true
             break
         end
@@ -877,10 +882,12 @@ end
         k > max_it && break
         iters += 1
         fac_phi = factorize!!(nothing, ls_y, Φ)
-        projected = returncode(fac_phi) != SUCCESS || _is_rank_deficient(fac_phi, Ny)
-        if projected
+        if returncode(fac_phi) != SUCCESS || _is_rank_deficient(fac_phi, Ny)
             failed = true
             y = ldiv!!(nothing, fac_phi, Φ * y)
+            x = _scatter_yz_r1(y, z, Y, Z, Val(N))
+            r_curr = prob_in.F(x, p)
+            fnorm_r0 = R(rnorm(r_curr))
         end
         dy = ldiv!!(nothing, fac_phi, r_curr)
         if !all(isfinite, dy)
@@ -900,7 +907,7 @@ end
             r_next = prob_in.F(x_next, p)
             fnorm_next = R(rnorm(r_next))
         end
-        !projected && !(isfinite(fnorm_next) && fnorm_next <= fnorm_r0) && break
+        !(isfinite(fnorm_next) && fnorm_next <= fnorm_r0) && break
         y = y_next
         x = x_next
         r_curr = r_next
@@ -1740,11 +1747,14 @@ function _eliminate_r3!(
         _inner_jac_r3!(ws.J_buf, ws.inner_prep, prob_in, ws.x_buf, p)
         _extract_submat!(ws.J_yy, ws.J_buf, ws.Ey_h, ws.Y_h, ws.Ey_d, ws.Y_d)
         fac_yy = factorize!!(ws.fac_yy, ls_y, ws.J_yy)
-        projected = returncode(fac_yy) != SUCCESS || _is_rank_deficient(fac_yy, ny)
-        if projected
+        if returncode(fac_yy) != SUCCESS || _is_rank_deficient(fac_yy, ny)
             failed = true
             mul!(ws.w_col, ws.J_yy, ws.y_warm)
             ldiv!!(ws.y_warm, fac_yy, ws.w_col)
+            _scatter_yz!(ws.x_buf, ws.y_warm, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
+            _inner_res_r3!(ws.F_buf, ws.inner_prep, prob_in, ws.x_buf, p)
+            _gather_vec!(ws.Fy_buf, ws.F_buf, ws.Ey_h, ws.Ey_d)
+            fnorm_y = R(rnorm(ws.Fy_buf))
         end
         ldiv!!(ws.dy_buf, fac_yy, ws.Fy_buf)
         if !all(isfinite, ws.dy_buf)
@@ -1766,7 +1776,7 @@ function _eliminate_r3!(
             _gather_vec!(ws.Fy_buf, ws.F_buf, ws.Ey_h, ws.Ey_d)
             fnorm_next = R(rnorm(ws.Fy_buf))
         end
-        if !projected && !(isfinite(fnorm_next) && fnorm_next < fnorm_y)
+        if !(isfinite(fnorm_next) && fnorm_next < fnorm_y)
             _scatter_yz!(ws.x_buf, ws.y_warm, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
             _inner_res_r3!(ws.F_buf, ws.inner_prep, prob_in, ws.x_buf, p)
             _gather_vec!(ws.Fy_buf, ws.F_buf, ws.Ey_h, ws.Ey_d)
@@ -1891,11 +1901,13 @@ function _eliminate_vp_r3!(
         k > max_it && break
         iters += 1
         fac_phi = factorize!!(ws.fac_phi, ls_y, ws.Φ_mat)
-        projected = returncode(fac_phi) != SUCCESS || _is_rank_deficient(fac_phi, ny)
-        if projected
+        if returncode(fac_phi) != SUCCESS || _is_rank_deficient(fac_phi, ny)
             failed = true
             mul!(ws.col_m, ws.Φ_mat, ws.y_warm)
             ldiv!!(ws.y_warm, fac_phi, ws.col_m)
+            _scatter_yz!(ws.x_buf, ws.y_warm, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
+            prob_in.F(ws.Fz_buf, ws.x_buf, p)
+            fnorm_r0 = R(rnorm(ws.Fz_buf))
         end
         ldiv!!(ws.dy_buf, fac_phi, ws.Fz_buf)
         if !all(isfinite, ws.dy_buf)
@@ -1915,7 +1927,7 @@ function _eliminate_vp_r3!(
             prob_in.F(ws.r_buf, ws.x_buf, p)
             fnorm_next = R(rnorm(ws.r_buf))
         end
-        if !projected && !(isfinite(fnorm_next) && fnorm_next <= fnorm_r0)
+        if !(isfinite(fnorm_next) && fnorm_next <= fnorm_r0)
             _scatter_yz!(ws.x_buf, ws.y_warm, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
             break
         end

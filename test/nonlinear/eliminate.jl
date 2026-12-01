@@ -1156,9 +1156,10 @@ end
 @testset "An inner step after a rank-deficient projection is taken, $route" for route in (
     :SVector, :Vector)
     # `J_yy` of the inner block `(y₁ + y₂² - z, y₁ + y₂² - z)` has rank 1, so each inner step
-    # first projects `y ← J_yy⁺ J_yy y`, which changes the residual at `y` while the halvings still
-    # compare with the residual before the projection. The step is taken, and the solve reaches
-    # `y₁ + y₂² = z = 1`.
+    # first projects `y ← J_yy⁺ J_yy y`, which changes the residual at `y`. The step starts from
+    # the projected iterate and its residual, and the solve reaches `y₁ + y₂² = z = 1`. A step
+    # from the residual before the projection, compared with that residual, ends the iteration
+    # early and leaves `‖F‖ ≈ 0.08`.
     rd(x, p) = SVector(x[1] + x[2]^2 - x[3], x[1] + x[2]^2 - x[3], x[3] - 1)
     rd!(F, x, p) = (F[1] = x[1] + x[2]^2 - x[3]; F[2] = F[1]; F[3] = x[3] - 1; F)
     sv = route === :SVector
@@ -1189,6 +1190,65 @@ end
         r_in = GS._eliminate_vp_r3!(ws, vp, [1.0], nothing)
     end
     @test norm(r_in) ≤ 1e-10
+end
+
+@testset "An inner step after a projection that does not lower the inner residual ends the inner iteration" begin
+    # The inner block `(y₁² + 1, 2(y₁² + 1))` has no root, and its `J_yy = [2y₁ 0; 4y₁ 0]` has
+    # rank 1 at every step, so every step first projects `y ← J_yy⁺ J_yy y`, which sets `y₂ = 0`.
+    # The pseudo-inverse step in `y₁` is the Newton step `(y₁² + 1) / 2y₁` of `y₁² + 1 = 0`, and
+    # the residual is `√5 (y₁² + 1)`, so from `y₁ = 0.3` the steps are those of the testset "An
+    # inner step that does not lower the inner residual ends the inner iteration": the iteration
+    # ends at its fourth step, not at the cap of 50, and keeps `y₁ ≈ -0.0201`.
+    rk(x, p) = SVector(x[1]^2 + 1, 2 * (x[1]^2 + 1), x[3] - 2)
+    rk!(F, x, p) = (F[1] = x[1]^2 + 1; F[2] = 2 * F[1]; F[3] = x[3] - 2; F)
+    y₃ = -0.0201
+    Y1, Z1, Ey1, Ez1 = SVector(1, 2), SVector(3), SVector(1, 2), SVector(3)
+
+    e1 = BlockEliminated(NonlinearProblem(rk), (1, 2); outer = (3,))
+    st1 = init_state(Newton(), e1, SVector(0.3, 0.7, 2.0), nothing)
+    y1, Fz1, x1, failed1, iters1 = GS._eliminate_r1(e1, st1.inner_state, SVector(0.3, 0.7),
+        SVector(2.0), nothing, 1.0, Y1, Z1, Ey1, Ez1)
+    @test iters1 == 4
+    @test failed1
+    @test isapprox(y1[1], y₃; atol = 1e-4)
+    @test abs(y1[2]) ≤ 8eps()
+    @test x1 == SVector(y1[1], y1[2], 2.0)
+    @test Fz1 == SVector(0.0)
+
+    e3 = BlockEliminated(NonlinearProblem(rk!), [1, 2]; outer = [3])
+    ws3 = init_state(Newton(), e3, [0.3, 0.7, 2.0], nothing).ws
+    ws3.y_warm .= [0.3, 0.7]
+    ws3.fnorm_z_prev = 1.0
+    GS._eliminate_r3!(ws3, e3, [2.0], nothing)
+    @test ws3.last_inner_iters == 4
+    @test ws3.inner_failures == 1
+    @test isapprox(ws3.y_warm[1], y₃; atol = 1e-4)
+    @test abs(ws3.y_warm[2]) ≤ 8eps()
+    @test ws3.x_buf == [ws3.y_warm; 2.0]
+
+    v1 = VariableProjection(LeastSquaresProblem(rk, 3), (1, 2); outer = (3,),
+        linear_inner = false)
+    yv1, rv1, xv1, failedv1, itersv1 = GS._eliminate_vp_r1(v1, SVector(0.3, 0.7),
+        SVector(2.0), nothing, 1.0, Y1, Z1)
+    @test itersv1 == 4
+    @test failedv1
+    @test isapprox(yv1[1], y₃; atol = 1e-4)
+    @test abs(yv1[2]) ≤ 8eps()
+    @test xv1 == SVector(yv1[1], yv1[2], 2.0)
+    @test rv1 == rk(xv1, nothing)
+
+    v3 = VariableProjection(LeastSquaresProblem(rk!, 3), [1, 2]; outer = [3],
+        linear_inner = false)
+    wsv3 = init_state(GaussNewton(), v3, [0.3, 0.7, 2.0], nothing).ws
+    wsv3.y_warm .= [0.3, 0.7]
+    wsv3.fnorm_z_prev = 1.0
+    rv3 = GS._eliminate_vp_r3!(wsv3, v3, [2.0], nothing)
+    @test wsv3.last_inner_iters == 4
+    @test wsv3.inner_failures == 1
+    @test isapprox(wsv3.y_warm[1], y₃; atol = 1e-4)
+    @test abs(wsv3.y_warm[2]) ≤ 8eps()
+    @test wsv3.x_buf == [wsv3.y_warm; 2.0]
+    @test rv3 == rk!(zeros(3), wsv3.x_buf, nothing)
 end
 
 @testset "A full inner step that keeps the inner residual is halved" begin

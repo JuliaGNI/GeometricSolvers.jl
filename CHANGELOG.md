@@ -173,10 +173,14 @@ so that a compat-only bump can be told apart from an interface change.
   and is taken. Before, the iteration took the step and went on to its `max_iterations` (50 by
   default), evaluating the Jacobian of the whole problem at every step. That happened whenever the
   inner residual sat at a floor above the inner tolerance: an inner block with no root, or a
-  residual whose evaluation does not reach `10 eps max(1, ‖F_y⁰‖)`. Only a step without a
-  projection ends the iteration. A step whose inner Jacobian (`J_yy` for `BlockEliminated`, `Φ` for
-  `VariableProjection`) is rank-deficient first projects `y ← J⁺J y` and is then taken, as
-  before. After a stop, the inner iteration keeps the iterate it started that step from, and the
+  residual whose evaluation does not reach `10 eps max(1, ‖F_y⁰‖)`. A step whose inner Jacobian
+  (`J_yy` for `BlockEliminated`, `Φ` for `VariableProjection`) is rank-deficient first projects
+  `y ← J⁺J y`, as before, and now evaluates the inner residual again at the projected iterate. The
+  step is computed from that residual, and the halvings and the stop compare with it. Before, the
+  step and the comparison used the residual of the iterate before the projection. So the stop
+  applies also to a step after a projection. In the projected Levenberg–Marquardt solve of
+  MultisymplecticIntegrators, whose inner block is rank-deficient at almost every step, the stop
+  without this rule never applied. After a stop, the inner iteration keeps the iterate it started that step from, and the
   solve is still counted as a failure in `status.step_failures`. `BlockEliminated` applies no
   Newton correction then: it returns that iterate, and evaluates the reduced residual `F_{E_z}`
   there. The testset "An inner step that does not lower the inner residual ends the inner
