@@ -24,16 +24,20 @@ the previous inner solution `y_warm` when `linear_inner = false`, with the adapt
 at the warm start. The cap stands alone before the first outer residual exists, so the tolerance is
 ``\\max(10\\,\\varepsilon\\max(1, \\|F_{E_y}^0\\|_2), c)`` with `inner_options` and the floor alone
 without them. The inner iteration is Newton's method with step halving (at most 8 halvings per
-step) and at most `max_iterations` steps of `inner_options` (50 without them); `inner_method`
-supplies only the linear solver of these steps and of the Schur complement
+step) and at most `max_iterations` steps of `inner_options` (50 without them). A step that the
+halvings do not bring below the inner residual it starts from is not taken and ends the iteration,
+with the iterate it starts from kept. A rank-deficient ``J_{yy}`` first projects
+``y \\leftarrow J_{yy}^+ J_{yy} y`` onto its row space, and the step then starts from the projected
+iterate and its residual. `inner_method` supplies only the
+linear solver of these steps and of the Schur complement
 (`inner_method.linsolve` for a `Newton`, or a linear method itself). The inner iteration reads
 only `f_abstol`, `f_reltol` and `max_iterations` of `inner_options`, against the 2-norm, so their
 `norm` has no effect. The outer solver then steps on
 the reduced residual ``F_{\\text{red}}(z) = F_{E_z}(\\tilde y(z), z)``, where for
 `linear_inner = false` and an inner residual above the floor ``\\tilde y(z) = y - J_{yy}(y, z)^+
 F_{E_y}(y, z)`` is the inner iterate `y` refined by one Newton correction (it agrees with
-``F_{E_z}(y^*(z), z)`` to first order in ``F_{E_y}``), and otherwise ``\\tilde y = y``; the outer
-Jacobian is the Schur complement
+``F_{E_z}(y^*(z), z)`` to first order in ``F_{E_y}``), and otherwise, or when the iteration ended
+at a step it did not take, ``\\tilde y = y``; the outer Jacobian is the Schur complement
 
 ```math
 S(z) = J_{zz}(y^*(z), z) - J_{zy}(y^*(z), z)\\, J_{yy}(y^*(z), z)^+\\, J_{yz}(y^*(z), z).
@@ -84,8 +88,13 @@ For each outer iterate `z`, the inner subproblem
 ``\\min_y \\tfrac{1}{2}\\|r(y, z)\\|_2^2`` is solved for ``y^*(z)`` (in one linear least-squares
 solve ``y^*(z) = -\\Phi(z)^+ r(0, z)`` with ``\\Phi(z) = \\partial r / \\partial y`` when
 `linear_inner = true`, or by a Gauss–Newton iteration with step halving, warm-started from `y_warm`,
-when `linear_inner = false`). `linsolve` factorises ``\\Phi(z)`` when `linear_inner = true`; with
-`linear_inner = false` the linear solver of `inner_method` (`inner_method.linsolve` for a `Newton`,
+when `linear_inner = false`, in which a step that the halvings leave above the residual it starts
+from is not taken and ends the iteration; a step that keeps the residual is taken, because near a
+minimum it still lowers the gradient that the iteration's test reads; a rank-deficient ``\\Phi``
+first projects ``y \\leftarrow \\Phi^+ \\Phi y``, and the step then starts from the projected
+iterate and its residual).
+`linsolve` factorises ``\\Phi(z)`` when `linear_inner = true`; with `linear_inner = false` the
+linear solver of `inner_method` (`inner_method.linsolve` for a `Newton`,
 or a linear method itself) does, in the iteration and in the reduced Jacobian. The iteration
 reads the tolerances and `max_iterations` of `inner_options` as [`BlockEliminated`](@ref) does,
 against the 2-norm, so their `norm` has no effect. The outer solver steps on the reduced residual
@@ -717,6 +726,7 @@ end
         end
     end
     failed = false
+    stopped = false
     iters = 0
     fnorm_y = fnorm_y0
     for _ in 1:max_it
@@ -727,6 +737,10 @@ end
         if returncode(fac_yy) != SUCCESS || _is_rank_deficient(fac_yy, Ny)
             failed = true
             y = ldiv!!(nothing, fac_yy, J_yy * y)
+            x = _scatter_yz_r1(y, z, Y, Z, Val(N))
+            F_full = _inner_res_r1(prob_in, x, p)
+            Fy = F_full[E_y]
+            fnorm_y = R(rnorm(Fy))
         end
         dy = ldiv!!(nothing, fac_yy, Fy)
         if !all(isfinite, dy)
@@ -740,13 +754,17 @@ end
         Fy_next = F_next[E_y]
         fnorm_next = R(rnorm(Fy_next))
         for _ in 1:8
-            (isfinite(fnorm_next) && fnorm_next <= fnorm_y) && break
+            (isfinite(fnorm_next) && fnorm_next < fnorm_y) && break
             α *= R(0.5)
             y_next = y - T(α) * dy
             x_next = _scatter_yz_r1(y_next, z, Y, Z, Val(N))
             F_next = _inner_res_r1(prob_in, x_next, p)
             Fy_next = F_next[E_y]
             fnorm_next = R(rnorm(Fy_next))
+        end
+        if !(isfinite(fnorm_next) && fnorm_next < fnorm_y)
+            stopped = true
+            break
         end
         y = y_next
         x = x_next
@@ -760,6 +778,7 @@ end
     if !(fnorm_y <= τ_in)
         failed = true
     end
+    stopped && return y, F_full[E_z], x, failed, iters
     y_out, Fz_out, x_out, fail_c = _schur_res_corr_r1(
         backend, ls_y, prob_in, y, z, x, p, Fy, F_full[E_z],
         Y, Z, E_y, E_z, fnorm_y, τ_floor)
@@ -866,6 +885,9 @@ end
         if returncode(fac_phi) != SUCCESS || _is_rank_deficient(fac_phi, Ny)
             failed = true
             y = ldiv!!(nothing, fac_phi, Φ * y)
+            x = _scatter_yz_r1(y, z, Y, Z, Val(N))
+            r_curr = prob_in.F(x, p)
+            fnorm_r0 = R(rnorm(r_curr))
         end
         dy = ldiv!!(nothing, fac_phi, r_curr)
         if !all(isfinite, dy)
@@ -885,6 +907,7 @@ end
             r_next = prob_in.F(x_next, p)
             fnorm_next = R(rnorm(r_next))
         end
+        !(isfinite(fnorm_next) && fnorm_next <= fnorm_r0) && break
         y = y_next
         x = x_next
         r_curr = r_next
@@ -1718,6 +1741,7 @@ function _eliminate_r3!(
     iters = 0
     fnorm_y = fnorm_y0
     failed = false
+    stopped = false
     for _ in 1:max_it
         iters += 1
         _inner_jac_r3!(ws.J_buf, ws.inner_prep, prob_in, ws.x_buf, p)
@@ -1727,6 +1751,10 @@ function _eliminate_r3!(
             failed = true
             mul!(ws.w_col, ws.J_yy, ws.y_warm)
             ldiv!!(ws.y_warm, fac_yy, ws.w_col)
+            _scatter_yz!(ws.x_buf, ws.y_warm, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
+            _inner_res_r3!(ws.F_buf, ws.inner_prep, prob_in, ws.x_buf, p)
+            _gather_vec!(ws.Fy_buf, ws.F_buf, ws.Ey_h, ws.Ey_d)
+            fnorm_y = R(rnorm(ws.Fy_buf))
         end
         ldiv!!(ws.dy_buf, fac_yy, ws.Fy_buf)
         if !all(isfinite, ws.dy_buf)
@@ -1740,13 +1768,20 @@ function _eliminate_r3!(
         _gather_vec!(ws.Fy_buf, ws.F_buf, ws.Ey_h, ws.Ey_d)
         fnorm_next = R(rnorm(ws.Fy_buf))
         for _ in 1:8
-            (isfinite(fnorm_next) && fnorm_next <= fnorm_y) && break
+            (isfinite(fnorm_next) && fnorm_next < fnorm_y) && break
             α *= R(0.5)
             ws.y_trial .= ws.y_warm .- T(α) .* ws.dy_buf
             _scatter_yz!(ws.x_buf, ws.y_trial, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
             _inner_res_r3!(ws.F_buf, ws.inner_prep, prob_in, ws.x_buf, p)
             _gather_vec!(ws.Fy_buf, ws.F_buf, ws.Ey_h, ws.Ey_d)
             fnorm_next = R(rnorm(ws.Fy_buf))
+        end
+        if !(isfinite(fnorm_next) && fnorm_next < fnorm_y)
+            _scatter_yz!(ws.x_buf, ws.y_warm, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
+            _inner_res_r3!(ws.F_buf, ws.inner_prep, prob_in, ws.x_buf, p)
+            _gather_vec!(ws.Fy_buf, ws.F_buf, ws.Ey_h, ws.Ey_d)
+            stopped = true
+            break
         end
         copyto!(ws.y_warm, ws.y_trial)
         fnorm_y = fnorm_next
@@ -1759,7 +1794,7 @@ function _eliminate_r3!(
     if failed || !(fnorm_y <= τ_in)
         ws.inner_failures += one(Int32)
     end
-    _schur_res_corr_r3!(ws, ls_y, prob_in, z, p, fnorm_y, τ_floor)
+    stopped || _schur_res_corr_r3!(ws, ls_y, prob_in, z, p, fnorm_y, τ_floor)
     ws.last_inner_iters = iters
     return ws.Fz_buf
 end
@@ -1870,6 +1905,9 @@ function _eliminate_vp_r3!(
             failed = true
             mul!(ws.col_m, ws.Φ_mat, ws.y_warm)
             ldiv!!(ws.y_warm, fac_phi, ws.col_m)
+            _scatter_yz!(ws.x_buf, ws.y_warm, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
+            prob_in.F(ws.Fz_buf, ws.x_buf, p)
+            fnorm_r0 = R(rnorm(ws.Fz_buf))
         end
         ldiv!!(ws.dy_buf, fac_phi, ws.Fz_buf)
         if !all(isfinite, ws.dy_buf)
@@ -1888,6 +1926,10 @@ function _eliminate_vp_r3!(
             _scatter_yz!(ws.x_buf, ws.y_trial, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
             prob_in.F(ws.r_buf, ws.x_buf, p)
             fnorm_next = R(rnorm(ws.r_buf))
+        end
+        if !(isfinite(fnorm_next) && fnorm_next <= fnorm_r0)
+            _scatter_yz!(ws.x_buf, ws.y_warm, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
+            break
         end
         copyto!(ws.y_warm, ws.y_trial)
         copyto!(ws.Fz_buf, ws.r_buf)
