@@ -96,7 +96,7 @@ without a product; after a restarted inner solve or a [`DogLeg`](@ref) step, it 
 GMRES returned. Where the inner solve takes `J + μ I` with `regularization = μ > 0`, under a line
 search other than [`Static`](@ref), `s_{k-1}` is the step that the search accepted, after a
 restart too, and its linear residual is that of ``J`` itself, from the product ``J d`` with which
-the search measures its slope:
+the step measures the slope that it passes to the search:
 
 ```math
 \\eta_k^{\\mathrm{raw}} =

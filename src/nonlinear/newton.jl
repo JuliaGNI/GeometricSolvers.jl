@@ -2745,7 +2745,11 @@ const FixedKrylovWorkspace = Union{BiCGStabWorkspace, DQGMRESWorkspace}
 # the right preconditioner, the inner solve, and the globalization of its direction under the
 # step kind of `globalize_krylov!!`, as for `GMRES`. Neither method has a relation that gives
 # the linear residual of a shortened step without a product, so the Choice 1 forcing term of the
-# next step reads the residual of the direction, as after a restarted `GMRES` solve.
+# next step reads the linear residual of the direction. With `μ = 0` it is the residual of the
+# inner solve, as after a restarted `GMRES` solve. With `μ > 0` under a line search it is
+# `‖F + J d‖` of `J`, from the product with which the step measures its slope, where a `GMRES`
+# step, restarted or not, records that of the accepted step. With `μ > 0` under `Static` it is the
+# residual of the inner solve on `J + μ I`.
 @inline function gmres_step!!(state::NewtonState, ws::FixedKrylovWorkspace,
         m::Newton, g::Union{BiCGStab, DQGMRES}, prob, x, Fx, p)
     R = real(eltype(x))

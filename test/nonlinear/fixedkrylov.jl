@@ -757,7 +757,7 @@ end
     T in REAL_ELTYPES
 
     x₀ = T[0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 0.25, 1.25]
-    # the last row is a regularized step, whose line search measures the slope
+    # the last row is a regularized step, which measures the slope for its line search
     rows = ((GeometricSolvers.Static(), zero(T)), (Backtracking(), zero(T)),
         (Backtracking(), T(0.1)))
     for (globalization, μ) in rows
@@ -972,6 +972,20 @@ end
 # that a step reads, and the entrywise bound `|A| |x| + |x|³ / 4 + |b|` of the terms that the
 # residual sums.
 function regularized_case(L, ::Type{T}, m, x) where {T}
+    prob, K, b = regularized_problem(L, T)
+    F = y -> K * y .+ y .^ 3 ./ 4 .- b
+    J = y -> K + Diagonal(3 .* y .^ 2 ./ 4)
+    terms = y -> abs.(K) * abs.(y) .+ abs.(y) .^ 3 ./ 4 .+ abs.(b)
+    solver = init(prob, copy(x), m)
+    if L === MINRESQLP
+        st = solver.state
+        return st.rprob, st.inner, F, J, terms, solver.method
+    end
+    return prob, solver.state, F, J, terms, solver.method
+end
+
+# The problem of `regularized_case`, with the matrix `K` and the vector `b` of its residual.
+function regularized_problem(L, ::Type{T}) where {T}
     A = T[4 1 0 0.5 0 0
           -1 3 0.5 0 0 0
           0 -0.5 5 1 0 0.2
@@ -980,19 +994,13 @@ function regularized_case(L, ::Type{T}, m, x) where {T}
           0.1 0 0 0 -1 4]
     b = T[1, -2, 3, 0.5, -1, 2]
     K = L === MINRESQLP ? (A + A') / 2 : A
-    F = y -> K * y .+ y .^ 3 ./ 4 .- b
-    J = y -> K + Diagonal(3 .* y .^ 2 ./ 4)
-    terms = y -> abs.(K) * abs.(y) .+ abs.(y) .^ 3 ./ 4 .+ abs.(b)
     if L === MINRESQLP
         prob = GeometricSolvers.StationarityProblem((y, q) -> dot(y, K * y) / 2 +
                                                               sum(y .^ 4) / 16 - dot(b, y))
-        solver = init(prob, copy(x), m)
-        st = solver.state
-        return st.rprob, st.inner, F, J, terms, solver.method
+    else
+        prob = NonlinearProblem((r, y, q) -> (mul!(r, K, y); r .+= y .^ 3 ./ 4 .- b; r))
     end
-    prob = NonlinearProblem((r, y, q) -> (mul!(r, K, y); r .+= y .^ 3 ./ 4 .- b; r))
-    solver = init(prob, copy(x), m)
-    return prob, solver.state, F, J, terms, solver.method
+    return prob, K, b
 end
 
 # The direction of the inner solve, and the products that one of its iterations takes.
@@ -1122,6 +1130,43 @@ end
     _, _, state, info = step!!(state, m, prob, copy(root), zeros(T, 3), nothing)
     @test info.code == GeometricSolvers.STALLED
     @test GeometricSolvers.jvp_calls(state) == before
+end
+
+# Choice 2 and `FixedForcing` read no linear residual of the last step, so a regularized solve
+# under them takes the same steps whatever a step records for Choice 1. The iterations, residual
+# calls and products of the whole solve from `x₀` come from a tree whose steps record the residual
+# of `J + μ I` (c9cb35b, Julia 1.13.4), the same with `--check-bounds=yes` and `=auto`.
+const REGULARIZED_COUNTS = Dict(
+    (Float32, GMRES, :choice2) => (5, 11, 17),
+    (Float32, GMRES, :fixed) => (4, 9, 12),
+    (Float32, BiCGStab, :choice2) => (5, 11, 19),
+    (Float32, BiCGStab, :fixed) => (4, 9, 12),
+    (Float32, DQGMRES, :choice2) => (5, 11, 17),
+    (Float32, DQGMRES, :fixed) => (4, 9, 12),
+    (Float32, MINRESQLP, :choice2) => (5, 11, 13),
+    (Float32, MINRESQLP, :fixed) => (4, 9, 12),
+    (Float64, GMRES, :choice2) => (9, 19, 33),
+    (Float64, GMRES, :fixed) => (9, 19, 27),
+    (Float64, BiCGStab, :choice2) => (9, 19, 35),
+    (Float64, BiCGStab, :fixed) => (9, 19, 27),
+    (Float64, DQGMRES, :choice2) => (9, 19, 33),
+    (Float64, DQGMRES, :fixed) => (9, 19, 27),
+    (Float64, MINRESQLP, :choice2) => (10, 21, 28),
+    (Float64, MINRESQLP, :fixed) => (9, 19, 26))
+
+@testset "A regularized solve under $rule takes the counts of the base, $(nameof(L)), $T" for L in (
+        GMRES, BiCGStab, DQGMRES, MINRESQLP),
+    rule in (:choice2, :fixed),
+    T in REAL_ELTYPES
+    forcing = rule === :choice2 ? GeometricSolvers.EisenstatWalkerChoice2(T) :
+              FixedForcing(T(0.1))
+    x₀ = T[1, -1, 2, 0.5, -0.5, 1.5]
+    prob, _, _ = regularized_problem(L, T)
+    m = Newton(; linsolve = L(; forcing), globalization = Backtracking(),
+        regularization = T(0.5))
+    _, st = solve!(init(prob, copy(x₀), m), copy(x₀))
+    @test st.code == SUCCESS
+    @test (st.iterations, st.f_calls, st.jvp_calls) == REGULARIZED_COUNTS[(T, L, rule)]
 end
 
 # The linear residual `‖F + α J d‖` of an accepted step from `‖F‖`, `ρ = ‖F + J d‖` and
