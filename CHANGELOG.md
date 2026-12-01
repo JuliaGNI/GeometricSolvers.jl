@@ -175,6 +175,49 @@ so that a compat-only bump can be told apart from an interface change.
   (an Apple M4 Max with Metal.jl 1.12.1, at `n = 64, 256, 1024`). The rows that `measure_size` returns
   carry the stepped method in the new field `method`, and the testset "sync_cost.jl runs on $dev
   at n = 64" of `test/integration/hardware_scripts.jl` asserts that its `α` is a `Float32`.
+- **A matrix-free `Newton` step on `GMRES`, `MINRESQLP`, `BiCGStab` or `DQGMRES` hands its line
+  search the measured slope when the inner solve stops short of the forcing term or the step is
+  regularized (K144, K147).** The step passes `MeasuredSlope()` when its inner solve ends with
+  `resnorm / fnorm > η`, or when `regularization = μ > 0`; a step that meets `η` with `μ = 0`
+  passes `InexactStep(resnorm / fnorm)`, as before. The internal helper `krylov_stepkind` in
+  `src/nonlinear/newton.jl` holds the rule. Before, each of the four steps passed
+  `InexactStep(min(resnorm / fnorm, η))`. For a short direction that bound asks `Backtracking`
+  for more decrease than the direction gives (K144), and for `μ > 0` the ratio is that of the
+  regularized system `J + μ I`, which bounds no linear residual of `J` (K147). The dense `Newton`
+  already passed `MeasuredSlope()` for `μ > 0`; the four matrix-free methods now agree with it.
+  - **K144:** with `F(x) = A x − b`, `A = [1e-3 1; −1 1e-3]`, `b = [1, 0]`, `x₀ = 0`,
+    `Backtracking()`, `maxiter = 1` and `FixedForcing(0.5)`, in `Float64`, `GMRES` and `DQGMRES`
+    ended STALLED after 2 iterations at fnorm 1.0 and now end MAXITERS after 100 at 0.99995;
+    `BiCGStab` ended MAXITERS after 100 at 0.99985 and now at 0.99980; `MINRESQLP` on the
+    `StationarityProblem` `½ xᵀAx − bᵀx` with `A = [1e-3 1; 1 1e-3]` ended STALLED after 2 at 1.0
+    and now ends MAXITERS after 100 at 0.99995.
+  - **K147:** with `F(x) = x − 1` on three entries, `x₀ = 0`, `regularization = 10.0`,
+    `Backtracking(; c₁ = 0.5)` and `FixedForcing(1e-12)`, `GMRES`, `BiCGStab`, `DQGMRES` and
+    `MINRESQLP` (on the `StationarityProblem` of `½‖x − 1‖²`) each ended STALLED after 2 at
+    fnorm √3. Each now returns the code, iteration count and fnorm of the dense `Newton`: MAXITERS
+    after 100 at 1.2569e-4 in `Float64`, SUCCESS after 84 at 5.78e-4 in `Float32`.
+  - **Remaining case of K147:** a `DogLeg` on `GMRES` with `μ > 0` (`dogleg_step_mf`) models
+    `J + μ I` and is not changed: it ends MAXITERS after 100 at fnorm 1.5220 in `Float32` and
+    `Float64`, before and after this change (base `27640ce`). K144 leaves `KNOWN_ISSUES.md`; K147 stays,
+    rewritten to this case.
+  - **Cost:** one Jacobian–vector product of `J` per short or regularized step, under a line
+    search that reads the step kind (every line search but `Static`). `Bisection` and
+    `StrongWolfe` already evaluated that slope, so their results do not change. A solve whose
+    steps all meet `η` takes exactly the products of `Static`, and the zero-allocation testsets
+    of the whole solve, which gain a regularized `Backtracking` row, stay at 0 bytes.
+  - **Reference table:** 16 cells of `test/verification/standard_reference.csv` change, all in
+    the matrix-free columns and all flagged `unstable` in the old and the new table. Five change
+    the code or the iteration count: 1/10u0/`Float32` `Newton Backtracking BiCGStab`
+    (LINESEARCH_FAILED in 6 → 4), 1/100u0/`Float32` `Newton Backtracking BiCGStab`
+    (LINESEARCH_FAILED in 6 → 5), 1/100u0/`Float64` `Newton Backtracking Float32-basis GMRES`
+    (LINESEARCH_FAILED in 2 → STALLED in 5), 3/u0/`Float64` the same method (LINESEARCH_FAILED in
+    108 → 103) and 3/10u0/`Float64` the same method (SUCCESS in 96 → LINESEARCH_FAILED in 26).
+    The other 11 change only the evaluation counts or fnorm. The 536 matrix-free cells were rerun
+    with their 16 perturbed runs each, and the old rule reproduces the old table in all 536; no
+    other column runs a matrix-free step.
+  - **Test title:** the testset in `test/nonlinear/krylov.jl` "A reduced basis on a Krylov space
+    invariant to its round-off converges in one cycle, …" claimed one cycle; it now reads
+    "… converges within the cap of 20 iterations, …", which the test asserts.
 
 
 ## [0.1.0] — 2026-11-28

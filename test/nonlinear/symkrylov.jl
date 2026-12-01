@@ -353,10 +353,14 @@ end
         prob = StationarityProblem(QuarticAction(d); b = -(d .* T.(X_IND) .+
                                                            T.(X_IND) .^ 3))
         jvp = JVPFunction(QuarticHVP(d))
-        for glob in (nothing, Backtracking(), DogLeg(), Steihaug())
+        # the last row is a regularized step, whose line search measures the slope
+        rows = ((nothing, zero(T)), (Backtracking(), zero(T)), (DogLeg(), zero(T)),
+            (Steihaug(), zero(T)), (Backtracking(), T(0.1)))
+        for (glob, μ) in rows
             lin = MINRESQLP(; forcing = FixedForcing(1e-6))
             m = glob === nothing ? Newton(; linsolve = lin, jacobian = jvp) :
-                Newton(; linsolve = lin, globalization = glob, jacobian = jvp)
+                Newton(; linsolve = lin, globalization = glob, jacobian = jvp,
+                regularization = μ)
             solver = init(prob, copy(x₀), m)
             run = w -> (copyto!(w, x₀); solve!(solver, w))
             x, st = @inferred run(similar(x₀))
@@ -703,6 +707,55 @@ end
         @test st2.code == SUCCESS
         @test st2.step_failures == 0
         @test rnorm(x2 .- T.(X_IND)) <= sqrt(eps(T))
+    end
+
+    # `S(x) = ½ xᵀ A x - bᵀ x` with the symmetric indefinite `A = [1e-3 1; 1 1e-3]` and
+    # `b = (1, 0)`: one inner iteration from `x = 0` leaves the relative linear residual near 1,
+    # above the forcing term `0.5`. The line search measures the slope of the step, and the solve
+    # runs to the iteration cap at `‖F‖ ≈ 1 - 5e-5`; the bound `InexactStep(η)` stalls it at
+    # `‖F‖ = 1` after 2 iterations. The bound `1 - 2.5e-5` lies halfway between.
+    @testset "A MINRESQLP step short of the forcing term measures its slope, $T" for T in REAL_ELTYPES
+        A = T[1e-3 1; 1 1e-3]
+        b = T[1, 0]
+        prob = StationarityProblem((x, p) -> sum(x .* (A * x)) / 2 - sum(b .* x))
+        m = Newton(; linsolve = MINRESQLP(; maxiter = 1, forcing = FixedForcing(0.5)),
+            globalization = Backtracking())
+        _, st = solve(prob, zeros(T, 2), m)
+        @test st.code == MAXITERS
+        @test st.iterations == 100
+        @test st.fnorm < 1 - 2.5e-5
+    end
+
+    # `S(x) = ½ ‖x - 1‖²` from `x = 0` with `μ = 10` and the inner tolerance `1e-12`: the line
+    # search measures the slope of the regularized step, as for the dense `Newton`, and takes its
+    # steps; a step kind from the residual ratio of `J + μ I` stalls at `‖F‖ = √3` after 2
+    # iterations.
+    @testset "A regularized MINRESQLP step measures its slope as the dense Newton does, $T" for T in REAL_ELTYPES
+        prob = StationarityProblem((x, p) -> sum(abs2, x .- 1) / 2)
+        glob = Backtracking(; c₁ = 0.5)
+        _, ref = solve(prob, zeros(T, 3), Newton(; regularization = 10.0, globalization = glob))
+        m = Newton(; linsolve = MINRESQLP(; forcing = FixedForcing(1e-12)),
+            regularization = 10.0, globalization = glob)
+        _, st = solve(prob, zeros(T, 3), m)
+        @test st.code == ref.code
+        @test st.iterations == ref.iterations > 2
+        @test isapprox(st.fnorm, ref.fnorm; rtol = 1e-6)
+    end
+
+    # A step that meets the forcing term with `μ = 0` takes no product for its slope: where
+    # `Backtracking` accepts every full step, its solve takes the products of `Static`.
+    @testset "A MINRESQLP step that meets the forcing term takes no product for its slope, $T" for T in REAL_ELTYPES
+        d = T[1, 1.5, 2, 0.5]
+        prob = StationarityProblem(QuarticAction(d); b = -(d .* T.(X_IND) .+
+                                                           T.(X_IND) .^ 3))
+        lin = MINRESQLP(; forcing = FixedForcing(1e-6))
+        x_s, st_s = solve(prob, T.(X0_IND), Newton(; linsolve = lin))
+        x_b, st_b = solve(prob, T.(X0_IND),
+            Newton(; linsolve = lin, globalization = Backtracking()))
+        @test st_s.code == st_b.code == SUCCESS
+        @test st_b.iterations == st_s.iterations > 1
+        @test x_b == x_s
+        @test st_b.jvp_calls == st_s.jvp_calls
     end
 
     @testset "The radius rules of Steihaug, $T" for T in REAL_ELTYPES

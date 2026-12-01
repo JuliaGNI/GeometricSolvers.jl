@@ -1283,23 +1283,6 @@
 - **kind:** defect
 - **found:** PR #126, the round that evaluates a callable datum at `map(p, λ)`
 
-### K144 · A matrix-free Newton step whose inner solve stops short of the forcing term `η` passes `InexactStep(η)`, not the ratio it attained, to the line search
-
-- **location:** `src/nonlinear/newton.jl:2399` (`GMRES`), `:2640` (`MINRESQLP`), `:2690`
-  (`BiCGStab` and `DQGMRES`), each `η_ach = min(resnorm / fnorm, η)`
-- **evidence:** `InexactStep(η)` states `‖r + J d‖ ≤ η ‖r‖`, so a smaller `η` than the attained
-  ratio asks `Backtracking` for more decrease than the direction gives. With
-  `F(x) = A x − b`, `A = [1e-3 1; −1 1e-3]`, `b = [1, 0]`, `x₀ = 0`, `Backtracking()` and
-  `GMRES(; maxiter = 1, forcing = FixedForcing(0.5))`, the solve ends `STALLED` after 2 iterations
-  at `fnorm = 1.0` (Julia 1.13.4). The attained ratio in its place, `η_ach = resnorm / fnorm`, is
-  not a one-line fix: a ratio of one or more promises no decrease, and the search rejects every
-  step, so the testset "The Newton step goes on after the BiCGStab guard on ω" of
-  `test/nonlinear/fixedkrylov.jl`, whose direction has the ratio 1 and decreases `‖F‖`, ends
-  `LINESEARCH_FAILED` instead of `SUCCESS` with it. A fix chooses what a step with a ratio at or
-  above `η` passes, for example the measured slope, for all four methods together.
-- **kind:** defect
-- **found:** PR #127, its review and the CodeRabbit comment on the BiCGStab and DQGMRES step
-
 ### K145 · The test of the summary of the standard test set finds the line of a column by its name and a space, so a column whose name is another column's name, a space and more matches two lines
 
 - **location:** `test/verification/standard.jl:409`
@@ -1312,26 +1295,21 @@
 - **kind:** defect
 - **found:** 2026-11-26
 
-### K147 · With `regularization = μ > 0`, a matrix-free Newton step passes the residual ratio of the regularized system `J + μ I` as `InexactStep`, and a `DogLeg` on `GMRES` models `J + μ I`, so `Backtracking` stalls where the dense `Newton` makes progress
+### K147 · With `regularization = μ > 0`, a `DogLeg` on `GMRES` models `J + μ I`, so it ends far from the root where the dense `Newton` makes progress
 
-- **location:** `src/nonlinear/newton.jl:2399` (`GMRES`), `:2640` (`MINRESQLP`), `:2690`
-  (`BiCGStab` and `DQGMRES`), each `η_ach` from the inner solve on `J + μ I`
-  (`RegularizedJVP`, `:2343` and `:2541`); `:2436` (`dogleg_step_mf`, on the Arnoldi relation of
-  that solve; read, not measured)
-- **evidence:** `InexactStep(η)` states `‖F + J d‖ ≤ η ‖F‖`; the inner solve bounds
-  `‖F + (J + μ I) d‖` instead, and `‖F + J d‖` exceeds it by up to `μ ‖d‖`. With
-  `F(x) = x − 1` on three entries, `x₀ = 0`, `regularization = 10.0` and
-  `Backtracking(; c₁ = 0.5)`, the dense `Newton` ends `MAXITERS` after 100 iterations at
-  `fnorm = 1.3e-4`, and `GMRES`, `BiCGStab` and `DQGMRES` with `FixedForcing(1e-12)` each end
-  `STALLED` after 2 iterations at `fnorm = √3`, the residual of `x₀` (Julia 1.13.4). `main` at
-  907d20b gives the same for the dense `Newton` and `GMRES`. The line searches that evaluate the
-  slope take the product of `J` alone (`merit_jvp`, `:1629`), so `Bisection` and `StrongWolfe` do
-  not have this limit. A fix chooses the step kind of a regularized direction, such as the measured
-  slope or the attained ratio of `J` at one more product, and is a choice for all four methods
-  together with K144.
+- **location:** `src/nonlinear/newton.jl:2453` (`dogleg_step_mf`, on the Arnoldi relation of the
+  inner solve on `J + μ I`, `RegularizedJVP`, `:2343`)
+- **evidence:** The trust-region model of `dogleg_step_mf` is the Arnoldi relation of the inner
+  solve, which runs on `J + μ I`, so its predicted reduction is that of the regularized system and
+  not of `‖F‖`. With `F(x) = x − 1` on three entries, `x₀ = 0`, `regularization = 10.0` and
+  `Newton(; linsolve = GMRES(; forcing = FixedForcing(1e-12)), globalization = DogLeg())`, the
+  solve ends `MAXITERS` after 100 iterations at `fnorm = 1.5220`, in `Float32` and in `Float64`,
+  while the dense `Newton` with `Backtracking(; c₁ = 0.5)` ends at `fnorm = 1.26e-4` (`Float64`,
+  `MAXITERS` after 100) and `5.78e-4` (`Float32`, `SUCCESS` after 84) (Julia 1.13.4). The line
+  searches of the matrix-free steps measure the slope of a regularized step and do not have this
+  limit.
 - **kind:** defect
-- **found:** PR #127, the CodeRabbit comment on the regularized product of the matrix-free step;
-  the part on `Bisection` and `StrongWolfe` is fixed there
+- **found:** PR #127, the CodeRabbit comment on the regularized product of the matrix-free step
 
 ### K148 · `gmres_solve!` reports convergence at 0 iterations for a right-hand side with an `Inf` entry
 
