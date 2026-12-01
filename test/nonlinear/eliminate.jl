@@ -1136,6 +1136,32 @@ end
     @test isapprox(ws3.y_warm[1], corrected; rtol = 8eps())
 end
 
+@testset "A full inner step that keeps the inner residual is halved" begin
+    # From `y = 1` the full Newton step of `y² - 5 = 0` gives `y = 3`, with the residual 4 it
+    # starts from. `BlockEliminated` halves it to `y = 2` (residual 1), takes the full step to
+    # `y = 9/4` (residual 1/16), and returns that iterate after one Newton correction.
+    eq(x, p) = SVector(x[1]^2 - 5, x[2] - 2)
+    eq!(F, x, p) = (F[1] = x[1]^2 - 5; F[2] = x[2] - 2; F)
+    corrected = 9 / 4 - (1 / 16) / (9 / 2)
+
+    e1 = BlockEliminated(NonlinearProblem(eq), (1,); outer = (2,))
+    st1 = init_state(Newton(), e1, SVector(1.0, 2.0), nothing)
+    y1, _, _, failed1, iters1 = GS._eliminate_r1(e1, st1.inner_state, SVector(1.0),
+        SVector(2.0), nothing, 1.0, SVector(1), SVector(2), SVector(1), SVector(2))
+    @test iters1 == 2
+    @test !failed1
+    @test isapprox(y1[1], corrected; rtol = 8eps())
+
+    e3 = BlockEliminated(NonlinearProblem(eq!), [1]; outer = [2])
+    ws3 = init_state(Newton(), e3, [1.0, 2.0], nothing).ws
+    ws3.y_warm .= 1.0
+    ws3.fnorm_z_prev = 1.0
+    GS._eliminate_r3!(ws3, e3, [2.0], nothing)
+    @test ws3.last_inner_iters == 2
+    @test ws3.inner_failures == 0
+    @test isapprox(ws3.y_warm[1], corrected; rtol = 8eps())
+end
+
 @testset "A Gauss–Newton inner step that keeps the residual is taken, $route" for route in (
     :SVector, :Vector)
     # `min_y (eʸ - 1)² + (eʸ - 3)²` has its minimum at `eʸ = 2` with the residual `√2`. Near it a

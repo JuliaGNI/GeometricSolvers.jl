@@ -25,9 +25,8 @@ at the warm start. The cap stands alone before the first outer residual exists, 
 ``\\max(10\\,\\varepsilon\\max(1, \\|F_{E_y}^0\\|_2), c)`` with `inner_options` and the floor alone
 without them. The inner iteration is Newton's method with step halving (at most 8 halvings per
 step) and at most `max_iterations` steps of `inner_options` (50 without them); a step that the
-halvings do not bring below the inner residual it starts from is not taken and ends the iteration,
-because the residual is then at the floor that its evaluation reaches; `inner_method`
-supplies only the linear solver of these steps and of the Schur complement
+halvings do not bring below the inner residual it starts from is not taken and ends the iteration;
+`inner_method` supplies only the linear solver of these steps and of the Schur complement
 (`inner_method.linsolve` for a `Newton`, or a linear method itself). The inner iteration reads
 only `f_abstol`, `f_reltol` and `max_iterations` of `inner_options`, against the 2-norm, so their
 `norm` has no effect. The outer solver then steps on
@@ -745,7 +744,7 @@ end
         Fy_next = F_next[E_y]
         fnorm_next = R(rnorm(Fy_next))
         for _ in 1:8
-            (isfinite(fnorm_next) && fnorm_next <= fnorm_y) && break
+            (isfinite(fnorm_next) && fnorm_next < fnorm_y) && break
             α *= R(0.5)
             y_next = y - T(α) * dy
             x_next = _scatter_yz_r1(y_next, z, Y, Z, Val(N))
@@ -1758,7 +1757,7 @@ function _eliminate_r3!(
         _gather_vec!(ws.Fy_buf, ws.F_buf, ws.Ey_h, ws.Ey_d)
         fnorm_next = R(rnorm(ws.Fy_buf))
         for _ in 1:8
-            (isfinite(fnorm_next) && fnorm_next <= fnorm_y) && break
+            (isfinite(fnorm_next) && fnorm_next < fnorm_y) && break
             α *= R(0.5)
             ws.y_trial .= ws.y_warm .- T(α) .* ws.dy_buf
             _scatter_yz!(ws.x_buf, ws.y_trial, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
