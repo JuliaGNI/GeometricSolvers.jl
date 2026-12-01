@@ -1,6 +1,6 @@
 # `NonlinearMethod`: the public supertype of the nonlinear methods. The set of method types is
-# derived from the methods of `init_state`, so a method type that gains an `init_state` method
-# and lacks the supertype fails here.
+# derived from the package's own methods of `init_state`, so a method type that gains an
+# `init_state` method and lacks the supertype fails here.
 
 using Test
 
@@ -17,12 +17,23 @@ using GeometricSolvers: AbstractNonlinearProblem, BlockEliminated, Deflated, Per
 end
 
 @testset "every method type of init_state subtypes NonlinearMethod" begin
-    # The first argument of each `init_state` method is the method: split every `Union` (the
-    # combinator list of `composition/implicit.jl`, the `MultisecantMethod` alias), unwrap each
-    # member to its type name, and leave out `Any`, the untyped method of the methods that pass it
-    # on to an inner problem (the deflated, reparametrized, stationarity and eliminated problems).
+    # Other test files add `init_state` methods for their own fixture types, and a worker keeps
+    # them across files. One such method, defined here in an anonymous module, makes every run
+    # reach the filter on the defining module below.
+    fixture = Module()
+    Core.eval(fixture, :(import GeometricSolvers))
+    Core.eval(fixture, :(struct FixtureStep end))
+    Core.eval(fixture,
+        :(GeometricSolvers.init_state(m::FixtureStep, prob, x, p) = nothing))
+
+    # The first argument of each `init_state` method of the package is the method: split every
+    # `Union` (the combinator list of `composition/implicit.jl`, the `MultisecantMethod` alias),
+    # unwrap each member to its type name, and leave out `Any`, the untyped method of the methods
+    # that pass it on to an inner problem (the deflated, reparametrized, stationarity and
+    # eliminated problems).
     derived = Set{Any}()
     for m in methods(init_state)
+        m.module === GeometricSolvers || continue
         first_arg = Base.unwrap_unionall(m.sig).parameters[2]
         for member in Base.uniontypes(first_arg)
             member === Any && continue
