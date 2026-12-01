@@ -306,8 +306,9 @@ end
 end
 
 # `F(x) = x - 1` from `x = 0` with `μ = 10` and the inner tolerance `1e-12`: the line search
-# measures the slope of the regularized step, as for the dense `Newton`, and takes its steps; a
-# step kind from the residual ratio of `J + μ I` stalls at `‖F‖ = √3` after 2 iterations.
+# reads the measured slope of the regularized step, as for the dense `Newton`, and takes its
+# steps; a step kind from the residual ratio of `J + μ I` stalls at `‖F‖ = √3` after 2
+# iterations.
 @testset "A regularized step measures its slope as the dense Newton does, $M, $T" for M in FIXED_METHODS,
     T in REAL_ELTYPES
 

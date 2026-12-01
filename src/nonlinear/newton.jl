@@ -2421,11 +2421,11 @@ end
 # The globalization of a matrix-free direction `d` from `‖F_k‖ = fnorm`. It returns the result of
 # `globalize_merit!!`, whether the step measured `J d` itself, and then `ρ = ‖F + J d‖` and
 # `c = Re⟨F, F + J d⟩` of `J` without the shift. A step whose inner solve took the shift `μ > 0`,
-# under a line search and with `‖F_k‖ > 0`, measures the slope `φ′(0) = 2 Re⟨F, J d⟩` as the line
-# search measures it for `MeasuredSlope()`, at `x` and with its one product, and passes the number
-# as the step kind: the same product gives the linear residual of `J` that the Choice 1 forcing term
-# of the next step reads, where the residual of the inner solve is that of `J + μ I`. Any other
-# step globalizes under the step kind of `krylov_stepkind`.
+# under a line search other than `Static` and with `‖F_k‖ > 0`, measures the slope
+# `φ′(0) = 2 Re⟨F, J d⟩` as the line search measures it for `MeasuredSlope()`, at `x` and with its
+# one product, and passes the number as the step kind: the same product gives the linear residual
+# of `J` that the Choice 1 forcing term of the next step reads, where the residual of the inner
+# solve is that of `J + μ I`. Any other step globalizes under the step kind of `krylov_stepkind`.
 @inline function globalize_krylov!!(
         state::NewtonState, m::Newton, prob, x, Fx, d, p, resnorm, fnorm::R, η) where {R}
     jvpprep = merit_jvp(state.jvpprep)

@@ -727,9 +727,9 @@ end
     end
 
     # `S(x) = ½ ‖x - 1‖²` from `x = 0` with `μ = 10` and the inner tolerance `1e-12`: the line
-    # search reads the measured slope of the regularized step, as for the dense `Newton`, and takes its
-    # steps; a step kind from the residual ratio of `J + μ I` stalls at `‖F‖ = √3` after 2
-    # iterations.
+    # search reads the measured slope of the regularized step, as for the dense `Newton`, and
+    # takes its steps; a step kind from the residual ratio of `J + μ I` stalls at `‖F‖ = √3`
+    # after 2 iterations.
     @testset "A regularized MINRESQLP step measures its slope as the dense Newton does, $T" for T in REAL_ELTYPES
         prob = StationarityProblem((x, p) -> sum(abs2, x .- 1) / 2)
         glob = Backtracking(; c₁ = 0.5)
