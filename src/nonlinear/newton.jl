@@ -107,10 +107,10 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
   the linear residual ``J d + F`` to zero, which a least-squares step with more residuals than
   unknowns does not reach, and the refusal raises an `ArgumentError` where the state is built.
 - `regularization::R`: non-negative finite diagonal shift ``μ ≥ 0`` added as ``J + μ I`` before
-  factorisation when `μ > 0`. A step with `μ > 0` has the step kind [`MeasuredSlope`](@ref),
-  with a factorisation and with a matrix-free linear method, so every line search but
-  [`Static`](@ref) evaluates its slope with one product of ``J``; a matrix-free step with `μ = 0`
-  has it too where its inner solve stops short of the forcing term. A
+  factorisation when `μ > 0`. A step with `μ > 0` evaluates its slope with one product of ``J``
+  under every line search but [`Static`](@ref): a factorising step has the step kind
+  [`MeasuredSlope`](@ref), and a matrix-free step evaluates the slope itself and passes the
+  number; with `μ = 0` it has `MeasuredSlope` where its inner solve misses the forcing term. A
   [`LeastSquaresProblem`](@ref) with more residuals than unknowns takes none, and `μ > 0` raises
   an `ArgumentError` where the state is built.
 - `reuse::K`: `nothing` (`K = Nothing`, factorise at every step) or `Int32(k)` (`K = Int32`,
@@ -2273,7 +2273,7 @@ end
 # A `Newton` whose linear method is a `GMRES` forms no Jacobian: the step solves `J d = -F` with a
 # Jacobian–vector product, to the relative tolerance of the forcing term, and globalizes the
 # direction under the step kind `InexactStep(η_ach)` of Eisenstat and Walker (1996, p. 24) where
-# the inner solve meets the forcing term on `J`, and under `MeasuredSlope()` otherwise. The
+# the inner solve meets the forcing term on `J`, else `MeasuredSlope()` or its measured slope. The
 # linear-solver workspace of the state is its `GMRESWorkspace`, and it is `nothing` for every
 # factorising method. The hooks route to these bodies on that workspace and not on the type of the
 # linear method: a method on `Newton{<:GMRES}` is ambiguous with the ones on a `DogLeg` or a
