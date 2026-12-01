@@ -1749,7 +1749,7 @@
 ### K182 · On an array iterate, the inner solve of `BlockEliminated` at an outer trial after a rejected one starts from the inner iterate of the rejected trial, where a static iterate starts from that of the accepted point
 
 - **location:** `src/nonlinear/eliminate.jl:1703-1706` (`_eliminate_r3!` starts from
-  `ws.y_warm`, which the last inner solve wrote), `:2037-2046` (`residual!!` of the R3 outer
+  `ws.y_warm`, which the last inner solve wrote), `:2151-2157` (`residual!!` of the R3 outer
   problem, called once per trial); the R1 outer problem carries the `y` of the accepted point,
   `:2592` and `:2601-2602`
 - **evidence:** inner equation `y + y³/3 − z = 0`, outer equation `atan(y − 1) = 0`,

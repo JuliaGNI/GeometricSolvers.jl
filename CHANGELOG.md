@@ -30,13 +30,18 @@ so that a compat-only bump can be told apart from an interface change.
   `LevenbergMarquardt{Float64, Val{_A}} where _A`. Julia did not inline the keyword body of the
   constructor, and it propagated the constant `scaling` into that body only when every argument
   was a constant; the constructor is now marked `Base.@constprop :aggressive`. `BlockEliminated`
-  inferred its default `linear_inner = false` concretely with runtime index tuples and a runtime
-  `inner_method` only where Julia inlined its keyword body: under code coverage
-  (`--code-coverage=user`, Julia 1.13.4) it inferred `BlockEliminated{…, _A, Nothing} where _A`,
-  and it carries the same mark now. `VariableProjection` infers its defaults concretely in both
-  cases; tests pin all three. The fix covers these three constructors
-  only: `Newton(; globalization = lm)` with a runtime argument still infers an abstract type,
-  also for a concrete `lm` (K186).
+  had the same defect. On a `NonlinearProblem` with runtime `Vector{Int}` indices, the documented
+  form `BlockEliminated(prob, [1]; outer = [2])` inferred
+  `BlockEliminated{…, _A, Nothing} where _A` for the default `linear_inner = false`, with or
+  without a runtime `inner_method`. With runtime index tuples the default was concrete, except
+  under code coverage (`--code-coverage=user`, Julia 1.13.4), where it was abstract too, as was a
+  constant `linear_inner = true` with runtime tuple or vector indices. All of these infer
+  concretely now, with and without coverage. `VariableProjection`, and `BlockEliminated` on a
+  `LeastSquaresProblem` (which forwards to it), already inferred their defaults concretely with
+  runtime `Vector` indices; tests pin all three: the defaults with runtime index tuples and
+  vectors, and the constant `linear_inner = true` with runtime indices. The fix covers these three
+  constructors only: `Newton(; globalization = lm)` with a runtime argument still infers an
+  abstract type, also for a concrete `lm` (K186).
 
 
 ## [0.1.1] — 2026-12-01

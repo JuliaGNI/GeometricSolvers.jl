@@ -415,10 +415,11 @@ end
 end
 
 # Constructors called from a runtime context: `@inferred` on a literal keyword value would see a
-# constant, so the index tuples, the inner method and each choice reach the constructor as
-# arguments of a function.
+# constant, so the indices, the inner method and each choice reach the constructor as arguments
+# of a function. `be_true` passes the constant `linear_inner = true` beside runtime indices.
 be_default(prob, inner, outer, m) = BlockEliminated(prob, inner; outer, inner_method = m)
 be_linear(prob, inner, outer, li) = BlockEliminated(prob, inner; outer, linear_inner = li)
+be_true(prob, inner, outer) = BlockEliminated(prob, inner; outer, linear_inner = true)
 vp_default(prob, inner, outer, m) = VariableProjection(prob, inner; outer, inner_method = m)
 function vp_choice(prob, inner, outer, jm, li)
     return VariableProjection(prob, inner; outer, jacobian_mode = jm, linear_inner = li)
@@ -432,17 +433,20 @@ end
     prob_ls = LeastSquaresProblem(r_ls6, 6)
     newton_qr = Newton(; linsolve = QRFactorization())
 
-    # The defaults, with runtime index tuples and a runtime inner method.
-    for m in (Newton(; linsolve = SVDFactorization()), newton_qr)
-        be = @inferred be_default(prob_nl, (1, 2), (3, 4), m)
+    # The defaults, with runtime index tuples or vectors and a runtime inner method.
+    for m in (Newton(; linsolve = SVDFactorization()), newton_qr), vec in (false, true)
+
+        idx(t) = vec ? collect(t) : t
+        be = @inferred be_default(prob_nl, idx((1, 2)), idx((3, 4)), m)
         @test be.linear_inner === false
         @test be.inner_method === m
-        @test typeof(be) === typeof(BlockEliminated(prob_nl, (1, 2); outer = (3, 4),
+        @test typeof(be) ===
+              typeof(BlockEliminated(prob_nl, idx((1, 2)); outer = idx((3, 4)),
             inner_method = m, linear_inner = false))
-        ref = VariableProjection(prob_ls, (1, 2); outer = (3,), inner_method = m,
+        ref = VariableProjection(prob_ls, idx((1, 2)); outer = idx((3,)), inner_method = m,
             jacobian_mode = :kaufman, linear_inner = true)
         for ctor in (vp_default, be_default)
-            vp = @inferred ctor(prob_ls, (1, 2), (3,), m)
+            vp = @inferred ctor(prob_ls, idx((1, 2)), idx((3,)), m)
             @test vp.jacobian_mode === :kaufman
             @test vp.linear_inner === true
             @test typeof(vp) === typeof(ref)
@@ -457,6 +461,8 @@ end
               typeof(BlockEliminated(prob_nl, (1, 2); outer = (3, 4), linear_inner = li))
         @test be_linear(prob_nl, (1, 2), (3, 4), li) === be
     end
+    be = @inferred be_true(prob_nl, (1, 2), (3, 4))
+    @test be.linear_inner === true
     for jm in (:kaufman, :golub_pereyra), li in (false, true)
 
         ref = VariableProjection(prob_ls, (1, 2); outer = (3,), jacobian_mode = jm,
