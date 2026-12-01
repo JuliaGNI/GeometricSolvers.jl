@@ -165,20 +165,24 @@ so that a compat-only bump can be told apart from an interface change.
   and is taken. Before, the iteration took the step and went on to its `max_iterations` (50 by
   default), evaluating the Jacobian of the whole problem at every step. That happened whenever the
   inner residual sat at a floor above the inner tolerance: an inner block with no root, or a
-  residual whose evaluation does not reach `10 eps max(1, ‖F_y⁰‖)`. The inner iteration now keeps
-  the iterate before that step, which every taken step has lowered (or, for `VariableProjection`,
-  kept; `BlockEliminated` then applies its one Newton correction to it, as before),
-  and the solve is still counted as a failure in `status.step_failures`.
-  In MultisymplecticIntegrators' projected Levenberg–Marquardt solve,
-  which runs `BlockEliminated` (`Wave`, two steps, cap 20, `:tsr`, one run, aarch64 Mac, Julia
-  1.13.4), the run time fell from 108.3 s to 15.0 s, with the same residuals and solution errors
-  to three digits. The testset "An inner step that does not lower the inner residual ends the
-  inner iteration" of `test/nonlinear/eliminate.jl` checks each of the four loops on
-  `y² + 1 = 0`; the testset "A full inner step that keeps the inner residual is halved" checks
-  that the two `BlockEliminated` loops halve a full step that only keeps the residual, as on
-  `y² − 5 = 0` from `y = 1`, and do not end the iteration at it; the testset "A Gauss–Newton
-  inner step that keeps the residual is taken" checks that `VariableProjection` still converges to
-  `y = log 2` on `(eʸ − 1, eʸ − 3)`.
+  residual whose evaluation does not reach `10 eps max(1, ‖F_y⁰‖)`. Only an iteration without a
+  projection stops. An iteration whose inner Jacobian (`J_yy` for `BlockEliminated`, `Φ` for
+  `VariableProjection`) is rank-deficient first projects `y ← J⁺J y` and then takes its step, as
+  before. After a stop, the inner iteration keeps the iterate it started that step from, and the
+  solve is still counted as a failure in `status.step_failures`. `BlockEliminated` applies no
+  Newton correction then: it returns that iterate, and evaluates the reduced residual `F_{E_z}`
+  there. The testset "An inner step that does not lower the inner residual ends the inner
+  iteration" of `test/nonlinear/eliminate.jl` checks each of the four loops on `y² + 1 = 0`, and
+  that `BlockEliminated` returns the kept iterate with the reduced residual evaluated there; the
+  testset "An inner step after a rank-deficient projection is taken" checks that
+  `BlockEliminated` with `Newton`, `VariableProjection` with `linear_inner = false` and
+  `GaussNewton`, and the `VariableProjection` inner iteration alone reach the root of
+  `(y₁ + y₂² − z, y₁ + y₂² − z, z − 1)` with inner variables `(y₁, y₂)`, for an `SVector` and a
+  `Vector`; the testset "A full inner step that keeps the inner residual is halved" checks that the
+  two `BlockEliminated` loops halve a full step that only keeps the residual, as on `y² − 5 = 0`
+  from `y = 1`, and do not end the iteration at it; the testset "A Gauss–Newton inner step that
+  keeps the residual is taken" checks that `VariableProjection` still converges to `y = log 2` on
+  `(eʸ − 1, eʸ − 3)`.
 - **The in-place UMFPACK solve works on Julia 1.13.0–1.13.2.** `ldiv!!` for a `UMFPACKLU` passed an
   aliased right-hand side to `ldiv!`, which the SparseArrays of those releases refuses with
   `ArgumentError: output array must not be aliased with input array`; it now passes a copy then.
