@@ -165,11 +165,11 @@ so that a compat-only bump can be told apart from an interface change.
   and is taken. Before, the iteration took the step and went on to its `max_iterations` (50 by
   default), evaluating the Jacobian of the whole problem at every step. That happened whenever the
   inner residual sat at a floor above the inner tolerance: an inner block with no root, or a
-  residual whose evaluation does not reach `10 eps ‖F_y⁰‖`. The inner iteration now keeps the
-  iterate before that step, which every taken step has lowered (or, for `VariableProjection`,
-  kept; `BlockEliminated` then applies its
-  one Newton correction to it, as before), and the solve is still counted as a failure in
-  `status.step_failures`. In MultisymplecticIntegrators' projected Levenberg–Marquardt solve,
+  residual whose evaluation does not reach `10 eps max(1, ‖F_y⁰‖)`. The inner iteration now keeps
+  the iterate before that step, which every taken step has lowered (or, for `VariableProjection`,
+  kept; `BlockEliminated` then applies its one Newton correction to it, as before),
+  and the solve is still counted as a failure in `status.step_failures`.
+  In MultisymplecticIntegrators' projected Levenberg–Marquardt solve,
   which runs `BlockEliminated` (`Wave`, two steps, cap 20, `:tsr`, one run, aarch64 Mac, Julia
   1.13.4), the run time fell from 108.3 s to 15.0 s, with the same residuals and solution errors
   to three digits. The testset "An inner step that does not lower the inner residual ends the
