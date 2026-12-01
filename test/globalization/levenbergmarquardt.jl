@@ -1,5 +1,6 @@
 # `LevenbergMarquardt`, the damped-step globalization of `Newton`: the parameters and their
-# validation, the adapted damping, the rule state and its fail-closed initialisation, the damped
+# validation, the concrete type that the constructor infers from runtime arguments and from the
+# `Val` form of `scaling`, the adapted damping, the rule state and its fail-closed initialisation, the damped
 # step against the damped normal equations in every element type and on both array ranks, the one
 # factorisation per Jacobian across rejected trials, the one triangularisation of `[J | -F]` per
 # outer step of the stacked solve, the truncation of the ranks the factor drops, the damping in the
@@ -228,6 +229,16 @@ function damped_reference_diagonal(A, b, μ)
     return -((transpose(A) * A + μ * D) \ (transpose(A) * (-b)))
 end
 
+# Constructors called from a runtime context: `@inferred` on a literal keyword value would see a
+# constant, so each value reaches the constructor as an argument of a function.
+function lm_kw(::Type{R}, ::Val{k}, v) where {R, k}
+    LevenbergMarquardt(R; NamedTuple{(k,)}((v,))...)
+end
+function lm_all(::Type{R}, μ₀, μ_min, μ_max, μ_decrease, μ_increase, ρ_accept) where {R}
+    return LevenbergMarquardt(R; μ₀, μ_min, μ_max, μ_decrease, μ_increase, ρ_accept)
+end
+lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, scaling)
+
 @testset "LevenbergMarquardt" begin
     @testset "Constructor, validation and Adapt (MU9)" begin
         lm = LevenbergMarquardt()
@@ -264,6 +275,44 @@ end
         @test adapted.μ₀ === Float32(1e-6)
         @test adapted.μ_decrease === Float32(1.0 / 3.0)
         @test adapted.scaling === Val(:none)
+    end
+
+    @testset "The constructor infers a concrete type from runtime arguments, $R" for R in (
+        Float32, Float64)
+        values = (μ₀ = 1e-3, μ_min = 1e-12, μ_max = 1e10, μ_decrease = 0.5,
+            μ_increase = 3.0, ρ_accept = 0.1)
+        for (k, v) in pairs(values), x in (v, R(v))
+
+            lm = @inferred lm_kw(R, Val(k), x)
+            @test lm isa LevenbergMarquardt{R, Val{:none}}
+            @test getfield(lm, k) === R(v)
+        end
+        lm = @inferred lm_all(R, 1e-3, 1e-12, 1e10, 0.5, 3.0, 0.1)
+        @test lm isa LevenbergMarquardt{R, Val{:none}}
+        @test (lm.μ₀, lm.μ_min, lm.μ_max, lm.μ_decrease, lm.μ_increase, lm.ρ_accept) ===
+              map(R, (1e-3, 1e-12, 1e10, 0.5, 3.0, 0.1))
+
+        # The `Val` form of each scaling gives the type of its `Symbol` form.
+        for s in (:none, :diagonal)
+            lm = @inferred lm_scaling(R, 1e-3, Val(s))
+            @test typeof(lm) === LevenbergMarquardt{R, Val{s}}
+            @test lm.scaling === Val(s)
+            @test lm.μ₀ === R(1e-3)
+            @test typeof(LevenbergMarquardt(R; μ₀ = 1e-3, scaling = s)) === typeof(lm)
+            # A runtime `Symbol` gives the same value, through a dynamic type.
+            @test lm_scaling(R, 1e-3, s) === lm
+        end
+
+        # An invalid scaling raises the same error as a `Symbol` and as a `Val`.
+        for bad in (:foo, :Diagonal)
+            msg = "LevenbergMarquardt requires scaling ∈ (:none, :diagonal); got scaling = " *
+                  repr(bad)
+            @test_throws ArgumentError(msg) LevenbergMarquardt(R; scaling = bad)
+            @test_throws ArgumentError(msg) LevenbergMarquardt(R; scaling = Val(bad))
+            @test_throws ArgumentError(msg) lm_scaling(R, 1e-3, Val(bad))
+        end
+        @test_throws r"^TypeError: in keyword argument scaling, expected Union\{Symbol, Val\}" LevenbergMarquardt(
+            R; scaling = "none")
     end
 
     @testset "Damped step against the damped normal equations in ELTYPES" begin

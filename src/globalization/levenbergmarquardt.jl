@@ -44,6 +44,11 @@ a `μ` above `μ₀` sets `limited` in its [`StepInfo`](@ref). The parameters sa
 :diagonal)`, else the constructor raises an `ArgumentError`; [`ToReal`](@ref) converts them to the
 real type of the iterate. `Newton(; globalization = LevenbergMarquardt(), reuse = k)` raises an
 `ArgumentError`.
+
+`scaling` also takes `Val(:none)` or `Val(:diagonal)`, which give the type of their `Symbol`.
+The scaling is the type parameter `S = Val{scaling}`, so the result type is inferred concretely
+for a constant `Symbol` or a `Val`, but not for a `Symbol` known only at run time; give the `Val`
+form there.
 """
 struct LevenbergMarquardt{R <: AbstractFloat, S}
     μ₀::R
@@ -57,7 +62,18 @@ end
 
 Adapt.@adapt_structure LevenbergMarquardt
 
-function LevenbergMarquardt(
+# The value of a constructor choice that becomes a type parameter, given as a `Symbol` or `Bool`
+# or as its `Val`. The `Val` form carries the value in its type, so the constructor's result type
+# follows from the argument types alone. `LevenbergMarquardt`, `BlockEliminated` and
+# `VariableProjection` read their choices through it.
+@inline _unval(x::Union{Symbol, Bool}) = x
+@inline _unval(::Val{x}) where {x} = x
+
+# The type parameter `S` comes from the value of `scaling`. Julia propagates a constant argument
+# into a call that it does not inline only for a method marked `:aggressive`, and the keyword body
+# of this constructor is too large to inline, so without the mark a runtime real keyword would
+# leave the constant default `scaling` unknown and the result type abstract.
+Base.@constprop :aggressive function LevenbergMarquardt(
         ::Type{R} = Float64;
         μ₀::Real = R(1e-6),
         μ_min::Real = max(R(1e-15), 4 * eps(R)),
@@ -65,7 +81,8 @@ function LevenbergMarquardt(
         μ_decrease::Real = R(1) / R(3),
         μ_increase::Real = R(4),
         ρ_accept::Real = zero(R),
-        scaling::Symbol = :none) where {R <: AbstractFloat}
+        scaling::Union{Symbol, Val} = :none) where {R <: AbstractFloat}
+    s = _unval(scaling)
     μ₀_r = R(μ₀)
     μ_min_r = R(μ_min)
     μ_max_r = R(μ_max)
@@ -89,12 +106,12 @@ function LevenbergMarquardt(
         throw(ArgumentError(
             "LevenbergMarquardt requires 0 ≤ ρ_accept < 1; got ρ_accept = $ρ_accept"))
     end
-    if !(scaling === :none || scaling === :diagonal)
+    if !(s === :none || s === :diagonal)
         throw(ArgumentError(
-            "LevenbergMarquardt requires scaling ∈ (:none, :diagonal); got scaling = $(repr(scaling))"))
+            "LevenbergMarquardt requires scaling ∈ (:none, :diagonal); got scaling = $(repr(s))"))
     end
-    return LevenbergMarquardt{R, Val{scaling}}(
-        μ₀_r, μ_min_r, μ_max_r, μ_dec_r, μ_inc_r, ρ_acc_r, Val(scaling))
+    return LevenbergMarquardt{R, Val{s}}(
+        μ₀_r, μ_min_r, μ_max_r, μ_dec_r, μ_inc_r, ρ_acc_r, Val(s))
 end
 
 # Whether the damped step of this method comes from the one SVD factor of `J(x)`, which every

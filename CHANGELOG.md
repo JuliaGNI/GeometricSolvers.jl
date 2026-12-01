@@ -7,6 +7,34 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [Unreleased] — targeting 0.1.2
+
+### New Features
+
+- **`scaling` of `LevenbergMarquardt` takes `Val(:none)` and `Val(:diagonal)`, `linear_inner` of
+  `BlockEliminated` and `VariableProjection` takes `Val(false)` and `Val(true)`, and
+  `jacobian_mode` of `VariableProjection` takes `Val(:kaufman)` and `Val(:golub_pereyra)`, also
+  through `BlockEliminated` on a `LeastSquaresProblem`** (K180). Each choice is a type parameter
+  of the result, and the `Val` form carries it in the argument type, so a caller whose choice is
+  not a constant at compile time still gets a concrete result type. Each `Val` gives the type and
+  the value of its `Symbol` or `Bool`, and an invalid `Val`, such as `scaling = Val(:foo)`, raises
+  the `ArgumentError` of its `Symbol`. A `Symbol` or a `Bool` known only at run time still gives
+  an abstract result type, as the docstrings say.
+
+### Bug Fixes
+
+- **`LevenbergMarquardt(R; …)` infers a concrete type when one or more of its real keywords
+  (`μ₀`, `μ_min`, `μ_max`, `μ_decrease`, `μ_increase`, `ρ_accept`) are runtime values and
+  `scaling` is a constant, its default included** (K180). Before,
+  `mk(μ) = LevenbergMarquardt(Float64; μ₀ = μ)` inferred
+  `LevenbergMarquardt{Float64, Val{_A}} where _A`, so a method built in a function from runtime
+  values cost one dynamic dispatch per solve. Julia did not inline the keyword body of the
+  constructor, and it propagated the constant `scaling` into that body only when every argument
+  was a constant; the constructor is now marked `Base.@constprop :aggressive`. `BlockEliminated`
+  and `VariableProjection` already inferred their defaults concretely with runtime index tuples
+  and a runtime `inner_method`; tests now pin that.
+
+
 ## [0.1.1] — 2026-12-01
 
 ### New Features
