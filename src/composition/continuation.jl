@@ -97,7 +97,7 @@ device array iterate raises an `ArgumentError` in `init_state`.
 Like every combinator, `Continuation` refuses a `ForwardDiff.Dual` in `x₀` or `p` in
 [`solve`](@ref) and a [`LeastSquaresProblem`](@ref) in `init_state`.
 """
-struct Continuation{H <: Homotopy, M, R <: AbstractFloat}
+struct Continuation{H <: Homotopy, M, R <: AbstractFloat} <: NonlinearMethod
     homotopy::H
     method::M
     h₀::R

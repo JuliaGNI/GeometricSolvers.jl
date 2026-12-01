@@ -18,6 +18,23 @@ a combinator raises an `ArgumentError` for a [`LeastSquaresProblem`](@ref).
 abstract type AbstractNonlinearProblem end
 
 """
+    NonlinearMethod
+
+The supertype of the nonlinear methods: [`Newton`](@ref), which [`GaussNewton`](@ref) and
+[`QuasiNewton`](@ref) return, [`Picard`](@ref), and the combinators [`Additive`](@ref),
+[`Anderson`](@ref), [`Broyden`](@ref), [`Continuation`](@ref), [`Fallback`](@ref),
+[`Multiplicative`](@ref), [`LeftPreconditioned`](@ref), [`RAS`](@ref), [`Repeat`](@ref) and
+[`Switch`](@ref). For every subtype `m`, [`init`](@ref)`(prob::AbstractNonlinearProblem, x₀, m, p)`
+accepts `m` and returns a solver, a [`NonlinearSolver`](@ref) or, for a [`Reparametrized`](@ref)
+problem, a [`ReparametrizedSolver`](@ref), whose [`solve!`](@ref) returns the solution and a
+[`SolverStatus`](@ref); which problem types a method takes is stated in its own docstring.
+Another package dispatches on it to write one method for every method of this package. The type
+carries no field and no method of its own, and no signature of [`init`](@ref) or [`solve`](@ref)
+names it: they take the method untyped.
+"""
+abstract type NonlinearMethod end
+
+"""
     NonlinearProblem(F; jacobian_prototype = nothing)
     NonlinearProblem(F, J; jacobian_prototype = nothing)
     NonlinearProblem(F, J; jacobian_prototype = nothing,

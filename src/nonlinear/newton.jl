@@ -194,7 +194,8 @@ is an `ArgumentError`.
   before every Jacobian-vector product.
 """
 struct Newton{L, G, J, RF, R <: Real, K <: Union{Nothing, Int32},
-    B <: Union{Val{false}, Val{true}}, U <: Union{Nothing, BroydenUpdate}}
+    B <: Union{Val{false}, Val{true}}, U <: Union{Nothing, BroydenUpdate}} <:
+       NonlinearMethod
     linsolve::L
     globalization::G
     jacobian::J

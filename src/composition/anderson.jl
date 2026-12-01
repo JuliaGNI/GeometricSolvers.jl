@@ -55,7 +55,8 @@ Keywords:
     Scientific Computing 45(4), A1571–A1590.
     [doi:10.1137/22M1536741](https://doi.org/10.1137/22M1536741)
 """
-struct Anderson{m, M, R <: Real, K <: Union{Nothing, R}, S <: Union{Nothing, R}}
+struct Anderson{m, M, R <: Real, K <: Union{Nothing, R}, S <: Union{Nothing, R}} <:
+       NonlinearMethod
     member::M
     c_s::R
     κ_bar::K
@@ -175,7 +176,8 @@ while `Anderson()` wraps the undamped `Picard()`.
     Scientific Computing 45(4), A1571–A1590.
     [doi:10.1137/22M1536741](https://doi.org/10.1137/22M1536741)
 """
-struct Broyden{m, M, R <: Real, K <: Union{Nothing, R}, S <: Union{Nothing, R}}
+struct Broyden{m, M, R <: Real, K <: Union{Nothing, R}, S <: Union{Nothing, R}} <:
+       NonlinearMethod
     member::M
     c_s::R
     κ_bar::K

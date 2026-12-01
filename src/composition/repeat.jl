@@ -11,7 +11,7 @@ longest sub-step is `shortened` in its [`StepInfo`](@ref), so the rate test of [
 does not read it: its sub-steps cancel, as along a cycle of `method`, and its small norm is no
 sign of a contraction.
 """
-struct Repeat{M}
+struct Repeat{M} <: NonlinearMethod
     method::M
     count::Int32
     # `adapt` rebuilds a `Repeat` through this constructor, and a device kernel cannot format a
