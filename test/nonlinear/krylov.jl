@@ -791,6 +791,85 @@ end
     @test st.jvp_calls >= st.iterations
 end
 
+# ─── The step kind of a short or regularized step ────────────────────────────
+
+# `F(x) = A x - b` with `A = [1e-3 1; -1 1e-3]` and `b = (1, 0)`: one GMRES iteration from `x = 0`
+# leaves the relative linear residual `≈ 1`, far above the forcing term `0.5`. With
+# `InexactStep(min(ratio, η))` the search asks for more decrease than the direction gives and the
+# solve stalls at `‖F‖ = 1` after 2 iterations. The measured slope accepts the small decrease the
+# direction gives: the solve runs to the iteration cap at `‖F‖ ≈ 1 - 5e-5`; the bound
+# `1 - 2.5e-5` lies halfway between the two.
+@testset "A step short of the forcing term measures its slope, $T" for T in REAL_ELTYPES
+    A = T[1e-3 1; -1 1e-3]
+    b = T[1, 0]
+    prob = NonlinearProblem((r, x, q) -> (mul!(r, A, x); r .-= b; r))
+    m = Newton(; linsolve = GMRES(; maxiter = 1, forcing = FixedForcing(0.5)),
+        globalization = Backtracking())
+    _, st = solve(prob, zeros(T, 2), m)
+    @test st.code == GeometricSolvers.MAXITERS
+    @test st.iterations == 100
+    @test st.fnorm < 1 - 2.5e-5
+end
+
+# `F(x) = x - 1` from `x = 0` with `μ = 10`: the regularized direction scales `‖F‖` by `10/11` per
+# step, whose residual ratio on `J + μ I` is no bound on `‖F + J d‖`. With a step kind that reads
+# that ratio, the solve stalls at `‖F‖ = √3` after 2 iterations; with the measured slope it takes
+# the steps of the dense `Newton`, which measures the slope of a regularized step too. The
+# tolerance `1e-6` is far above the inner tolerance `1e-12` and below the change of `‖F‖` by
+# `1/11` per step.
+@testset "A regularized step measures its slope as the dense Newton does, $T" for T in REAL_ELTYPES
+    prob = NonlinearProblem((r, x, q) -> (r .= x .- 1; r))
+    _, ref = solve(prob, zeros(T, 3),
+        Newton(; regularization = 10.0, globalization = Backtracking(; c₁ = 0.5)))
+    for glob in (Backtracking(; c₁ = 0.5), Bisection(), StrongWolfe())
+        m = Newton(;
+            linsolve = GMRES(; forcing = FixedForcing(1e-12)), regularization = 10.0,
+            globalization = glob)
+        _, st = solve(prob, zeros(T, 3), m)
+        _, st_dense = solve(prob, zeros(T, 3),
+            Newton(; regularization = 10.0, globalization = glob))
+        @test st.code == st_dense.code
+        @test st.iterations == st_dense.iterations
+        @test isapprox(st.fnorm, st_dense.fnorm; rtol = 1e-6)
+        glob isa Backtracking && @test st.iterations > 2
+    end
+    # on `JLArray`, the slope runs through the same product
+    m = Newton(; linsolve = GMRES(; forcing = FixedForcing(1e-12)), regularization = 10.0,
+        globalization = Backtracking(; c₁ = 0.5))
+    _, st_jl = solve(prob, JLArray(zeros(T, 3)), m)
+    @test st_jl.code == ref.code
+    @test st_jl.iterations == ref.iterations
+    @test isapprox(st_jl.fnorm, ref.fnorm; rtol = 1e-6)
+end
+
+# The rule at its edges: a ratio equal to the forcing term meets it, a zero residual norm takes
+# `InexactStep(0)` with or without a shift, and a shift or a ratio above `η` takes the slope.
+@testset "The step kind of a matrix-free step at its edges, $T" for T in REAL_ELTYPES
+    stepkind = GeometricSolvers.krylov_stepkind
+    η = T(0.5)
+    @test stepkind(0, T(0.25), one(T), η) === InexactStep(T(0.25))
+    @test stepkind(0, η, one(T), η) === InexactStep(η)
+    @test stepkind(0, nextfloat(η), one(T), η) === GeometricSolvers.MeasuredSlope()
+    @test stepkind(T(10), T(0.25), one(T), η) === GeometricSolvers.MeasuredSlope()
+    @test stepkind(T(10), zero(T), one(T), η) === GeometricSolvers.MeasuredSlope()
+    @test stepkind(0, zero(T), zero(T), η) === InexactStep(zero(T))
+    @test stepkind(T(10), zero(T), zero(T), η) === InexactStep(zero(T))
+end
+
+# A step that meets the forcing term with `μ = 0` keeps the step kind of its attained ratio, which
+# costs no product: where `Backtracking` accepts every full step, its solve takes the products of
+# `Static`, those of its inner solves.
+@testset "A step that meets the forcing term takes no product for its slope, $T" for T in REAL_ELTYPES
+    x₀ = T.(collect(R5_COUPLED_X))
+    lin = GMRES(; maxiter = 8, forcing = FixedForcing(1e-6))
+    _, st_s = solve(r5_coupled(T), copy(x₀), Newton(; linsolve = lin))
+    _, st_b = solve(r5_coupled(T), copy(x₀),
+        Newton(; linsolve = lin, globalization = Backtracking()))
+    @test st_s.code == st_b.code == SUCCESS
+    @test st_b.iterations == st_s.iterations > 1
+    @test st_b.jvp_calls == st_s.jvp_calls
+end
+
 # ─── The Arnoldi orthogonalisation ───────────────────────────────────────────
 
 # The reductions of the Arnoldi process, counted at the array level on `JLArray`: every `sum` and
@@ -1762,11 +1841,14 @@ end
     Base.JLOptions().check_bounds == 1 && continue
     R = real(T)
     x₀ = T.(collect(R5_COUPLED_X))
+    # the last row is a regularized step, whose line search measures the slope
     for m in (Newton(; linsolve = GMRES(; maxiter = 8)),
         Newton(; linsolve = GMRES(; maxiter = 8, forcing = FixedForcing(R(1e-10))),
         globalization = Backtracking()),
         Newton(; linsolve = GMRES(; maxiter = 8, forcing = FixedForcing(R(1e-10))),
-        globalization = DogLeg()))
+        globalization = DogLeg()),
+        Newton(; linsolve = GMRES(; maxiter = 8, forcing = FixedForcing(R(1e-10))),
+        globalization = Backtracking(), regularization = R(0.1)))
         solver = init(r5_coupled(T), copy(x₀), m)
         @test solve_allocations(solver, x₀, similar(x₀)) == 0
     end
@@ -2158,7 +2240,7 @@ function invariant_krylov_system(::Type{T}, kind::Symbol) where {T}
     return T.(repeat([2, 5, 11], 34)[1:n]), T.(collect(range(-1, 1; length = n)))
 end
 
-@testset "A reduced basis on a Krylov space invariant to its round-off converges in one cycle, mgs = $mgs, $kind, $TB on $T" for T in REAL_ELTYPES,
+@testset "A reduced basis on a Krylov space invariant to its round-off converges within the cap of 20 iterations, mgs = $mgs, $kind, $TB on $T" for T in REAL_ELTYPES,
     TB in filter(S -> sizeof(S) < sizeof(T), (Float16, REAL_ELTYPES...)),
     mgs in (false, true), kind in (:scaled_identity, :three_eigenvalues)
 

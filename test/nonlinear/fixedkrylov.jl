@@ -282,6 +282,60 @@ end
     @test maximum(abs, x .- 1) <= sqrt(eps(T)) * norm(F₀) / 2 + 4 * eps(T)
 end
 
+# ─── The step kind of a short or regularized step ────────────────────────────
+
+# `F(x) = A x - b` with `A = [1e-3 1; -1 1e-3]` and `b = (1, 0)`, and one inner iteration, whose
+# relative linear residual is near 1, above the forcing term `0.5`: the line search measures the
+# slope of the step, and the solve runs to the iteration cap with a lower `‖F‖` than the bound
+# `InexactStep(η)` leaves, which stalls `DQGMRES` at `‖F‖ = 1` after 2 iterations and leaves
+# `BiCGStab` at `‖F‖ ≈ 0.99985` after 100. The measured slope gives `1 - 5e-5` and `0.9998`; each
+# bound lies halfway between.
+@testset "A step short of the forcing term measures its slope, $M, $T" for M in FIXED_METHODS,
+    T in REAL_ELTYPES
+
+    A = T[1e-3 1; -1 1e-3]
+    b = T[1, 0]
+    prob = NonlinearProblem((r, x, q) -> (mul!(r, A, x); r .-= b; r))
+    m = Newton(; linsolve = M(; maxiter = 1, forcing = FixedForcing(0.5)),
+        globalization = Backtracking())
+    _, st = solve(prob, zeros(T, 2), m)
+    @test st.code == GeometricSolvers.MAXITERS
+    @test st.iterations == 100
+    @test st.fnorm < (M === BiCGStab ? 0.999825 : 1 - 2.5e-5)
+end
+
+# `F(x) = x - 1` from `x = 0` with `μ = 10` and the inner tolerance `1e-12`: the line search
+# measures the slope of the regularized step, as for the dense `Newton`, and takes its steps; a
+# step kind from the residual ratio of `J + μ I` stalls at `‖F‖ = √3` after 2 iterations.
+@testset "A regularized step measures its slope as the dense Newton does, $M, $T" for M in FIXED_METHODS,
+    T in REAL_ELTYPES
+
+    prob = NonlinearProblem((r, x, q) -> (r .= x .- 1; r))
+    glob = Backtracking(; c₁ = 0.5)
+    _, ref = solve(prob, zeros(T, 3), Newton(; regularization = 10.0, globalization = glob))
+    m = Newton(; linsolve = M(; forcing = FixedForcing(1e-12)), regularization = 10.0,
+        globalization = glob)
+    _, st = solve(prob, zeros(T, 3), m)
+    @test st.code == ref.code
+    @test st.iterations == ref.iterations > 2
+    @test isapprox(st.fnorm, ref.fnorm; rtol = 1e-6)
+end
+
+# A step that meets the forcing term with `μ = 0` takes no product for its slope: where
+# `Backtracking` accepts every full step, its solve takes the products of `Static`.
+@testset "A step that meets the forcing term takes no product for its slope, $M, $T" for M in FIXED_METHODS,
+    T in REAL_ELTYPES
+
+    x₀ = T[0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 0.25, 1.25]
+    lin = fixed(M; maxiter = 20, forcing = FixedForcing(T(1e-6)))
+    prob = NonlinearProblem(r5_diagonal!)
+    _, st_s = solve(prob, copy(x₀), Newton(; linsolve = lin))
+    _, st_b = solve(prob, copy(x₀), Newton(; linsolve = lin, globalization = Backtracking()))
+    @test st_s.code == st_b.code == SUCCESS
+    @test st_b.iterations == st_s.iterations > 1
+    @test st_b.jvp_calls == st_s.jvp_calls
+end
+
 # ─── The four guards of BiCGStab ────────────────────────────────────────────
 
 # Each system makes one scalar of the recurrence exactly zero in Float32 and in Float64: `σ = r̂ᴴv`
@@ -314,8 +368,8 @@ end
 
 # The same systems as the Newton problems `F(x) = A x - b` from zero: the step goes on with the
 # direction of the guard, as after a `GMRES` breakdown on a singular operator. On the `ω` system the
-# direction `α p̂ = e₁` leaves `‖b - A d‖ = ‖b‖`, and the line search takes the forcing term as the
-# attained tolerance, which the ratio `1` of the direction exceeds; the solve then succeeds.
+# direction `α p̂ = e₁` leaves `‖b - A d‖ = ‖b‖`, a ratio `1` above the forcing term, so the line
+# search measures the slope of the direction; the solve then succeeds.
 @testset "The Newton step goes on after the BiCGStab guard on $name, $T" for (name, (
         A0, b0)) in GUARD_SYSTEMS,
     T in REAL_ELTYPES
@@ -702,8 +756,11 @@ end
     T in REAL_ELTYPES
 
     x₀ = T[0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 0.25, 1.25]
-    for globalization in (GeometricSolvers.Static(), Backtracking())
-        m = Newton(; linsolve = fixed(M; maxiter = 20), globalization)
+    # the last row is a regularized step, whose line search measures the slope
+    rows = ((GeometricSolvers.Static(), zero(T)), (Backtracking(), zero(T)),
+        (Backtracking(), T(0.1)))
+    for (globalization, μ) in rows
+        m = Newton(; linsolve = fixed(M; maxiter = 20), globalization, regularization = μ)
         solver = init(NonlinearProblem(r5_diagonal!), copy(x₀), m)
         work = similar(x₀)
         run = w -> (copyto!(w, x₀); solve!(solver, w))
