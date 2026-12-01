@@ -1156,8 +1156,9 @@ end
 @testset "An inner step after a rank-deficient projection is taken, $route" for route in (
     :SVector, :Vector)
     # `J_yy` of the inner block `(y₁ + y₂² - z, y₁ + y₂² - z)` has rank 1, so each inner step
-    # first projects `y ← J_yy⁺ J_yy y`, which changes the residual that the halvings compare
-    # with. The step is taken, and the solve reaches `y₁ + y₂² = z = 1`.
+    # first projects `y ← J_yy⁺ J_yy y`, which changes the residual at `y` while the halvings still
+    # compare with the residual before the projection. The step is taken, and the solve reaches
+    # `y₁ + y₂² = z = 1`.
     rd(x, p) = SVector(x[1] + x[2]^2 - x[3], x[1] + x[2]^2 - x[3], x[3] - 1)
     rd!(F, x, p) = (F[1] = x[1] + x[2]^2 - x[3]; F[2] = F[1]; F[3] = x[3] - 1; F)
     sv = route === :SVector
