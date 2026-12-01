@@ -1629,7 +1629,7 @@ end
 
 # The product that the globalization of a matrix-free step reads, with the counters of the solve:
 # that of `J` itself, without the shift `μ I` that the inner solve takes, so that the slope `φ′`
-# of `Bisection` and `StrongWolfe` is that of `‖F‖²`.
+# that a line search measures, as `Backtracking` does for `MeasuredSlope`, is that of `‖F‖²`.
 @inline function merit_jvp(c::R5JVP{<:RegularizedJVP, W, TJ}) where {W, TJ}
     return R5JVP{typeof(c.prep.prep), W, TJ}(c.prep.prep, c.ws)
 end
