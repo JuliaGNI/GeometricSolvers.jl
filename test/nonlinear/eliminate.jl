@@ -1159,7 +1159,8 @@ end
     # first projects `y ← J_yy⁺ J_yy y`, which changes the residual at `y`. The step starts from
     # the projected iterate and its residual, and the solve reaches `y₁ + y₂² = z = 1`. A step
     # from the residual before the projection, compared with that residual, ends the iteration
-    # early and leaves `‖F‖ ≈ 0.08`.
+    # early and leaves `‖F‖ ≈ 0.64` for `BlockEliminated`, `‖F‖ ≈ 0.08` for `VariableProjection`
+    # on the `SVector` route, and `‖r‖ ≈ 0.35` for its inner iteration alone.
     rd(x, p) = SVector(x[1] + x[2]^2 - x[3], x[1] + x[2]^2 - x[3], x[3] - 1)
     rd!(F, x, p) = (F[1] = x[1] + x[2]^2 - x[3]; F[2] = F[1]; F[3] = x[3] - 1; F)
     sv = route === :SVector

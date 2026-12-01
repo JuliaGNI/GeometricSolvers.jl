@@ -180,8 +180,10 @@ so that a compat-only bump can be told apart from an interface change.
   step and the comparison used the residual of the iterate before the projection. So the stop
   applies also to a step after a projection. In the projected Levenberg–Marquardt solve of
   MultisymplecticIntegrators, whose inner block is rank-deficient at almost every step, the stop
-  without this rule never applied. After a stop, the inner iteration keeps the iterate it started that step from, and the
-  solve is still counted as a failure in `status.step_failures`. `BlockEliminated` applies no
+  without this change never applied; with it, the run `Wave`, `:tsr`, two steps, cap 20, from
+  `Continuation()` makes 2176 Jacobians of the whole slab, against 4715 on 0.1.0, with the same
+  solution errors to four digits. After a stop, the inner iteration keeps the iterate it started
+  that step from, and the solve is still counted as a failure in `status.step_failures`. `BlockEliminated` applies no
   Newton correction then: it returns that iterate, and evaluates the reduced residual `F_{E_z}`
   there. The testset "An inner step that does not lower the inner residual ends the inner
   iteration" of `test/nonlinear/eliminate.jl` checks each of the four loops on `y² + 1 = 0`, and
@@ -190,7 +192,10 @@ so that a compat-only bump can be told apart from an interface change.
   `BlockEliminated` with `Newton`, `VariableProjection` with `linear_inner = false` and
   `GaussNewton`, and the `VariableProjection` inner iteration alone reach the root of
   `(y₁ + y₂² − z, y₁ + y₂² − z, z − 1)` with inner variables `(y₁, y₂)`, for an `SVector` and a
-  `Vector`; the testset "A full inner step that keeps the inner residual is halved" checks that the
+  `Vector`; the testset "An inner step after a projection that does not lower the inner residual
+  ends the inner iteration" checks that each of the four loops, on the rank-1 block
+  `(y₁² + 1, 2(y₁² + 1))` from `y₁ = 0.3`, ends at its fourth step, not at the cap of 50; the
+  testset "A full inner step that keeps the inner residual is halved" checks that the
   two `BlockEliminated` loops halve a full step that only keeps the residual, as on `y² − 5 = 0`
   from `y = 1`, and do not end the iteration at it; the testset "A Gauss–Newton inner step that
   keeps the residual is taken" checks that `VariableProjection` still converges to `y = log 2` on
