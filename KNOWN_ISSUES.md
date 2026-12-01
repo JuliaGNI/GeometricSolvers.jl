@@ -1036,7 +1036,7 @@
 
 ### K129 · `_pinv_adj_mul_r1` does not scale a subnormal `w` up, so the products `Vᴴ w` of the Golub–Pereyra Jacobian run on subnormal numbers
 
-- **location:** `src/nonlinear/eliminate.jl:546` and `:569` (`_pinv_adj_mul_r1` of
+- **location:** `src/nonlinear/eliminate.jl:548` and `:571` (`_pinv_adj_mul_r1` of
   `StaticRectSVD` and `StaticSVD`)
 - **evidence:** with `A₀ = [4 1 0.5; 1 5 0.25; 0.5 0.25 3]`, `Φ = 2^k A₀` and
   `w = 2^k (1, -2, 0.5)`, `_pinv_adj_mul_r1(factorize!!(nothing, SVDFactorization(), Φ), Φ, w)`
@@ -1055,7 +1055,7 @@
 
 ### K130 · The R3 `_pinv_adj_mul_r3!` of a `DenseSVD` in `Float32` of a `Float64` matrix near `2^-130` gives `NaN`
 
-- **location:** `src/nonlinear/eliminate.jl:1324` (`_pinv_adj_mul_r3!` of `DenseSVD`)
+- **location:** `src/nonlinear/eliminate.jl:1326` (`_pinv_adj_mul_r3!` of `DenseSVD`)
 - **evidence:** the method forms `scale = ldexp(one(R), -fac.scale_exponent)` with
   `R = real(eltype(fac.tmp))`, `Float32` for `SVDFactorization(Float32)`. For
   `Φ = 2^-130 A₀` in `Float64`, `A₀ = [4 1 0.5; 1 5 0.25; 0.5 0.25 3]`, the factor has
@@ -1200,7 +1200,7 @@
 
 ### K140 · `_pinv_adj_mul_r1` of a subnormal `Φ` and a normal `w` gives `NaN` where the true `(Φ⁺)ᴴ w` has entries above `floatmax`
 
-- **location:** `src/nonlinear/eliminate.jl:546` and `:569` (`_pinv_adj_mul_r1` of
+- **location:** `src/nonlinear/eliminate.jl:548` and `:571` (`_pinv_adj_mul_r1` of
   `StaticRectSVD` and `StaticSVD`)
 - **evidence:**
 
@@ -1711,8 +1711,8 @@
 ### K180 · `LevenbergMarquardt`, `BlockEliminated` and `VariableProjection` with a `Symbol` or `Bool` choice known only at run time do not infer a concrete type
 
 - **location:** `src/globalization/levenbergmarquardt.jl:113-114` (`Val{s}` from the `Symbol`
-  `scaling`), `src/nonlinear/eliminate.jl:271-275` (`linear_inner` as the type parameter `LI`),
-  `:293-297` (`jacobian_mode` and `linear_inner` as `JM` and `LI`)
+  `scaling`), `src/nonlinear/eliminate.jl:273-277` (`linear_inner` as the type parameter `LI`),
+  `:295-299` (`jacobian_mode` and `linear_inner` as `JM` and `LI`)
 - **evidence:** `Base.return_types` of `f(μ, s) = LevenbergMarquardt(Float64; μ₀ = μ,
   scaling = s)` on `(Float64, Symbol)` gives `LevenbergMarquardt{Float64, Val{_A}} where _A`;
   `BlockEliminated(prob, (1,); outer = (2,), linear_inner = li)` on `(Bool,)` gives
@@ -1748,10 +1748,10 @@
 
 ### K182 · On an array iterate, the inner solve of `BlockEliminated` at an outer trial after a rejected one starts from the inner iterate of the rejected trial, where a static iterate starts from that of the accepted point
 
-- **location:** `src/nonlinear/eliminate.jl:1701-1704` (`_eliminate_r3!` starts from
-  `ws.y_warm`, which the last inner solve wrote), `:2035-2044` (`residual!!` of the R3 outer
+- **location:** `src/nonlinear/eliminate.jl:1703-1706` (`_eliminate_r3!` starts from
+  `ws.y_warm`, which the last inner solve wrote), `:2037-2046` (`residual!!` of the R3 outer
   problem, called once per trial); the R1 outer problem carries the `y` of the accepted point,
-  `:2590` and `:2599-2600`
+  `:2592` and `:2601-2602`
 - **evidence:** inner equation `y + y³/3 − z = 0`, outer equation `atan(y − 1) = 0`,
   `BlockEliminated(prob, [1]; outer = [2])`, `Newton(; linsolve = QRFactorization(),
   globalization = LevenbergMarquardt(; μ₀ = 1e-10, μ_min = 1e-10))` from `y = y*(20)`, `z = 20`;

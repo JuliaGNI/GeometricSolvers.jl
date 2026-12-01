@@ -30,8 +30,11 @@ so that a compat-only bump can be told apart from an interface change.
   `LevenbergMarquardt{Float64, Val{_A}} where _A`. Julia did not inline the keyword body of the
   constructor, and it propagated the constant `scaling` into that body only when every argument
   was a constant; the constructor is now marked `Base.@constprop :aggressive`. `BlockEliminated`
-  and `VariableProjection` already inferred their defaults concretely with runtime index tuples
-  and a runtime `inner_method`; tests now pin that. The fix covers these three constructors
+  inferred its default `linear_inner = false` concretely with runtime index tuples and a runtime
+  `inner_method` only where Julia inlined its keyword body: under code coverage
+  (`--code-coverage=user`, Julia 1.13.4) it inferred `BlockEliminated{…, _A, Nothing} where _A`,
+  and it carries the same mark now. `VariableProjection` infers its defaults concretely in both
+  cases; tests pin all three. The fix covers these three constructors
   only: `Newton(; globalization = lm)` with a runtime argument still infers an abstract type,
   also for a concrete `lm` (K186).
 

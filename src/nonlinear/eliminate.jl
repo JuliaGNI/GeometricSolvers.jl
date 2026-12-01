@@ -251,8 +251,10 @@ function _validate_varpro_ctor(inner, outer, jacobian_mode::Symbol, inner_option
 end
 
 # `linear_inner` and `jacobian_mode` become type parameters. Each is given as a value or as its
-# `Val` (`_unval`), whose type carries the value to the result type.
-function BlockEliminated(
+# `Val` (`_unval`), whose type carries the value to the result type. The constant default
+# `linear_inner = false` reaches the keyword body of `BlockEliminated` only where Julia inlines it
+# or where the method is marked `:aggressive`; under code coverage it is not inlined.
+Base.@constprop :aggressive function BlockEliminated(
         prob::Union{NonlinearProblem, StationarityProblem},
         inner;
         outer = nothing,
