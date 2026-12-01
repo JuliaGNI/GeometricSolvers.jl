@@ -1751,7 +1751,7 @@
 - **location:** `src/nonlinear/eliminate.jl:1701-1704` (`_eliminate_r3!` starts from
   `ws.y_warm`, which the last inner solve wrote), `:2035-2044` (`residual!!` of the R3 outer
   problem, called once per trial); the R1 outer problem carries the `y` of the accepted point,
-  `:2590` and `:2596-2597`
+  `:2590` and `:2599-2600`
 - **evidence:** inner equation `y + y³/3 − z = 0`, outer equation `atan(y − 1) = 0`,
   `BlockEliminated(prob, [1]; outer = [2])`, `Newton(; linsolve = QRFactorization(),
   globalization = LevenbergMarquardt(; μ₀ = 1e-10, μ_min = 1e-10))` from `y = y*(20)`, `z = 20`;
@@ -1800,7 +1800,6 @@
   with `linsolve = QRFactorization()`; `n0() = Newton(; globalization = LevenbergMarquardt())`
   gives the concrete `Newton{…, Val{false}, Nothing}`. The `LevenbergMarquardt` argument is
   concrete in each case, so a `Newton` built in a function from a runtime `μ₀` is not concrete,
-  and a consumer that stores it pays one dynamic dispatch per solve, as in K180. The branch that
-  records this leaves `src/nonlinear/newton.jl` as it is on `main` (c9cb35b).
+  and a consumer that stores it pays one dynamic dispatch per solve, as in K180.
 - **kind:** found late
-- **found:** the critic of this branch, 2026-12-01
+- **found:** 2026-12-01, the critic of part CF

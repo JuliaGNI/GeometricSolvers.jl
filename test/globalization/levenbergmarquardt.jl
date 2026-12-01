@@ -1,6 +1,6 @@
 # `LevenbergMarquardt`, the damped-step globalization of `Newton`: the parameters and their
-# validation, the concrete type that the constructor infers from runtime arguments and from the
-# `Val` form of `scaling`, the adapted damping, the rule state and its fail-closed initialisation, the damped
+# validation, the concrete type inferred from runtime arguments and from the `Val` form of
+# `scaling`, the adapted damping, the rule state and its fail-closed initialisation, the damped
 # step against the damped normal equations in every element type and on both array ranks, the one
 # factorisation per Jacobian across rejected trials, the one triangularisation of `[J | -F]` per
 # outer step of the stacked solve, the truncation of the ranks the factor drops, the damping in the
