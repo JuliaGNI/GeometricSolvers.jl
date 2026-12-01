@@ -1079,6 +1079,63 @@ end
           jvp!!(nothing, AutoForwardDiff(), elim_nl, x0, v_full[SVector(3, 4)], 0.2)
 end
 
+@testset "An inner step that does not lower the inner residual ends the inner iteration" begin
+    # The inner equation `y² + 1 = 0` has no root, and its residual has the floor 1 at `y = 0`.
+    # From `y = 0.3` the full Newton step `(y² + 1) / 2y` overshoots: step 1 is taken at
+    # `α = 1/4` (y = -0.154), step 2 at `α = 1/16` (y = 0.054), step 3 at `α = 1/128`
+    # (y = -0.020), and step 4 needs `α < 0.0015`, below the last halving `1/256`. So the
+    # iteration ends at its fourth step, not at the cap of 50, and keeps `y` of step 3.
+    stall(x, p) = SVector(x[1]^2 + 1, x[2] - 2)
+    stall!(F, x, p) = (F[1] = x[1]^2 + 1; F[2] = x[2] - 2; F)
+    y₃ = -0.0201
+
+    e1 = BlockEliminated(NonlinearProblem(stall), (1,); outer = (2,))
+    st1 = init_state(Newton(), e1, SVector(0.3, 2.0), nothing)
+    _, _, _, failed1, iters1 = GS._eliminate_r1(e1, st1.inner_state, SVector(0.3),
+        SVector(2.0), nothing, 1.0, SVector(1), SVector(2), SVector(1), SVector(2))
+    @test iters1 == 4
+    @test failed1
+
+    e3 = BlockEliminated(NonlinearProblem(stall!), [1]; outer = [2])
+    ws3 = init_state(Newton(), e3, [0.3, 2.0], nothing).ws
+    ws3.y_warm .= 0.3
+    ws3.fnorm_z_prev = 1.0
+    GS._eliminate_r3!(ws3, e3, [2.0], nothing)
+    @test ws3.last_inner_iters == 4
+    @test ws3.inner_failures == 1
+
+    v1 = VariableProjection(LeastSquaresProblem(stall, 2), (1,); outer = (2,),
+        linear_inner = false)
+    yv1, rv1, _, failedv1, itersv1 = GS._eliminate_vp_r1(v1, SVector(0.3), SVector(2.0),
+        nothing, 1.0, SVector(1), SVector(2))
+    @test itersv1 == 4
+    @test failedv1
+    @test isapprox(yv1[1], y₃; atol = 1e-4)
+    @test rv1 == stall(SVector(yv1[1], 2.0), nothing)
+
+    v3 = VariableProjection(LeastSquaresProblem(stall!, 2), [1]; outer = [2],
+        linear_inner = false)
+    wsv3 = init_state(GaussNewton(), v3, [0.3, 2.0], nothing).ws
+    wsv3.y_warm .= 0.3
+    wsv3.fnorm_z_prev = 1.0
+    rv3 = GS._eliminate_vp_r3!(wsv3, v3, [2.0], nothing)
+    @test wsv3.last_inner_iters == 4
+    @test wsv3.inner_failures == 1
+    @test isapprox(wsv3.y_warm[1], y₃; atol = 1e-4)
+    @test rv3 == stall!(zeros(2), [wsv3.y_warm[1], 2.0], nothing)
+    @test wsv3.x_buf == [wsv3.y_warm[1], 2.0]
+
+    # Both families take the same steps on this residual. `BlockEliminated` ends with one Newton
+    # correction of the iterate it keeps, so it returns `y₃ - (y₃² + 1) / 2y₃` with `y₃` the
+    # iterate that `VariableProjection` keeps.
+    y = yv1[1]
+    corrected = y - (y^2 + 1) / (2y)
+    y1, _, _, _, _ = GS._eliminate_r1(e1, st1.inner_state, SVector(0.3), SVector(2.0),
+        nothing, 1.0, SVector(1), SVector(2), SVector(1), SVector(2))
+    @test isapprox(y1[1], corrected; rtol = 8eps())
+    @test isapprox(ws3.y_warm[1], corrected; rtol = 8eps())
+end
+
 @testset "Check 4: Singular J_yy dead unit minimum-norm step and step_failures" begin
     allowscalar(false)
 

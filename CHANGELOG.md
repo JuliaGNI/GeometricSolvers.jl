@@ -156,6 +156,19 @@ so that a compat-only bump can be told apart from an interface change.
 
 ### Bug Fixes
 
+- **The inner iteration of `BlockEliminated` and of `VariableProjection` with
+  `linear_inner = false` ends at a step that its eight halvings do not bring below the inner
+  residual it starts from, and does not take that step.** Before, it took the step, whose residual
+  was larger, and went on to its `max_iterations` (50 by default), evaluating the Jacobian of the
+  whole problem at every step. That happened whenever the inner residual sat at a floor above the
+  inner tolerance: an inner block with no root, or a residual whose evaluation does not reach
+  `10 eps ‖F_y⁰‖`. The inner solve then ends at the best iterate it reached instead of a worse one,
+  and is still counted as a failure in `status.step_failures`, as before. All four loops change:
+  the static and the dense path of each. In MultisymplecticIntegrators' projected
+  Levenberg–Marquardt solve (`Wave`, two steps, cap 20, `:tsr`, one run, aarch64 Mac, Julia
+  1.13.4), the run time fell from 108.3 s to 15.0 s, with the same residuals and solution errors
+  to three digits. The testset "An inner step that does not lower the inner residual ends the
+  inner iteration" of `test/nonlinear/eliminate.jl` checks each loop on `y² + 1 = 0`.
 - **The in-place UMFPACK solve works on Julia 1.13.0–1.13.2.** `ldiv!!` for a `UMFPACKLU` passed an
   aliased right-hand side to `ldiv!`, which the SparseArrays of those releases refuses with
   `ArgumentError: output array must not be aliased with input array`; it now passes a copy then.

@@ -24,7 +24,9 @@ the previous inner solution `y_warm` when `linear_inner = false`, with the adapt
 at the warm start. The cap stands alone before the first outer residual exists, so the tolerance is
 ``\\max(10\\,\\varepsilon\\max(1, \\|F_{E_y}^0\\|_2), c)`` with `inner_options` and the floor alone
 without them. The inner iteration is Newton's method with step halving (at most 8 halvings per
-step) and at most `max_iterations` steps of `inner_options` (50 without them); `inner_method`
+step) and at most `max_iterations` steps of `inner_options` (50 without them); a step that the
+halvings do not bring below the inner residual it starts from is not taken and ends the iteration,
+because the residual is then at the floor that its evaluation reaches; `inner_method`
 supplies only the linear solver of these steps and of the Schur complement
 (`inner_method.linsolve` for a `Newton`, or a linear method itself). The inner iteration reads
 only `f_abstol`, `f_reltol` and `max_iterations` of `inner_options`, against the 2-norm, so their
@@ -84,8 +86,9 @@ For each outer iterate `z`, the inner subproblem
 ``\\min_y \\tfrac{1}{2}\\|r(y, z)\\|_2^2`` is solved for ``y^*(z)`` (in one linear least-squares
 solve ``y^*(z) = -\\Phi(z)^+ r(0, z)`` with ``\\Phi(z) = \\partial r / \\partial y`` when
 `linear_inner = true`, or by a Gauss–Newton iteration with step halving, warm-started from `y_warm`,
-when `linear_inner = false`). `linsolve` factorises ``\\Phi(z)`` when `linear_inner = true`; with
-`linear_inner = false` the linear solver of `inner_method` (`inner_method.linsolve` for a `Newton`,
+when `linear_inner = false`, in which a step that the halvings do not bring below the residual it
+starts from is not taken and ends the iteration). `linsolve` factorises ``\\Phi(z)`` when
+`linear_inner = true`; with `linear_inner = false` the linear solver of `inner_method` (`inner_method.linsolve` for a `Newton`,
 or a linear method itself) does, in the iteration and in the reduced Jacobian. The iteration
 reads the tolerances and `max_iterations` of `inner_options` as [`BlockEliminated`](@ref) does,
 against the 2-norm, so their `norm` has no effect. The outer solver steps on the reduced residual
@@ -748,6 +751,13 @@ end
             Fy_next = F_next[E_y]
             fnorm_next = R(rnorm(Fy_next))
         end
+        if !(isfinite(fnorm_next) && fnorm_next < fnorm_y)
+            x = _scatter_yz_r1(y, z, Y, Z, Val(N))
+            F_full = _inner_res_r1(prob_in, x, p)
+            Fy = F_full[E_y]
+            fnorm_y = R(rnorm(Fy))
+            break
+        end
         y = y_next
         x = x_next
         F_full = F_next
@@ -884,6 +894,12 @@ end
             x_next = _scatter_yz_r1(y_next, z, Y, Z, Val(N))
             r_next = prob_in.F(x_next, p)
             fnorm_next = R(rnorm(r_next))
+        end
+        if !(isfinite(fnorm_next) && fnorm_next < fnorm_r0)
+            x = _scatter_yz_r1(y, z, Y, Z, Val(N))
+            r_curr = prob_in.F(x, p)
+            fnorm_r0 = R(rnorm(r_curr))
+            break
         end
         y = y_next
         x = x_next
@@ -1748,6 +1764,13 @@ function _eliminate_r3!(
             _gather_vec!(ws.Fy_buf, ws.F_buf, ws.Ey_h, ws.Ey_d)
             fnorm_next = R(rnorm(ws.Fy_buf))
         end
+        if !(isfinite(fnorm_next) && fnorm_next < fnorm_y)
+            _scatter_yz!(ws.x_buf, ws.y_warm, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
+            _inner_res_r3!(ws.F_buf, ws.inner_prep, prob_in, ws.x_buf, p)
+            _gather_vec!(ws.Fy_buf, ws.F_buf, ws.Ey_h, ws.Ey_d)
+            fnorm_y = R(rnorm(ws.Fy_buf))
+            break
+        end
         copyto!(ws.y_warm, ws.y_trial)
         fnorm_y = fnorm_next
         if fnorm_y <= τ_in ||
@@ -1888,6 +1911,12 @@ function _eliminate_vp_r3!(
             _scatter_yz!(ws.x_buf, ws.y_trial, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
             prob_in.F(ws.r_buf, ws.x_buf, p)
             fnorm_next = R(rnorm(ws.r_buf))
+        end
+        if !(isfinite(fnorm_next) && fnorm_next < fnorm_r0)
+            _scatter_yz!(ws.x_buf, ws.y_warm, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
+            prob_in.F(ws.Fz_buf, ws.x_buf, p)
+            fnorm_r0 = R(rnorm(ws.Fz_buf))
+            break
         end
         copyto!(ws.y_warm, ws.y_trial)
         copyto!(ws.Fz_buf, ws.r_buf)
