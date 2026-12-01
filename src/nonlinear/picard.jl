@@ -16,7 +16,7 @@ Damped fixed-point (Picard) iteration for a [`NonlinearProblem`](@ref), a
   state returned, as in [`solve!!`](@ref). A line-search step on a state that no `start!!` saw, or
   that `solve!!` returned, returns `NONFINITE` and keeps its iterate.
 """
-struct Picard{D <: Real, G}
+struct Picard{D <: Real, G} <: NonlinearMethod
     damping::D
     globalization::G
     # `adapt` rebuilds a `Picard` through this constructor, inside a device kernel too, so the

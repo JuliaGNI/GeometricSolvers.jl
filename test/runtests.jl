@@ -56,6 +56,7 @@ const TESTS = [
         "Kronecker stage solver" => "nonlinear/kronecker.jl",
         "Iterative refinement" => "nonlinear/refinement.jl",
         "Picard" => "nonlinear/picard.jl",
+        "Nonlinear method supertype" => "nonlinear/methods.jl",
         "Solver loop hooks" => "nonlinear/hooks.jl",
         "Batched R2 nonlinear" => "nonlinear/batched.jl",
         "Verified root certificates" => "nonlinear/certify.jl"

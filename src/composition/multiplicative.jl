@@ -14,7 +14,7 @@ longest member step is `shortened` in its [`StepInfo`](@ref), so the rate test o
 [`Options`](@ref) does not read it: its member steps cancel, as along a cycle of the members, and
 its small norm is no sign of a contraction.
 """
-struct Multiplicative{M <: Tuple}
+struct Multiplicative{M <: Tuple} <: NonlinearMethod
     members::M
     function Multiplicative{M}(members::M) where {M <: Tuple}
         fieldcount(M) >= 1 ||

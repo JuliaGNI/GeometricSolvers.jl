@@ -25,7 +25,7 @@ The field `members` holds the tuple of the members, in the order in which they r
 as [`Switch`](@ref). Like every combinator, it refuses a `ForwardDiff.Dual` in `x₀` or `p` in
 [`solve`](@ref) and a [`LeastSquaresProblem`](@ref) in `init_state`.
 """
-struct Fallback{M <: Tuple}
+struct Fallback{M <: Tuple} <: NonlinearMethod
     members::M
     # `adapt` rebuilds a `Fallback` through this constructor, and a device kernel cannot format a
     # message, so the message is constant.
