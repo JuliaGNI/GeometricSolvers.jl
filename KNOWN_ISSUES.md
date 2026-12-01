@@ -1754,7 +1754,7 @@
   `LeastSquaresProblem(G!, nothing, 1)` on `[0.0, 0.0]` raises the same. The damped step of
   `LevenbergMarquardt` is defined for `m < n` (the SVD step sums over the rank, the stacked step
   eliminates the `√μ D` rows), so the refusal is a limit of the problem type, not of the method.
-  MultisymplecticIntegrators pads `F` and `J` with zero rows to `N = max(n, length(x))`; there one
+  MultisymplecticIntegrators gives `F` and `J` `max(m, n)` rows, the rows past `m` zero; there one
   LM step of the padded problem agrees with the unpadded formula to 3.7e-15.
 - **kind:** defect
 - **found:** 2026-12-01; MultisymplecticIntegrators PR #94 (part MSI1 of its port to
@@ -1772,7 +1772,7 @@
   `F` logs each primal call. The first trial `z = −120.7731` is rejected. On a `Vector` the next
   trial `z = −120.7725` starts its inner solve at `y = −6.988779 = y*(−120.7731)`, the rejected
   trial's; on an `SVector` it starts at `y = 3.659817 = y*(20)`, the accepted point's, and so does
-  every later trial of that step. Both reach the root to 1e-11 (`Vector`: 10 outer steps, 190
+  every later trial of that step. Both reach the root within 1e-10 (`Vector`: 10 outer steps, 190
   calls; `SVector`: 8 steps, 205 calls). The reduced residual at a trial thus depends on the trials
   before it, within the inner tolerance, and the start costs or saves inner iterations by where
   the next trial lies: here the trials near the rejected one take 2 calls on a `Vector` and 5 on an
@@ -1782,7 +1782,7 @@
 - **found:** 2026-12-01; MultisymplecticIntegrators PR #94 (part MSI1 of its port to
   GeometricSolvers)
 
-### K183 · The gain ratio of `LevenbergMarquardt` underflows to `0/0` below a residual of about `1e-162`, so a solve with zero tolerances stalls there
+### K183 · The predicted reduction of `LevenbergMarquardt` underflows to zero below a residual of about `1e-162`, so every trial is rejected and a solve with zero tolerances stalls there
 
 - **location:** `src/nonlinear/newton.jl:2189-2200` (`pred` from `rdot` and `norm2`, the
   fallback `(fnorm − ‖F + Jδ‖)(fnorm + ‖F + Jδ‖)`, and `ared` alike)
