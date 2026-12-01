@@ -196,10 +196,11 @@ so that a compat-only bump can be told apart from an interface change.
     `MINRESQLP` (on the `StationarityProblem` of `½‖x − 1‖²`) each ended STALLED after 2 at
     fnorm √3. Each now returns the code, iteration count and fnorm of the dense `Newton`: MAXITERS
     after 100 at 1.2569e-4 in `Float64`, SUCCESS after 84 at 5.78e-4 in `Float32`.
-  - **Remaining case of K147:** a `DogLeg` on `GMRES` with `μ > 0` (`dogleg_step_mf`) models
-    `J + μ I` and is not changed: it ends MAXITERS after 100 at fnorm 1.5220 in `Float32` and
-    `Float64`, before and after this change (base `27640ce`). K144 leaves `KNOWN_ISSUES.md`; K147 stays,
-    rewritten to this case.
+  - **Remaining case of K147:** the trust-region steps with `μ > 0` model `J + μ I` and are not
+    changed: the dense `DogLeg`, the `DogLeg` on `GMRES` (`dogleg_step_mf`) and on `MINRESQLP`,
+    and in `Float64` the `Steihaug` step each end MAXITERS after 100 at fnorm 1.5220 in `Float32`
+    and `Float64`, before and after this change (base `27640ce`). K144 leaves `KNOWN_ISSUES.md`;
+    K147 stays, rewritten to this case.
   - **Cost:** one Jacobian–vector product of `J` per short or regularized step, under a line
     search that reads the step kind (every line search but `Static`). `Bisection` and
     `StrongWolfe` already evaluated that slope, so their results do not change. A solve whose

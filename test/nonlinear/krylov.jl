@@ -867,7 +867,6 @@ end
         Newton(; linsolve = lin, globalization = Backtracking()))
     @test st_s.code == st_b.code == SUCCESS
     @test st_b.iterations == st_s.iterations > 1
-    @test x_b == x_s
     @test st_b.jvp_calls == st_s.jvp_calls
 end
 

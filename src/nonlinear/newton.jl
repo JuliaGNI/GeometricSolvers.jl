@@ -2432,13 +2432,10 @@ end
 end
 
 # The step of a `Newton` with `GMRES`: the inner solve and the globalization of its direction. A line
-# search gets the step kind of `krylov_stepkind`: the inexact step kind `InexactStep(η_ach)` with
-# the attained ratio `η_ach = ‖F + J d‖ / ‖F‖`, whose test is
-# `‖F(x + α d)‖ ≤ [1 - c₁(1 - η(α))] ‖F‖` with `η(α) = |1 - α| + α η_ach`, where the inner solve
-# meets the forcing term with `μ = 0`, and `MeasuredSlope()` otherwise; a `DogLeg` runs
-# its matrix-free trial loop on the Arnoldi relation of that same solve. That relation holds for
-# one Arnoldi cycle only, so under a `DogLeg` the inner solve stops at the width of the basis,
-# `min(maxiter, n)`, and never restarts.
+# search gets the step kind of `krylov_stepkind`; a `DogLeg` runs its matrix-free trial loop on
+# the Arnoldi relation of that same solve. That relation holds for one Arnoldi cycle only, so
+# under a `DogLeg` the inner solve stops at the width of the basis, `min(maxiter, n)`, and never
+# restarts.
 @inline function gmres_step!!(state::NewtonState, ws::GMRESWorkspace,
         m::Newton, g::GMRES{F, P, TJ}, prob, x, Fx, p) where {F, P, TJ}
     R = real(eltype(x))
