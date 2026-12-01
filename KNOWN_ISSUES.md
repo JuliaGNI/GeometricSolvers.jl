@@ -1297,8 +1297,8 @@
 
 ### K147 · With `regularization = μ > 0`, a `DogLeg` on `GMRES` models `J + μ I`, so it ends far from the root where the dense `Newton` makes progress
 
-- **location:** `src/nonlinear/newton.jl:2453` (`dogleg_step_mf`, on the Arnoldi relation of the
-  inner solve on `J + μ I`, `RegularizedJVP`, `:2343`)
+- **location:** `src/nonlinear/newton.jl:2454` (`dogleg_step_mf`, on the Arnoldi relation of the
+  inner solve on `J + μ I`, `RegularizedJVP`, `:2348`)
 - **evidence:** The trust-region model of `dogleg_step_mf` is the Arnoldi relation of the inner
   solve, which runs on `J + μ I`, so its predicted reduction is that of the regularized system and
   not of `‖F‖`. With `F(x) = x − 1` on three entries, `x₀ = 0`, `regularization = 10.0` and
