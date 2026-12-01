@@ -1724,3 +1724,79 @@
   `Float64` and `ComplexF32`, and `test/quality/jet.jl` passes.
 - **kind:** upstream
 - **found:** 2026-11-30, the round-1 critic of DK-LU (part DK of the extension plan)
+
+### K180 · `LevenbergMarquardt(T; …)` with a runtime keyword value and `BlockEliminated(…)` with a runtime `linear_inner` do not infer a concrete type
+
+- **location:** `src/globalization/levenbergmarquardt.jl:96-97` (`Val(scaling)` from a runtime
+  `Symbol`), `src/nonlinear/eliminate.jl:250-254` (`linear_inner` as the type parameter `LI`)
+- **evidence:** `Base.return_types` of `mk_lm(μ) = LevenbergMarquardt(Float64; μ₀ = μ)` on
+  `(Float64,)` gives `LevenbergMarquardt{Float64, Val{_A}} where _A`, also with `scaling` left at
+  its default, and so does `LevenbergMarquardt(Float64; μ₀ = μ, scaling = s)` on
+  `(Float64, Symbol)`; a constant `μ₀ = 1e-3` gives `LevenbergMarquardt{Float64, Val{:none}}`.
+  `BlockEliminated(prob, (1,); outer = (2,), linear_inner = li)` on `(Bool,)` gives
+  `BlockEliminated{…, _A, Nothing} where _A`; with the default `linear_inner` or a runtime
+  `inner_method` the type is concrete (Julia 1.13.4). A consumer that builds the method in a
+  function from runtime values pays one dynamic dispatch per solve: on a 3 × 1 fit at a cap of 50
+  steps, MultisymplecticIntegrators measured 5.0 µs and 4896 B against 3.4 µs and 4048 B with a
+  method of the concrete type (Julia 1.13.4).
+- **kind:** defect
+- **found:** 2026-12-01; MultisymplecticIntegrators PR #94 (part MSI1 of its port to
+  GeometricSolvers)
+
+### K181 · A `LeastSquaresProblem` refuses fewer residuals than unknowns, so an underdetermined fit pads its residual with zero rows
+
+- **location:** `src/nonlinear/leastsquares.jl:44` (`output_length`, in-place), `:57`
+  (`check_static_residual_length`, static); the docstring states `m ≥ n` at `:9` and `:13`
+- **evidence:** with `G(x, p) = SVector(x[1] + x[2] - 1)` and `x₀ = SVector(0.0, 0.0)`,
+  `solve(LeastSquaresProblem(G), x₀, Newton(; linsolve = SVDFactorization(), globalization =
+  LevenbergMarquardt()))` raises `DimensionMismatch: LeastSquaresProblem: requires m >= n
+  (overdetermined or square), got m = 1 < n = 2`, and the in-place
+  `LeastSquaresProblem(G!, nothing, 1)` on `[0.0, 0.0]` raises the same. The damped step of
+  `LevenbergMarquardt` is defined for `m < n` (the SVD step sums over the rank, the stacked step
+  eliminates the `√μ D` rows), so the refusal is a limit of the problem type, not of the method.
+  MultisymplecticIntegrators pads `F` and `J` with zero rows to `N = max(n, length(x))`; there one
+  LM step of the padded problem agrees with the unpadded formula to 3.7e-15.
+- **kind:** defect
+- **found:** 2026-12-01; MultisymplecticIntegrators PR #94 (part MSI1 of its port to
+  GeometricSolvers)
+
+### K182 · On an array iterate, the inner solve of `BlockEliminated` at an outer trial after a rejected one starts from the inner iterate of the rejected trial, where a static iterate starts from that of the accepted point
+
+- **location:** `src/nonlinear/eliminate.jl:1664-1667` (`_eliminate_r3!` starts from
+  `ws.y_warm`, which the last inner solve wrote), `:2093-2096` (`residual!!` of the R3 outer
+  problem, called once per trial); the R1 outer problem carries the `y` of the accepted point,
+  `:2543-2544`
+- **evidence:** inner equation `y + y³/3 − z = 0`, outer equation `atan(y − 1) = 0`,
+  `BlockEliminated(prob, [1]; outer = [2])`, `Newton(; linsolve = QRFactorization(),
+  globalization = LevenbergMarquardt(; μ₀ = 1e-10, μ_min = 1e-10))` from `y = y*(20)`, `z = 20`;
+  `F` logs each primal call. The first trial `z = −120.7731` is rejected. On a `Vector` the next
+  trial `z = −120.7725` starts its inner solve at `y = −6.988779 = y*(−120.7731)`, the rejected
+  trial's; on an `SVector` it starts at `y = 3.659817 = y*(20)`, the accepted point's, and so does
+  every later trial of that step. Both reach the root to 1e-11 (`Vector`: 10 outer steps, 190
+  calls; `SVector`: 8 steps, 205 calls). The reduced residual at a trial thus depends on the trials
+  before it, within the inner tolerance, and the start costs or saves inner iterations by where
+  the next trial lies: here the trials near the rejected one take 2 calls on a `Vector` and 5 on an
+  `SVector`. No changed result is shown. The same on the head of #164 (`23c81f71`), which changes
+  the inner loop and not its start: the same start values, 206 and 219 calls.
+- **kind:** defect
+- **found:** 2026-12-01; MultisymplecticIntegrators PR #94 (part MSI1 of its port to
+  GeometricSolvers)
+
+### K183 · The gain ratio of `LevenbergMarquardt` underflows to `0/0` below a residual of about `1e-162`, so a solve with zero tolerances stalls there
+
+- **location:** `src/nonlinear/newton.jl:2189-2200` (`pred` from `rdot` and `norm2`, the
+  fallback `(fnorm − ‖F + Jδ‖)(fnorm + ‖F + Jδ‖)`, and `ared` alike)
+- **evidence:** `F(x, p) = SVector(x[1] + x[1]^2, 2x[1] + x[1]^2)`, root `x = 0`, from
+  `SVector(0.1)` with `Newton(; linsolve = QRFactorization(), globalization =
+  LevenbergMarquardt())` and `Options(Float64; f_abstol = 0, f_reltol = 0, x_abstol = 0,
+  x_reltol = 0, g_tol = 0, rate_test = false, max_iterations = 1000)`: step 17 reaches
+  `fnorm = 2.429e-167`, step 18 rejects 44 trials while `μ` climbs to `μ_max`, and the solve
+  returns `STALLED` after 19 steps with 45 step failures at that residual; `SVDFactorization()`
+  gives the same. At `x = 1.086e-167` the full Gauss–Newton step has `pred = 0.0` on both formulas
+  and `ared = 0.0`, while `‖F(x + δ)‖ = 1.3e-182`; at `x = 1e-160` both are subnormal
+  (`5.0e-320`) and the step is still accepted. The stop is harmless for the accuracy of the
+  iterate; it costs one trial loop of about 45 residual evaluations, and with a large `max_stalls`
+  one more failed step per iteration up to the cap.
+- **kind:** defect
+- **found:** 2026-12-01; MultisymplecticIntegrators PR #94 (part MSI1 of its port to
+  GeometricSolvers)
