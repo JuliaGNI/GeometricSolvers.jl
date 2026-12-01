@@ -162,6 +162,15 @@ so that a compat-only bump can be told apart from an interface change.
   - **Not fixed:** the launches, the bare `synchronize` calls and the waits on Metal and CUDA
     come from a reading of the source (K92).
 
+### Changed
+
+- **The ten combinator method types are named once, in the private `_CombinatorMethod` alias.**
+  `Additive`, `Multiplicative`, `Repeat`, `Switch`, `Anderson`, `Broyden`, `Fallback`,
+  `LeftPreconditioned`, `RAS` and `Continuation` were a `Union` written out by hand in both
+  `solve_implicit` and `init_state` for a `LeastSquaresProblem`; both now use the alias, so a new
+  combinator is added in one place. The alias is neither exported nor public, and no signature or
+  dispatch changes: the method table is the same as before (raised in the review of #163).
+
 ### Bug Fixes
 
 - **The inner iteration of `BlockEliminated` and of `VariableProjection` with
