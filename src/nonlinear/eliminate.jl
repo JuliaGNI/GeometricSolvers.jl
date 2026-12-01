@@ -88,9 +88,9 @@ solve ``y^*(z) = -\\Phi(z)^+ r(0, z)`` with ``\\Phi(z) = \\partial r / \\partial
 `linear_inner = true`, or by a Gauss–Newton iteration with step halving, warm-started from `y_warm`,
 when `linear_inner = false`, in which a step that the halvings leave above the residual it starts
 from is not taken and ends the iteration; a step that keeps the residual is taken, because near a
-minimum it still lowers the gradient that the iteration's test reads). `linsolve` factorises ``\\Phi(z)`` when
-`linear_inner = true`; with `linear_inner = false` the linear solver of `inner_method`
-(`inner_method.linsolve` for a `Newton`,
+minimum it still lowers the gradient that the iteration's test reads). `linsolve` factorises
+``\\Phi(z)`` when `linear_inner = true`; with `linear_inner = false` the linear solver of
+`inner_method` (`inner_method.linsolve` for a `Newton`,
 or a linear method itself) does, in the iteration and in the reduced Jacobian. The iteration
 reads the tolerances and `max_iterations` of `inner_options` as [`BlockEliminated`](@ref) does,
 against the 2-norm, so their `norm` has no effect. The outer solver steps on the reduced residual

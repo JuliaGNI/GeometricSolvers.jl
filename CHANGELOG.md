@@ -166,7 +166,8 @@ so that a compat-only bump can be told apart from an interface change.
   default), evaluating the Jacobian of the whole problem at every step. That happened whenever the
   inner residual sat at a floor above the inner tolerance: an inner block with no root, or a
   residual whose evaluation does not reach `10 eps ‖F_y⁰‖`. The inner iteration now keeps the
-  iterate before that step, which every taken step has lowered (`BlockEliminated` then applies its
+  iterate before that step, which every taken step has lowered (or, for `VariableProjection`,
+  kept; `BlockEliminated` then applies its
   one Newton correction to it, as before), and the solve is still counted as a failure in
   `status.step_failures`. In MultisymplecticIntegrators' projected Levenberg–Marquardt solve,
   which runs `BlockEliminated` (`Wave`, two steps, cap 20, `:tsr`, one run, aarch64 Mac, Julia
