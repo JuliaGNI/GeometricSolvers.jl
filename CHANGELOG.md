@@ -169,7 +169,7 @@ so that a compat-only bump can be told apart from an interface change.
   `LeftPreconditioned`, `RAS` and `Continuation` were a `Union` written out by hand in both
   `solve_implicit` and `init_state` for a `LeastSquaresProblem`; both now use the alias, so a new
   combinator is added in one place. The alias is neither exported nor public, and no signature or
-  dispatch changes: the method table is the same as before (#163).
+  dispatch changes: the method table is the same as before (raised in the review of #163).
 
 ### Bug Fixes
 
