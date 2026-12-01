@@ -7,6 +7,31 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [Unreleased] — targeting 0.1.2
+
+### Bug Fixes
+
+- **A matrix-free `Newton` step with `regularization = μ > 0` under `Backtracking`, `Bisection` or
+  `StrongWolfe` records for the `EisenstatWalkerChoice1` forcing term of the next step the linear
+  residual `‖F + J d‖` of `J`, where it recorded that of the inner solve on `J + μ I`.** This holds
+  for `GMRES`, `BiCGStab`, `DQGMRES` and `MINRESQLP`. The step measures the slope
+  `φ′(0) = 2 Re⟨F, J d⟩` itself, with the one product `J d` that the line search took for
+  `MeasuredSlope()`, and passes the number to the search as its step kind; the same product gives
+  `‖F + J d‖` of the direction for `BiCGStab` and `DQGMRES`, and `‖F + α J d‖` of the accepted
+  step `α d` for `GMRES` and `MINRESQLP`, after a restart too. A step takes no product more than
+  before: its inner products and one. Under `EisenstatWalkerChoice2`, the default, and
+  `FixedForcing`, which read no linear residual, a regularized solve takes the iterations, the
+  products and the residual evaluations of c9cb35b and ends at the same `fnorm`. Under
+  `EisenstatWalkerChoice1` the forcing terms change, and with them the inner iterations: on the
+  residual of `regularized_case` in `test/nonlinear/fixedkrylov.jl` (Float64) from
+  `x₀ = (1, −1, 2, 0.5, −0.5, 1.5)` with `GMRES(; forcing = EisenstatWalkerChoice1(; η₀ = 0.1))`
+  and `Backtracking()`, c9cb35b ends `SUCCESS` after 19 iterations at `fnorm = 1.48e-7` with 43
+  products for `μ = 2`, and this release after 17 iterations at `fnorm = 6.70e-8` with 96
+  products; for `μ = 0.5`, after 9 iterations both, at `fnorm = 1.40e-7` with 28 products and at
+  `5.15e-8` with 49. A step under `Static`, `DogLeg` or `Steihaug` still records the residual of
+  `J + μ I` (K184, K185 in `KNOWN_ISSUES.md`).
+
+
 ## [0.1.1] — 2026-12-01
 
 ### New Features

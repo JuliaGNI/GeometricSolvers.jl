@@ -1783,3 +1783,36 @@
 - **kind:** defect
 - **found:** 2026-12-01; MultisymplecticIntegrators PR #94 (part MSI1 of its port to
   GeometricSolvers)
+
+### K184 · With `regularization = μ > 0`, the trust-region steps on `GMRES` and `MINRESQLP` record the linear residual of `J + μ I` for the Choice 1 forcing term of the next step
+
+- **location:** `src/nonlinear/newton.jl:2396` (`ws.linres = info.resnorm` of the inner solve on
+  `J + μ I`, which the `DogLeg` branch of the `GMRES` step at `:2506` keeps), `:2701` (the
+  `MINRESQLP` step records `inner.resnorm` before its `DogLeg` branch at `:2707`), `:2695` (the
+  `Steihaug` step records the model residual of `steihaug_step!!` on the operator of `J + μ I`)
+- **evidence:** With `F = A x + x³/4 − b` and, for `MINRESQLP`, the gradient of the action of the
+  symmetric part (`regularized_case` in `test/nonlinear/fixedkrylov.jl`), `μ = 0.5`,
+  `EisenstatWalkerChoice1(; η₀ = 0.1, η_max = 0.9)` and one `step!!` from
+  `x₀ = (1, −1, 2, 0.5, −0.5, 1.5)`, the `DogLeg` on `GMRES` records `linres = 0.357644` where
+  `‖F + J s‖ = 0.889157` and `‖F + (J + μ I) s‖ = 0.357644` for the accepted step `s`; the
+  `DogLeg` on `MINRESQLP` records `0.228979` against `0.815354` and `0.228979`; the `Steihaug`
+  step records `1.867035` against `2.006150` and `1.867035` (Julia 1.13.4). The line searches
+  record `‖F + J s‖`. A trust-region step evaluates no product along its step that gives
+  `J s`; K147 covers the model of these steps.
+- **kind:** defect
+- **found:** 2026-12-01, the fix of the forcing term of a regularized line-search step
+
+### K185 · With `regularization = μ > 0`, a matrix-free step under `Static` records the linear residual of `J + μ I` for the Choice 1 forcing term of the next step
+
+- **location:** `src/nonlinear/newton.jl:2448` (`measures_slope(::Static) = false`, so the step
+  keeps the record of its inner solve)
+- **evidence:** With the residual and the start of K184 and `Static()`, one `step!!` records
+  `linres = 0.357644` on `GMRES`, `0.361746` on `BiCGStab` and `0.228979` on `MINRESQLP`, where
+  `‖F + J s‖` is `0.889157`, `0.933262` and `0.815354` and `‖F + (J + μ I) s‖` is the recorded
+  value (Julia 1.13.4). A line search forms `‖F + J d‖` from the product `J d` with which it
+  measures its slope; `Static` measures no slope, and the step takes no product beside its inner
+  solve, so the record would cost one product per step.
+- **kind:** defect
+- **found:** 2026-12-01, a limit of the decided form of the fix of the forcing term of a
+  regularized line-search step, which reuses the product `J d` of the measured slope and adds no
+  product
