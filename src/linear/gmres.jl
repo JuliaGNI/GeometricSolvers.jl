@@ -94,9 +94,10 @@ linear residual of the last step `s_{k-1}`. After a line search on an unrestarte
 `s_{k-1}` is the step that the search accepted, whose linear residual the Arnoldi relation gives
 without a product; after a restarted inner solve or a [`DogLeg`](@ref) step, it is the direction
 GMRES returned. Where the inner solve takes `J + μ I` with `regularization = μ > 0`, under a line
-search other than [`Static`](@ref), `s_{k-1}` is the step that the search accepted, after a
-restart too, and its linear residual is that of ``J`` itself, from the product ``J d`` with which
-the step measures the slope that it passes to the search:
+search other than [`Static`](@ref), the linear residual is that of ``J`` itself, from the product
+``J d`` with which the step measures the slope that it passes to the search, and `s_{k-1}` is the
+step that the search accepted on `GMRES` and `MINRESQLP`, after a restart too, and the direction
+on `BiCGStab` and `DQGMRES`:
 
 ```math
 \\eta_k^{\\mathrm{raw}} =
@@ -171,8 +172,9 @@ forcing term's constants.
 ``\\eta_{k-1}``, and `linres_prev` is the linear residual ``\\|F_{k-1} + J_{k-1} s_{k-1}\\|`` of the
 last step: the step that a line search accepted on an unrestarted inner solve, and the direction
 GMRES returned after a restarted one or a [`DogLeg`](@ref) step. Where the inner solve takes
-`J + μ I` with `μ > 0` under a line search other than [`Static`](@ref), it is the step that the
-search accepted, after a restart too, and its linear residual is that of ``J``. Only
+`J + μ I` with `μ > 0` under a line search other than [`Static`](@ref), its linear residual is
+that of ``J``, and it is the step that the search accepted on `GMRES` and `MINRESQLP`, after a
+restart too, and the direction on `BiCGStab` and `DQGMRES`. Only
 [`EisenstatWalkerChoice1`](@ref) reads it. A zero, non-finite or `NaN`
 `fnorm_prev` gives ``\\eta_{\\max}``: the ratio of the rule is then undefined, and a residual that
 vanished ends the solve before the next step reads its tolerance, so the value is a guard and

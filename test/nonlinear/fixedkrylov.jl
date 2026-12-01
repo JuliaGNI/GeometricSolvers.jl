@@ -1056,6 +1056,41 @@ products_per_iteration(L) = L === BiCGStab ? 2 : 1
     @test abs(state.ws.last_eta - η) <= (bound + 8 * eps(T) * f₁) / f₀
 end
 
+# A restarted `GMRES` solve has no Arnoldi relation for the accepted step, and its own residual
+# is that of `J + μ I`: with `μ > 0` under a line search, the step records `‖F + α J d‖` of `J`
+# after a restart too. `restart = 2` or `3` and `η₀ = 1e-4` take more inner iterations than one
+# cycle holds; the start, the bound and the "must fail" margin are those of the test above.
+@testset "A restarted regularized GMRES step records ‖F + J d‖ of J, restart $restart, $(nameof(typeof(g))), scale $s, $T" for restart in (
+        2, 3),
+    (g, s) in ((Backtracking(; c₁ = 0.5), 1), (Backtracking(; c₁ = 0.5), 4), (
+        StrongWolfe(), 1)),
+    T in REAL_ELTYPES
+
+    μ = T(0.5)
+    forcing = EisenstatWalkerChoice1(T; η₀ = T(1e-4), η_max = 0.9)
+    x = s .* T[1, -1, 2, 0.5, -0.5, 1.5]
+    prob, state, F, J, terms, m = regularized_case(
+        GMRES, T,
+        Newton(; linsolve = GMRES(; forcing, restart, maxiter = 30), globalization = g,
+            regularization = μ),
+        x)
+    Fx = F(x)
+    state = start!!(state, m, prob, x, copy(Fx), nothing, norm(Fx))
+    x₁, _, state, info = step!!(state, m, prob, copy(x), copy(Fx), nothing)
+    @test info.code == SUCCESS
+    @test x₁ != x
+    ws = state.ws
+    @test ws.gmres_iterations > ws.arnoldi
+    d = copy(ws.d)
+    α = info.stepnorm / norm(d)
+    # the ratio of two norms of one step rounds within a few `eps` of the step length
+    @test isapprox(α, s == 4 ? T(1 / 2) : one(T); rtol = 8 * eps(T))
+    ℓ = norm(Fx .+ J(x) * (α .* d))
+    bound = 8 * eps(T) * (norm(terms(x)) + norm(abs.(J(x)) * abs.(α .* d)))
+    @test abs(ws.linres - ℓ) <= bound
+    @test abs(norm(Fx .+ (J(x) + μ * LinearAlgebra.I) * (α .* d)) - ℓ) > 1000 * bound
+end
+
 # A regularized step forms its slope and the linear residual of its forcing term from one product
 # `J d`, beside the products of its inner solve: three steps of a `Backtracking` search, which
 # measures no other slope, each take one product more than the inner solve, which takes one per
