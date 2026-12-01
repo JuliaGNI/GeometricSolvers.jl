@@ -1036,7 +1036,7 @@
 
 ### K129 · `_pinv_adj_mul_r1` does not scale a subnormal `w` up, so the products `Vᴴ w` of the Golub–Pereyra Jacobian run on subnormal numbers
 
-- **location:** `src/nonlinear/eliminate.jl:544` and `:567` (`_pinv_adj_mul_r1` of
+- **location:** `src/nonlinear/eliminate.jl:546` and `:569` (`_pinv_adj_mul_r1` of
   `StaticRectSVD` and `StaticSVD`)
 - **evidence:** with `A₀ = [4 1 0.5; 1 5 0.25; 0.5 0.25 3]`, `Φ = 2^k A₀` and
   `w = 2^k (1, -2, 0.5)`, `_pinv_adj_mul_r1(factorize!!(nothing, SVDFactorization(), Φ), Φ, w)`
@@ -1055,7 +1055,7 @@
 
 ### K130 · The R3 `_pinv_adj_mul_r3!` of a `DenseSVD` in `Float32` of a `Float64` matrix near `2^-130` gives `NaN`
 
-- **location:** `src/nonlinear/eliminate.jl:1326` (`_pinv_adj_mul_r3!` of `DenseSVD`)
+- **location:** `src/nonlinear/eliminate.jl:1324` (`_pinv_adj_mul_r3!` of `DenseSVD`)
 - **evidence:** the method forms `scale = ldexp(one(R), -fac.scale_exponent)` with
   `R = real(eltype(fac.tmp))`, `Float32` for `SVDFactorization(Float32)`. For
   `Φ = 2^-130 A₀` in `Float64`, `A₀ = [4 1 0.5; 1 5 0.25; 0.5 0.25 3]`, the factor has
@@ -1200,7 +1200,7 @@
 
 ### K140 · `_pinv_adj_mul_r1` of a subnormal `Φ` and a normal `w` gives `NaN` where the true `(Φ⁺)ᴴ w` has entries above `floatmax`
 
-- **location:** `src/nonlinear/eliminate.jl:544` and `:567` (`_pinv_adj_mul_r1` of
+- **location:** `src/nonlinear/eliminate.jl:546` and `:569` (`_pinv_adj_mul_r1` of
   `StaticRectSVD` and `StaticSVD`)
 - **evidence:**
 
@@ -1748,10 +1748,10 @@
 
 ### K182 · On an array iterate, the inner solve of `BlockEliminated` at an outer trial after a rejected one starts from the inner iterate of the rejected trial, where a static iterate starts from that of the accepted point
 
-- **location:** `src/nonlinear/eliminate.jl:1678-1681` (`_eliminate_r3!` starts from
-  `ws.y_warm`, which the last inner solve wrote), `:2107-2110` (`residual!!` of the R3 outer
+- **location:** `src/nonlinear/eliminate.jl:1701-1704` (`_eliminate_r3!` starts from
+  `ws.y_warm`, which the last inner solve wrote), `:2035-2044` (`residual!!` of the R3 outer
   problem, called once per trial); the R1 outer problem carries the `y` of the accepted point,
-  `:2557-2558`
+  `:2590` and `:2596-2597`
 - **evidence:** inner equation `y + y³/3 − z = 0`, outer equation `atan(y − 1) = 0`,
   `BlockEliminated(prob, [1]; outer = [2])`, `Newton(; linsolve = QRFactorization(),
   globalization = LevenbergMarquardt(; μ₀ = 1e-10, μ_min = 1e-10))` from `y = y*(20)`, `z = 20`;
@@ -1786,3 +1786,21 @@
 - **kind:** defect
 - **found:** 2026-12-01; MultisymplecticIntegrators PR #94 (part MSI1 of its port to
   GeometricSolvers)
+
+### K186 · `Newton(; globalization = lm)` does not infer a concrete type when any argument is a runtime value, also for a concrete `lm`
+
+- **location:** `src/nonlinear/newton.jl:303-324` (the keyword constructor of `Newton`; `Val(best)`
+  from the default `best = false` at `:323` gives the type parameter `B`)
+- **evidence:** `Base.return_types` (Julia 1.13.4) of `n2(lm) = Newton(; globalization = lm)` on
+  `(LevenbergMarquardt{Float64, Val{:none}},)` gives
+  `Union{Newton{LUFactorization{Nothing}, LevenbergMarquardt{Float64, Val{:none}}, Nothing,
+  NoRefinement, Float64, Nothing, B, Nothing} where Val{false}<:B<:Union{Val{false}, Val{true}},
+  Newton{…, B, Nothing} where Val{true}<:B<:Union{Val{false}, Val{true}}}`, and so do
+  `n1(μ) = Newton(; globalization = LevenbergMarquardt(; μ₀ = μ))` on `(Float64,)` and the same
+  with `linsolve = QRFactorization()`; `n0() = Newton(; globalization = LevenbergMarquardt())`
+  gives the concrete `Newton{…, Val{false}, Nothing}`. The `LevenbergMarquardt` argument is
+  concrete in each case, so a `Newton` built in a function from a runtime `μ₀` is not concrete,
+  and a consumer that stores it pays one dynamic dispatch per solve, as in K180. The branch that
+  records this leaves `src/nonlinear/newton.jl` as it is on `main` (c9cb35b).
+- **kind:** found late
+- **found:** the critic of this branch, 2026-12-01

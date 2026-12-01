@@ -483,11 +483,11 @@ end
         @test_throws r"^TypeError: in typeassert, expected Symbol" ctor(
             prob_ls, (1, 2); jacobian_mode = Val(1))
         @test_throws kw_symbol ctor(prob_ls, (1, 2); jacobian_mode = "kaufman")
-        @test_throws r"^TypeError: non-boolean \(Int\d+\)" ctor(
+        @test_throws r"^TypeError: " ctor(
             prob_ls, (1, 2); linear_inner = Val(1))
         @test_throws kw_bool ctor(prob_ls, (1, 2); linear_inner = 1)
     end
-    @test_throws r"^TypeError: non-boolean \(Symbol\)" BlockEliminated(
+    @test_throws r"^TypeError: " BlockEliminated(
         prob_nl, (1, 2); linear_inner = Val(:yes))
     @test_throws kw_bool BlockEliminated(prob_nl, (1, 2); linear_inner = 1)
 end

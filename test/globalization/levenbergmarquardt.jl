@@ -277,8 +277,7 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
         @test adapted.scaling === Val(:none)
     end
 
-    @testset "The constructor infers a concrete type from runtime arguments, $R" for R in (
-        Float32, Float64)
+    @testset "The constructor infers a concrete type from runtime arguments, $R" for R in REAL_ELTYPES
         values = (μ₀ = 1e-3, μ_min = 1e-12, μ_max = 1e10, μ_decrease = 0.5,
             μ_increase = 3.0, ρ_accept = 0.1)
         for (k, v) in pairs(values), x in (v, R(v))

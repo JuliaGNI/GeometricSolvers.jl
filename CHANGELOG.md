@@ -27,12 +27,13 @@ so that a compat-only bump can be told apart from an interface change.
   (`μ₀`, `μ_min`, `μ_max`, `μ_decrease`, `μ_increase`, `ρ_accept`) are runtime values and
   `scaling` is a constant, its default included** (K180). Before,
   `mk(μ) = LevenbergMarquardt(Float64; μ₀ = μ)` inferred
-  `LevenbergMarquardt{Float64, Val{_A}} where _A`, so a method built in a function from runtime
-  values cost one dynamic dispatch per solve. Julia did not inline the keyword body of the
+  `LevenbergMarquardt{Float64, Val{_A}} where _A`. Julia did not inline the keyword body of the
   constructor, and it propagated the constant `scaling` into that body only when every argument
   was a constant; the constructor is now marked `Base.@constprop :aggressive`. `BlockEliminated`
   and `VariableProjection` already inferred their defaults concretely with runtime index tuples
-  and a runtime `inner_method`; tests now pin that.
+  and a runtime `inner_method`; tests now pin that. The fix covers these three constructors
+  only: `Newton(; globalization = lm)` with a runtime argument still infers an abstract type,
+  also for a concrete `lm` (K186).
 
 
 ## [0.1.1] — 2026-12-01
