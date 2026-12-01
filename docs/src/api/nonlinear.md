@@ -13,6 +13,7 @@ A nonlinear solver holds its algorithmic configuration (`linsolve`, `globalizati
 the method of an [`init`](@ref) or a [`solve`](@ref) call that names none.
 
 ```@docs
+NonlinearMethod
 default_method
 Newton
 GaussNewton
