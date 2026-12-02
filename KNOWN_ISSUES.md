@@ -1854,3 +1854,20 @@
   ends on the true residual, formed with one product (`src/linear/gmres.jl:687-691`).
 - **kind:** defect
 - **found:** 2026-12-02, the critic of part SK (round 1b)
+
+### K189 · A `Newton` solve whose steps reach an iterate of large norm can return `SUCCESS` by the rate test with `‖F‖` at its start value
+
+- **location:** `src/nonlinear/solver.jl:367` (`contracted`)
+- **evidence:** the rate test bounds the distance to the limit relative to `‖x‖`, and reads no
+  residual. In the frame of K149 in `Float32`, `J = u₂ (u₁ + u₂)ᵀ + δ u₁ u₁ᵀ` as a dense matrix,
+  `F(x) = J x − u₁` (`‖F(0)‖ = 1`), `m = Newton(; linsolve = GMRES(; maxiter, basis_eltype =
+  Float16, mgs))` and `solve(prob, zeros(Float32, 50), m)` with no options: the solves end at
+  `‖x‖ = 5e7`–`3e8`, and 5 of 12 solves over `δ` in `1e-4, 3e-5, 1e-5`, `maxiter` in `20, 200`
+  and both Gram–Schmidt forms return `SUCCESS` with `contracted = true` and `fnorm` from `0.79` to
+  `3.1`. `δ = 1e-4`, `maxiter = 200`, CGS2 ends after 3 iterations at `fnorm = 1.06`, rate
+  `3.3e-5`, `stepnorm = 1.46` and `‖x‖ = 7.8e7`, with `‖F(x)‖ = 0.16` in `BigFloat` on the same
+  data. The other 7 return `STALLED`, and so do all 12 with `F` formed as `u₂ ⟨u₁ + u₂, x⟩ + δ u₁
+  ⟨u₁, x⟩ − u₁`. The step-kind rule of `ratio <= η` gives the same 12 results (Julia 1.13.4,
+  aarch64 macOS).
+- **kind:** defect
+- **found:** #175
