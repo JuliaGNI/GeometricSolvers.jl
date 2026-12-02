@@ -303,12 +303,12 @@ function Newton(
         keep_factor, update)
 end
 
-# The type parameter `B` comes from the value of `best`, a `Bool` or its `Val`. The keyword body of
-# this constructor is too large to inline, so a constant `best`, the default included, reaches it
-# only by constant propagation; the mark asks for that propagation also where Julia's heuristics
-# would skip it beside a runtime argument. The ternary on the value raises the `TypeError` of a
-# non-`Bool`, and gives `B` from a `Bool` known only at run time as one of two concrete types.
-Base.@constprop :aggressive function Newton(;
+# The type parameter `B` comes from the value of `best`, a `Bool` or its `Val`. The ternary on the
+# value gives one of two concrete types, so a constant `best`, the default included, gives one
+# concrete type beside runtime arguments, also under code coverage; `Val(b)` there infers an
+# abstract type. A `Bool` known only at run time gives one of the two types, and a non-`Bool`
+# raises the `TypeError` of the branch.
+function Newton(;
         linsolve = LUFactorization(),
         globalization = Static(),
         jacobian = nothing,

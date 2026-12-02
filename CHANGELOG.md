@@ -48,16 +48,15 @@ so that a compat-only bump can be told apart from an interface change.
   lm)` inferred a `Union` of two `Newton` types whose parameter `B` of `best` was abstract, also
   for a concrete `LevenbergMarquardt` or `Backtracking` `lm`, and so did
   `Newton(; globalization = LevenbergMarquardt(; μ₀ = μ))` with a runtime `μ`, with
-  `linsolve = QRFactorization()` beside it too, and a runtime `regularization` or `reuse`. Julia
-  did not inline the keyword body of the constructor, and it did not propagate the constant
-  default `best` into that body beside a runtime argument; the constructor is now marked
-  `Base.@constprop :aggressive`, as `LevenbergMarquardt` is, and its body branches on the value
-  of `best`. Under code coverage (`--code-coverage=user`, Julia 1.13.4) the runtime `μ` cases were
-  concrete before and the others abstract; all of them infer concretely now, with and without
-  coverage, and `QuasiNewton`, which passes its keywords on, with them. A `Bool` `best` or
-  `refinement` known only at run time gives one of two concrete types; `refinement` takes no
-  `Val` form, because `Refinement()` and `NoRefinement()` carry the choice in their type and infer
-  concretely as runtime arguments.
+  `linsolve = QRFactorization()` beside it too, and a runtime `regularization` or `reuse`. The
+  keyword body formed `Val(best)`, which Julia inferred as abstract beside a runtime argument; it
+  now branches on the value of `best` in place of `Val(best)`, with no `@constprop` mark, and
+  gives one of two concrete types, so a constant `best` gives one. Under code coverage
+  (`--code-coverage=user`, Julia 1.13.4) the runtime `μ` cases were concrete before and the others
+  abstract; all of them infer concretely now, with and without coverage, and `QuasiNewton`, which
+  passes its keywords on, with them. A `Bool` `best` or `refinement` known only at run time gives
+  one of two concrete types; `refinement` takes no `Val` form, because `Refinement()` and
+  `NoRefinement()` carry the choice in their type and infer concretely as runtime arguments.
 - **A matrix-free `Newton` step with `regularization = μ > 0` under `Backtracking`, `Bisection` or
   `StrongWolfe` records for the `EisenstatWalkerChoice1` forcing term of the next step the linear
   residual `‖F + J d‖` of `J`, where it recorded that of the inner solve on `J + μ I`.** This holds
