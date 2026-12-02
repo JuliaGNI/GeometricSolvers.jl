@@ -111,9 +111,10 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
   under every line search but [`Static`](@ref): a factorising step has the step kind
   [`MeasuredSlope`](@ref), and a matrix-free step evaluates the slope itself and passes the
   number. With `μ = 0` a matrix-free step has the step kind [`InexactStep`](@ref) of the ratio
-  of the linear residual that its inner solve reports to ``\\|F\\|``, where that ratio is below 1
-  on [`GMRES`](@ref), [`DQGMRES`](@ref) and [`MINRESQLP`](@ref), and at most the forcing term on
-  [`BiCGStab`](@ref), and else `MeasuredSlope`. A
+  of the linear residual that its inner solve reports to ``\\|F\\|``, where that ratio is below
+  ``1 - 2ε`` on [`GMRES`](@ref), [`DQGMRES`](@ref) and [`MINRESQLP`](@ref), with ``ε`` the
+  machine epsilon of ``R``, and at most the forcing term on [`BiCGStab`](@ref), and else
+  `MeasuredSlope`. A
   [`LeastSquaresProblem`](@ref) with more residuals than unknowns takes none, and `μ > 0` raises
   an `ArgumentError` where the state is built.
 - `reuse::K`: `nothing` (`K = Nothing`, factorise at every step) or `Int32(k)` (`K = Int32`,
@@ -2287,12 +2288,12 @@ end
 # A `Newton` whose linear method is a `GMRES` forms no Jacobian: the step solves `J d = -F` with a
 # Jacobian–vector product, to the relative tolerance of the forcing term, and globalizes the
 # direction under the step kind `InexactStep(η_ach)` of Eisenstat and Walker (1996, p. 24) where
-# the inner solve on `J` attains the ratio `η_ach = ‖F + J d‖ / ‖F‖ < 1`, met the forcing term or
-# not, else `MeasuredSlope()` or its measured slope. The linear-solver workspace of the state is
-# its `GMRESWorkspace`, and it is `nothing` for every factorising method. The hooks route to these
-# bodies on that workspace and not on the type of the linear method: a method on `Newton{<:GMRES}`
-# is ambiguous with the ones on a `DogLeg` or a `LevenbergMarquardt` globalization, which
-# constrain another argument of the same signature.
+# the inner solve on `J` attains the ratio `η_ach = ‖F + J d‖ / ‖F‖ < 1 - 2eps(R)`, met the
+# forcing term or not, else `MeasuredSlope()` or its measured slope. The linear-solver workspace
+# of the state is its `GMRESWorkspace`, and it is `nothing` for every factorising method. The
+# hooks route to these bodies on that workspace and not on the type of the linear method: a method
+# on `Newton{<:GMRES}` is ambiguous with the ones on a `DogLeg` or a `LevenbergMarquardt`
+# globalization, which constrain another argument of the same signature.
 
 @inline gmres_workspace(state::NewtonState) = state.ws
 
@@ -2438,11 +2439,13 @@ end
 # ratio `ratio = resnorm / fnorm` that its inner solve reports. `GMRES`, `DQGMRES` and
 # `MINRESQLP` report a residual `‖F + J d‖` up to the round-off of the solve (a `GMRES` on a
 # reduced basis up to that of its basis, K188), and `‖F + J d‖ ≤ r ‖F‖` alone gives the bound
-# for every `r < 1`, met `η` or not; a ratio of 1 or more bounds no decrease. `BiCGStab` reports
-# the residual of its recurrence, which can lie far below `‖F + J d‖` near a breakdown, and its
-# step takes the bound only for a ratio that meets the forcing term `η`, where the solve reports
-# convergence; the gap can reach that ratio too (K188).
-@inline bounds_decrease(g, ratio, η) = ratio < 1
+# for every `r < 1`, met `η` or not. A ratio within `2eps(R)` of 1 takes no bound: there the
+# decrease `1 - ratio` that the bound asserts is of the size of the round-off of the reported
+# ratio itself. A ratio of 1 or more bounds no decrease. `1 - ratio` is exact for every
+# `ratio ≥ 1/2`. `BiCGStab` reports the residual of its recurrence, which can lie far below
+# `‖F + J d‖` near a breakdown, and its step takes the bound only for a ratio that meets the
+# forcing term `η`, where the solve reports convergence; the gap can reach that ratio too (K188).
+@inline bounds_decrease(g, ratio::R, η) where {R} = 1 - ratio > 2eps(R)
 @inline bounds_decrease(::BiCGStab, ratio, η) = ratio <= η
 
 # The globalization of a matrix-free direction `d` from `‖F_k‖ = fnorm`. It returns the result of
