@@ -9,8 +9,39 @@ so that a compat-only bump can be told apart from an interface change.
 
 ## [Unreleased] — targeting 0.1.2
 
+### New Features
+
+- **`scaling` of `LevenbergMarquardt` takes `Val(:none)` and `Val(:diagonal)`, `linear_inner` of
+  `BlockEliminated` and `VariableProjection` takes `Val(false)` and `Val(true)`, and
+  `jacobian_mode` of `VariableProjection` takes `Val(:kaufman)` and `Val(:golub_pereyra)`, also
+  through `BlockEliminated` on a `LeastSquaresProblem`** (K180). Each choice is a type parameter
+  of the result, and the `Val` form carries it in the argument type, so a caller whose choice is
+  not a constant at compile time still gets a concrete result type. Each `Val` gives the type and
+  the value of its `Symbol` or `Bool`, and an invalid `Val`, such as `scaling = Val(:foo)`, raises
+  the `ArgumentError` of its `Symbol`. A `Symbol` or a `Bool` known only at run time still gives
+  an abstract result type, as the docstrings say.
+
 ### Bug Fixes
 
+- **`LevenbergMarquardt(R; …)` infers a concrete type when one or more of its real keywords
+  (`μ₀`, `μ_min`, `μ_max`, `μ_decrease`, `μ_increase`, `ρ_accept`) are runtime values and
+  `scaling` is a constant, its default included** (K180). Before,
+  `mk(μ) = LevenbergMarquardt(Float64; μ₀ = μ)` inferred
+  `LevenbergMarquardt{Float64, Val{_A}} where _A`. Julia did not inline the keyword body of the
+  constructor, and it propagated the constant `scaling` into that body only when every argument
+  was a constant; the constructor is now marked `Base.@constprop :aggressive`. `BlockEliminated`
+  had the same defect. On a `NonlinearProblem` with runtime `Vector{Int}` indices, the documented
+  form `BlockEliminated(prob, [1]; outer = [2])` inferred
+  `BlockEliminated{…, _A, Nothing} where _A` for the default `linear_inner = false`, with or
+  without a runtime `inner_method`. With runtime index tuples the default was concrete, except
+  under code coverage (`--code-coverage=user`, Julia 1.13.4), where it was abstract too, as was a
+  constant `linear_inner = true` with runtime tuple or vector indices. All of these infer
+  concretely now, with and without coverage. `VariableProjection`, and `BlockEliminated` on a
+  `LeastSquaresProblem` (which forwards to it), already inferred their defaults concretely with
+  runtime `Vector` indices; tests pin all three: the defaults with runtime index tuples and
+  vectors, and the constant `linear_inner = true` with runtime indices. The fix covers these three
+  constructors only: `Newton(; globalization = lm)` with a runtime argument still infers an
+  abstract type, also for a concrete `lm` (K186).
 - **A matrix-free `Newton` step with `regularization = μ > 0` under `Backtracking`, `Bisection` or
   `StrongWolfe` records for the `EisenstatWalkerChoice1` forcing term of the next step the linear
   residual `‖F + J d‖` of `J`, where it recorded that of the inner solve on `J + μ I`.** This holds

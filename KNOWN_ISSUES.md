@@ -756,7 +756,11 @@
   its elements are undefined references. The same holds for `Complex{BigFloat}` and for
   `LUFactorization()`, `LDLTFactorization()` and `CholeskyFactorization()` alike; `ComplexF64`
   gives `SUCCESS` (Julia 1.13.4, tree of `cd5834b`). The static R1 path and the dense factors
-  themselves take `BigFloat` (`test/linear/cholesky.jl`).
+  themselves take `BigFloat` (`test/linear/cholesky.jl`). GeometricIntegratorsBase's
+  GeometricSolvers extension reaches the defect on GeometricSolvers 0.1.1: a harmonic oscillator
+  with a `BigFloat` initial condition, integrated by `ImplicitMidpoint()` with
+  `solver = Newton()`, raises the same `UndefRefError` at its first step (GeometricIntegratorsBase
+  PR #67, Julia 1.13.4).
 - **kind:** found late
 - **found:** 2026-11-22
 
@@ -1036,7 +1040,7 @@
 
 ### K129 · `_pinv_adj_mul_r1` does not scale a subnormal `w` up, so the products `Vᴴ w` of the Golub–Pereyra Jacobian run on subnormal numbers
 
-- **location:** `src/nonlinear/eliminate.jl:530` and `:553` (`_pinv_adj_mul_r1` of
+- **location:** `src/nonlinear/eliminate.jl:548` and `:571` (`_pinv_adj_mul_r1` of
   `StaticRectSVD` and `StaticSVD`)
 - **evidence:** with `A₀ = [4 1 0.5; 1 5 0.25; 0.5 0.25 3]`, `Φ = 2^k A₀` and
   `w = 2^k (1, -2, 0.5)`, `_pinv_adj_mul_r1(factorize!!(nothing, SVDFactorization(), Φ), Φ, w)`
@@ -1055,7 +1059,7 @@
 
 ### K130 · The R3 `_pinv_adj_mul_r3!` of a `DenseSVD` in `Float32` of a `Float64` matrix near `2^-130` gives `NaN`
 
-- **location:** `src/nonlinear/eliminate.jl:1312` (`_pinv_adj_mul_r3!` of `DenseSVD`)
+- **location:** `src/nonlinear/eliminate.jl:1326` (`_pinv_adj_mul_r3!` of `DenseSVD`)
 - **evidence:** the method forms `scale = ldexp(one(R), -fac.scale_exponent)` with
   `R = real(eltype(fac.tmp))`, `Float32` for `SVDFactorization(Float32)`. For
   `Φ = 2^-130 A₀` in `Float64`, `A₀ = [4 1 0.5; 1 5 0.25; 0.5 0.25 3]`, the factor has
@@ -1200,7 +1204,7 @@
 
 ### K140 · `_pinv_adj_mul_r1` of a subnormal `Φ` and a normal `w` gives `NaN` where the true `(Φ⁺)ᴴ w` has entries above `floatmax`
 
-- **location:** `src/nonlinear/eliminate.jl:530` and `:553` (`_pinv_adj_mul_r1` of
+- **location:** `src/nonlinear/eliminate.jl:548` and `:571` (`_pinv_adj_mul_r1` of
   `StaticRectSVD` and `StaticSVD`)
 - **evidence:**
 
@@ -1708,23 +1712,26 @@
 - **kind:** upstream
 - **found:** 2026-11-30, the round-1 critic of DK-LU (part DK of the extension plan)
 
-### K180 · `LevenbergMarquardt(T; …)` with a runtime keyword value and `BlockEliminated(…)` with a runtime `linear_inner` do not infer a concrete type
+### K180 · `LevenbergMarquardt`, `BlockEliminated` and `VariableProjection` with a `Symbol` or `Bool` choice known only at run time do not infer a concrete type
 
-- **location:** `src/globalization/levenbergmarquardt.jl:96-97` (`Val(scaling)` from a runtime
-  `Symbol`), `src/nonlinear/eliminate.jl:250-254` (`linear_inner` as the type parameter `LI`)
-- **evidence:** `Base.return_types` of `mk_lm(μ) = LevenbergMarquardt(Float64; μ₀ = μ)` on
-  `(Float64,)` gives `LevenbergMarquardt{Float64, Val{_A}} where _A`, also with `scaling` left at
-  its default, and so does `LevenbergMarquardt(Float64; μ₀ = μ, scaling = s)` on
-  `(Float64, Symbol)`; a constant `μ₀ = 1e-3` gives `LevenbergMarquardt{Float64, Val{:none}}`.
+- **location:** `src/globalization/levenbergmarquardt.jl:113-114` (`Val{s}` from the `Symbol`
+  `scaling`), `src/nonlinear/eliminate.jl:273-277` (`linear_inner` as the type parameter `LI`),
+  `:295-299` (`jacobian_mode` and `linear_inner` as `JM` and `LI`)
+- **evidence:** `Base.return_types` of `f(μ, s) = LevenbergMarquardt(Float64; μ₀ = μ,
+  scaling = s)` on `(Float64, Symbol)` gives `LevenbergMarquardt{Float64, Val{_A}} where _A`;
   `BlockEliminated(prob, (1,); outer = (2,), linear_inner = li)` on `(Bool,)` gives
-  `BlockEliminated{…, _A, Nothing} where _A`; with the default `linear_inner` or a runtime
-  `inner_method` the type is concrete (Julia 1.13.4). A consumer that builds the method in a
-  function from runtime values pays one dynamic dispatch per solve: on a 3 × 1 fit at a cap of 50
-  steps, MultisymplecticIntegrators measured 5.0 µs and 4896 B against 3.4 µs and 4048 B with a
-  method of the concrete type (Julia 1.13.4).
+  `BlockEliminated{…, _A, Nothing} where _A` (Julia 1.13.4). The choice is a type parameter, so
+  its value fixes the type; a runtime field in its place would move the branch into
+  `init_state`, whose SVD and QR paths of `LevenbergMarquardt` have different workspace types. A
+  constant choice and the `Val` forms (`scaling = Val(:diagonal)`, `linear_inner = Val(true)`,
+  `jacobian_mode = Val(:golub_pereyra)`) infer concretely, and the docstrings name them. A
+  consumer that builds the method in a function from a runtime `Symbol` or `Bool` pays one dynamic
+  dispatch per solve. For the same abstract type from a runtime `μ₀` on 0.1.1, on a 3 × 1
+  fit at a cap of 50 steps, MultisymplecticIntegrators measured 5.0 µs and 4896 B against 3.4 µs
+  and 4048 B with a method of the concrete type (Julia 1.13.4).
 - **kind:** defect
 - **found:** 2026-12-01; MultisymplecticIntegrators PR #94 (part MSI1 of its port to
-  GeometricSolvers)
+  GeometricSolvers); narrowed to the runtime `Symbol` and `Bool` by part CF, clause 5
 
 ### K181 · A `LeastSquaresProblem` refuses fewer residuals than unknowns, so an underdetermined fit pads its residual with zero rows
 
@@ -1745,10 +1752,10 @@
 
 ### K182 · On an array iterate, the inner solve of `BlockEliminated` at an outer trial after a rejected one starts from the inner iterate of the rejected trial, where a static iterate starts from that of the accepted point
 
-- **location:** `src/nonlinear/eliminate.jl:1664-1667` (`_eliminate_r3!` starts from
-  `ws.y_warm`, which the last inner solve wrote), `:2093-2096` (`residual!!` of the R3 outer
+- **location:** `src/nonlinear/eliminate.jl:1703-1706` (`_eliminate_r3!` starts from
+  `ws.y_warm`, which the last inner solve wrote), `:2151-2157` (`residual!!` of the R3 outer
   problem, called once per trial); the R1 outer problem carries the `y` of the accepted point,
-  `:2543-2544`
+  `:2592` and `:2601-2602`
 - **evidence:** inner equation `y + y³/3 − z = 0`, outer equation `atan(y − 1) = 0`,
   `BlockEliminated(prob, [1]; outer = [2])`, `Newton(; linsolve = QRFactorization(),
   globalization = LevenbergMarquardt(; μ₀ = 1e-10, μ_min = 1e-10))` from `y = y*(20)`, `z = 20`;
@@ -1817,3 +1824,20 @@
 - **found:** 2026-12-01, a limit of the decided form of the fix of the forcing term of a
   regularized line-search step, which reuses the product `J d` of the measured slope and adds no
   product
+
+### K186 · `Newton(; globalization = lm)` does not infer a concrete type when any argument is a runtime value, also for a concrete `lm`
+
+- **location:** `src/nonlinear/newton.jl:303-324` (the keyword constructor of `Newton`; `Val(best)`
+  from the default `best = false` at `:324` gives the type parameter `B`)
+- **evidence:** `Base.return_types` (Julia 1.13.4) of `n2(lm) = Newton(; globalization = lm)` on
+  `(LevenbergMarquardt{Float64, Val{:none}},)` gives
+  `Union{Newton{LUFactorization{Nothing}, LevenbergMarquardt{Float64, Val{:none}}, Nothing,
+  NoRefinement, Float64, Nothing, B, Nothing} where Val{false}<:B<:Union{Val{false}, Val{true}},
+  Newton{…, B, Nothing} where Val{true}<:B<:Union{Val{false}, Val{true}}}`, and so do
+  `n1(μ) = Newton(; globalization = LevenbergMarquardt(; μ₀ = μ))` on `(Float64,)` and the same
+  with `linsolve = QRFactorization()`; `n0() = Newton(; globalization = LevenbergMarquardt())`
+  gives the concrete `Newton{…, Val{false}, Nothing}`. The `LevenbergMarquardt` argument is
+  concrete in each case, so a `Newton` built in a function from a runtime `μ₀` is not concrete,
+  and a consumer that stores it pays one dynamic dispatch per solve, as in K180.
+- **kind:** found late
+- **found:** 2026-12-01, the critic of part CF
