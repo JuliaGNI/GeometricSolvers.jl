@@ -64,8 +64,8 @@ Adapt.@adapt_structure LevenbergMarquardt
 
 # The value of a constructor choice that becomes a type parameter, given as a `Symbol` or `Bool`
 # or as its `Val`. The `Val` form carries the value in its type, so the constructor's result type
-# follows from the argument types alone. `LevenbergMarquardt`, `BlockEliminated` and
-# `VariableProjection` read their choices through it.
+# follows from the argument types alone. `LevenbergMarquardt`, `BlockEliminated`,
+# `VariableProjection` and `Newton` read their choices through it.
 @inline _unval(x::Union{Symbol, Bool}) = x
 @inline _unval(::Val{x}) where {x} = x
 

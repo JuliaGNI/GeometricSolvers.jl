@@ -131,6 +131,9 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
   does; a `NaN` rate, at the first step of a solve or after a step of zero norm, refreshes nothing.
 - `best::B`: `Val(false)`, the default, or `Val(true)` from the keyword `best = true`, which
   returns the best iterate (below). The six-argument positional constructor gives `Val(false)`.
+  The keyword also takes `Val(false)` or `Val(true)`, which give the type of their `Bool`: a
+  `Bool` known only at run time gives one of two result types, so a caller whose choice is not a
+  constant passes the `Val` form for a concrete result type.
 - `keep_factor::Bool`: `false`, the default, or `true` from the keyword `keep_factor = true`, which
   keeps the factor of `reuse = k` across a sequence of solves on one state, such as the
   [`solve!`](@ref) calls of an integrator. A solve then starts on the factor and its age that the
@@ -300,7 +303,13 @@ function Newton(
         keep_factor, update)
 end
 
-function Newton(;
+# The type parameter `B` comes from the value of `best`, a `Bool` or its `Val`. The ternary on the
+# value gives one of two concrete types, and a non-`Bool` raises the `TypeError` of the branch.
+# The mark lets Julia propagate a constant `best`, the default included, into the keyword body, so
+# the result type is concrete beside runtime arguments, also under code coverage; without it Julia
+# 1.13 infers a `Union` over `B` where a call passes `forcing` or `preconditioner`, or `update`
+# beside a runtime `reuse`. A `Bool` known only at run time gives a `Union` of the two types.
+Base.@constprop :aggressive function Newton(;
         linsolve = LUFactorization(),
         globalization = Static(),
         jacobian = nothing,
@@ -309,9 +318,11 @@ function Newton(;
         reuse::Union{Nothing, Integer} = nothing,
         forcing::Union{Nothing, AbstractForcingTerm} = nothing,
         preconditioner = nothing,
-        best::Bool = false,
+        best = false,
         keep_factor::Bool = false,
         update::Union{Nothing, BroydenUpdate} = nothing)
+    b = best isa Val ? _unval(best) : best
+    B = b ? Val(true) : Val(false)
     reg = float(regularization)
     r = reuse === nothing ? nothing : Int32(reuse)
     ref = refinement isa Bool ? (refinement ? Refinement() : NoRefinement()) : refinement
@@ -321,7 +332,7 @@ function Newton(;
         linsolve = with_forcing(linsolve, forcing, preconditioner)
     end
     return Newton(
-        linsolve, globalization, jacobian, ref, reg, r, Val(best), keep_factor, update)
+        linsolve, globalization, jacobian, ref, reg, r, B, keep_factor, update)
 end
 
 # A matrix-free linear method with the forcing term `forcing` and the right preconditioner

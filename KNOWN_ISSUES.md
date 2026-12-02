@@ -702,7 +702,7 @@
   `1.57e-7` against `1.46e-7 ‖b‖`, and `3.0e-16` against `2.4e-16 ‖b‖`. At `j = n` the vector `w₂`
   is round-off, and CGS2 orthogonalises it once more, so `H[n+1, n] = rnorm(w₂)` is the round-off
   of a round-off vector, and the recursive residual, which `H[n+1, n]` scales, falls with it.
-  `Newton` stores the reported value as `ws.linres` (`src/nonlinear/newton.jl:2396`). The true
+  `Newton` stores the reported value as `ws.linres` (`src/nonlinear/newton.jl:2407`). The true
   residual stays at the round-off of the solve; the reported value is low only where the solve
   runs to `j = n`. The `converged` flag is wrong too where `tol` lies between the two: with
   `tol = 1e-20`, `restart = 6` and `maxiter = 12`, the default path reports `converged = true`:
@@ -1145,7 +1145,7 @@
 
 ### K136 · The docstrings of `stored_factors` and `promoted_factors` and the regimes page name `GMRES` as the matrix-free solve that holds no factor, and leave out `MINRESQLP`, `BiCGStab` and `DQGMRES`
 
-- **location:** `src/nonlinear/newton.jl:1335` (`stored_factors`), `:1351` (`promoted_factors`);
+- **location:** `src/nonlinear/newton.jl:1347` (`stored_factors`), `:1363` (`promoted_factors`);
   `docs/src/manual/regimes.md:147`
 - **evidence:** each line names "a matrix-free [`GMRES`](@ref) solve" as the solve that holds no
   factor. A `Newton` with any linear method for which `matrix_free` is `true` holds no factor.
@@ -1160,7 +1160,7 @@
 - **location:** `test/nonlinear/krylov.jl:1453`
 - **evidence:** the comment reads "the keywords configure a GMRES, and no other linear method takes
   them". `MINRESQLP` takes `forcing`, and `BiCGStab` and `DQGMRES` take both
-  (`src/nonlinear/newton.jl:317–320`, `with_forcing`). The comment was already false at `9023f76`,
+  (`src/nonlinear/newton.jl:329–332`, `with_forcing`). The comment was already false at `9023f76`,
   for `MINRESQLP`. The two `@test_throws` below it use the default `LUFactorization()` and hold.
 - **kind:** docs
 - **found:** 2026-11-26
@@ -1172,7 +1172,7 @@
 - **evidence:** the default constructors fix `Float64` parameters whatever the type of the iterate.
   `globalize_merit!!` with `Static{Float64}` and a `Float32` iterate returns `StepInfo{Float64}`,
   while the early returns of the step build `StepInfo{Float32}`, so `code_typed` of `step!!` and
-  of `gmres_step!!` (`src/nonlinear/newton.jl:2497` for `GMRES`, `:2753` for `BiCGStab` and
+  of `gmres_step!!` (`src/nonlinear/newton.jl:2508` for `GMRES`, `:2764` for `BiCGStab` and
   `DQGMRES`) infers the union. With `Static(1f0)` or `Backtracking(; c₁ = 1f-4, p = 0.5f0)` each
   step infers `StepInfo{Float32}`. `solve` infers `Tuple{Vector{T}, SolverStatus{T}}` in every case,
   and the whole solve allocates 0 bytes for `BiCGStab` and `DQGMRES` × `Float32`, `Float64` ×
@@ -1301,10 +1301,10 @@
 
 ### K147 · With `regularization = μ > 0`, the trust-region steps model `J + μ I`, so they end far from the root where a line search makes progress
 
-- **location:** `src/nonlinear/newton.jl:1978` (the dense `DogLeg`, `dogleg_step` on the
-  regularized Jacobian), `:2509` (`dogleg_step_mf` on `GMRES`, on the Arnoldi relation of the inner
-  solve on `J + μ I`, `RegularizedJVP`, `:2349`), `:2710` (the `DogLeg` on `MINRESQLP`,
-  `SymmetricJVP` of the operator on `J + μ I`, `:2617`), `:2693` (`steihaug_step!!` on that
+- **location:** `src/nonlinear/newton.jl:1989` (the dense `DogLeg`, `dogleg_step` on the
+  regularized Jacobian), `:2520` (`dogleg_step_mf` on `GMRES`, on the Arnoldi relation of the inner
+  solve on `J + μ I`, `RegularizedJVP`, `:2360`), `:2721` (the `DogLeg` on `MINRESQLP`,
+  `SymmetricJVP` of the operator on `J + μ I`, `:2628`), `:2704` (`steihaug_step!!` on that
   operator)
 - **evidence:** The model of each trust-region step is built on `J + μ I`, so its predicted
   reduction is that of the regularized system and not of `‖F‖`. With `F(x) = x − 1` on three
@@ -1384,7 +1384,7 @@
 
 ### K151 · A `Newton(; reuse = k, keep_factor = true)` solve that returns `SUCCESS` at its start, with no step, drops the kept factor, so the next solve factorises at its first step
 
-- **location:** `src/nonlinear/newton.jl:1442` (`keeps_factor`)
+- **location:** `src/nonlinear/newton.jl:1454` (`keeps_factor`)
 - **evidence:** `keeps_factor` keeps the factor after `SUCCESS` only with `status.iterations == 1`
   or a last rate `θ ≤ 10⁻³`; a solve of no step has `iterations == 0` and the rate `NaN`, which
   fails both. With the midpoint residual of `test/nonlinear/stopping.jl`,
@@ -1774,7 +1774,7 @@
 
 ### K183 · The predicted reduction of `LevenbergMarquardt` underflows to zero below a residual of about `1e-162`, so every trial is rejected and a solve with zero tolerances stalls there
 
-- **location:** `src/nonlinear/newton.jl:2189-2200` (`pred` from `rdot` and `norm2`, the
+- **location:** `src/nonlinear/newton.jl:2200-2211` (`pred` from `rdot` and `norm2`, the
   fallback `(fnorm − ‖F + Jδ‖)(fnorm + ‖F + Jδ‖)`, and `ared` alike)
 - **evidence:** `F(x, p) = SVector(x[1] + x[1]^2, 2x[1] + x[1]^2)`, root `x = 0`, from
   `SVector(0.1)` with `Newton(; linsolve = QRFactorization(), globalization =
@@ -1793,9 +1793,9 @@
 
 ### K184 · With `regularization = μ > 0`, the trust-region steps on `GMRES` and `MINRESQLP` record the linear residual of `J + μ I` for the Choice 1 forcing term of the next step
 
-- **location:** `src/nonlinear/newton.jl:2396` (`ws.linres = info.resnorm` of the inner solve on
-  `J + μ I`, which the `DogLeg` branch of the `GMRES` step at `:2506` keeps), `:2701` (the
-  `MINRESQLP` step records `inner.resnorm` before its `DogLeg` branch at `:2707`), `:2695` (the
+- **location:** `src/nonlinear/newton.jl:2407` (`ws.linres = info.resnorm` of the inner solve on
+  `J + μ I`, which the `DogLeg` branch of the `GMRES` step at `:2517` keeps), `:2712` (the
+  `MINRESQLP` step records `inner.resnorm` before its `DogLeg` branch at `:2718`), `:2706` (the
   `Steihaug` step records the model residual of `steihaug_step!!` on the operator of `J + μ I`)
 - **evidence:** With `F = A x + x³/4 − b` and, for `MINRESQLP`, the gradient of the action of the
   symmetric part (`regularized_case` in `test/nonlinear/fixedkrylov.jl`), `μ = 0.5`,
@@ -1811,7 +1811,7 @@
 
 ### K185 · With `regularization = μ > 0`, a matrix-free step under `Static` records the linear residual of `J + μ I` for the Choice 1 forcing term of the next step
 
-- **location:** `src/nonlinear/newton.jl:2448` (`measures_slope(::Static) = false`, so the step
+- **location:** `src/nonlinear/newton.jl:2459` (`measures_slope(::Static) = false`, so the step
   keeps the record of its inner solve)
 - **evidence:** With the residual and the start of K184 and `Static()`, one `step!!` records
   `linres = 0.357644` on `GMRES`, `0.361746` on `BiCGStab`, `0.357644` on `DQGMRES` and
@@ -1825,19 +1825,13 @@
   regularized line-search step, which reuses the product `J d` of the measured slope and adds no
   product
 
-### K186 · `Newton(; globalization = lm)` does not infer a concrete type when any argument is a runtime value, also for a concrete `lm`
+### K187 · `GaussNewton(; best = Val(true))` raises a `TypeError`, where `Newton` and `QuasiNewton` take the `Val` form of `best`
 
-- **location:** `src/nonlinear/newton.jl:303-324` (the keyword constructor of `Newton`; `Val(best)`
-  from the default `best = false` at `:324` gives the type parameter `B`)
-- **evidence:** `Base.return_types` (Julia 1.13.4) of `n2(lm) = Newton(; globalization = lm)` on
-  `(LevenbergMarquardt{Float64, Val{:none}},)` gives
-  `Union{Newton{LUFactorization{Nothing}, LevenbergMarquardt{Float64, Val{:none}}, Nothing,
-  NoRefinement, Float64, Nothing, B, Nothing} where Val{false}<:B<:Union{Val{false}, Val{true}},
-  Newton{…, B, Nothing} where Val{true}<:B<:Union{Val{false}, Val{true}}}`, and so do
-  `n1(μ) = Newton(; globalization = LevenbergMarquardt(; μ₀ = μ))` on `(Float64,)` and the same
-  with `linsolve = QRFactorization()`; `n0() = Newton(; globalization = LevenbergMarquardt())`
-  gives the concrete `Newton{…, Val{false}, Nothing}`. The `LevenbergMarquardt` argument is
-  concrete in each case, so a `Newton` built in a function from a runtime `μ₀` is not concrete,
-  and a consumer that stores it pays one dynamic dispatch per solve, as in K180.
+- **location:** `src/nonlinear/leastsquares.jl:87` (`best::Bool = false`)
+- **evidence:** `GaussNewton(; best = Val(true))` raises
+  `TypeError: non-boolean (Val{true}) used in boolean context`, and `best = Val(false)` raises the
+  same for `Val{false}` (Julia 1.13.4); `GaussNewton(; best = true).best` is `Val{true}()`. The
+  keyword of `GaussNewton` stays `best::Bool`, so a caller with a choice that is not a constant
+  at compile time has no form that gives a concrete result type.
 - **kind:** found late
-- **found:** 2026-12-01, the critic of part CF
+- **found:** 2026-12-02, the review of the `Val` form of `best` of `Newton`

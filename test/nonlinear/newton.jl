@@ -19,6 +19,7 @@ using GeometricSolvers: Backtracking, Bisection, DogLeg, LINESEARCH_FAILED, LUFa
 
 include("../helpers/matrix.jl")
 include("../helpers/r1problems.jl")
+include("../helpers/newton_inference.jl")
 
 const N_NEWTON = 4
 
@@ -774,9 +775,10 @@ end
     @test Newton(; best = false).best === Val(false)
     @test fieldnames(Newton)[(end - 2):end] === (:best, :keep_factor, :update)
     @test isbits(Newton(; best = true)) == isbits(Newton())
-    # the type check of the keyword `best::Bool`
+    # a non-`Bool` `best` fails the branch of the keyword constructor on its value
     @test_throws r"^TypeError: non-boolean \(Int64\) used in boolean context$" Newton(;
         best = 1)
+    @test_throws r"^TypeError: non-boolean \(Int64\)" Newton(; best = Val(1))
     @test QuasiNewton(2; best = true).best === Val(true)
     @test GaussNewton(; best = true).best === Val(true)
     @test GaussNewton().best === Val(false)
@@ -798,6 +800,61 @@ end
     # a one-variable least-squares problem rebuilds a callable-Jacobian method on its lifted path
     lifted = GeometricSolvers.lift_scalar_operator(GaussNewton(; jacobian = best_nr_J, best = true))
     @test lifted.best === Val(true)
+end
+
+@testset "Newton(; …) infers a concrete type from runtime arguments" begin
+    for (label, f, x) in newton_inference_cases()
+        @test (@inferred f(x)) isa Newton
+    end
+    @test isempty(newton_abstract_cases())
+    for g in (LevenbergMarquardt(), Backtracking(), DogLeg())
+        m = newton_glob(g)
+        @test m.globalization === g
+        @test typeof(m) === typeof(Newton(; globalization = g))
+    end
+    lm = LevenbergMarquardt(; μ₀ = 1e-3)
+    @test newton_lm(1e-3).globalization === lm
+    @test typeof(newton_lm(1e-3)) === typeof(Newton(; globalization = lm))
+    m = newton_lm_qr(1e-3)
+    @test m.linsolve === QRFactorization()
+    @test m.globalization === lm
+    @test newton_reg(0.25).regularization === 0.25
+    @test newton_reuse(3).reuse === Int32(3)
+    @test typeof(newton_reuse(3)) === typeof(Newton(; reuse = 3))
+    @test newton_refinement(Refinement()).refinement === Refinement()
+    for b in (false, true)
+        @test newton_refinement(b).refinement === (b ? Refinement() : NoRefinement())
+    end
+    # The `Val` form of `best` gives the value and the type of its `Bool` form.
+    for b in (false, true)
+        m = @inferred newton_best(Val(b))
+        @test m.best === Val(b)
+        @test m === Newton(; best = b)
+        @test newton_best(b) === m
+    end
+end
+
+@testset "Newton(; …) infers a concrete type from runtime arguments under code coverage" begin
+    # Under `--code-coverage=user` no method of the package is effect-free, so Julia folds no call
+    # to one at compile time, and a constant default reaches the keyword body only by constant
+    # propagation. The child writes its coverage to an LCOV file in a temporary directory, not as
+    # `.cov` files beside the sources.
+    helper = joinpath(@__DIR__, "..", "helpers", "newton_inference.jl")
+    code = """
+        include($(repr(helper)))
+        println(Base.JLOptions().code_coverage)
+        foreach(println, newton_abstract_cases())
+        """
+    out = mktempdir() do dir
+        lcov = joinpath(dir, "lcov.info")
+        cmd = `$(Base.julia_cmd()) --startup-file=no --code-coverage=user
+               --code-coverage=$lcov --project=$(Base.active_project()) -e $code`
+        sep = Sys.iswindows() ? ';' : ':'
+        return readchomp(addenv(cmd, "JULIA_LOAD_PATH" => join(LOAD_PATH, sep)))
+    end
+    lines = split(out, '\n')
+    @test first(lines) == "1"  # the child runs with `--code-coverage=user`
+    @test lines[2:end] == String[]
 end
 
 @testset "best = true on the no-root scalar, $B" for B in BEST_ROUTES
