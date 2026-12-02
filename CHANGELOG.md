@@ -62,6 +62,15 @@ so that a compat-only bump can be told apart from an interface change.
   `5.15e-8` with 49. A step under `Static`, `DogLeg` or `Steihaug` still records the residual of
   `J + μ I` (K184, K185 in `KNOWN_ISSUES.md`).
 
+### Changed
+
+- **CI runs one job per test group again: `test/ci-groups.toml` sets `split = true`.** With
+  `split = false`, the one macOS job of a pull request ran all six groups outside `once` and
+  reached the 120-minute job limit before its tests finished, on the 0.1.1 release commit and on
+  the pull requests after it; the Ubuntu jobs with all eight groups took 1 h 13 min to 1 h 21 min. `once` stays
+  `["quality", "verification"]`. The required checks become one `Julia … - default - <group>` job
+  per matrix entry and group, the Doctests job and the two Metal jobs, 29 in place of 7.
+
 
 ## [0.1.1] — 2026-12-01
 
