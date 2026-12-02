@@ -59,8 +59,8 @@ so that a compat-only bump can be told apart from an interface change.
   before and the others abstract; all of them infer concretely now, with and without coverage,
   and `QuasiNewton`, which passes its keywords on, with them. A `Bool` `best` or `refinement`
   known only at run time infers a `Union` of two concrete types; `refinement` takes no `Val` form,
-  because `Refinement()` and
-  `NoRefinement()` carry the choice in their type and infer concretely as runtime arguments.
+  because `Refinement()` and `NoRefinement()` carry the choice in their type and infer concretely
+  as runtime arguments.
 - **A matrix-free `Newton` step with `regularization = μ > 0` under `Backtracking`, `Bisection` or
   `StrongWolfe` records for the `EisenstatWalkerChoice1` forcing term of the next step the linear
   residual `‖F + J d‖` of `J`, where it recorded that of the inner solve on `J + μ I`.** This holds
