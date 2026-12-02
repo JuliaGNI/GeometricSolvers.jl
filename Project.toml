@@ -1,6 +1,6 @@
 name = "GeometricSolvers"
 uuid = "3a2b8526-dde5-4630-ad43-3d2dcd69f118"
-version = "0.1.1"
+version = "0.1.2"
 authors = ["Michael Kraus"]
 
 [deps]
