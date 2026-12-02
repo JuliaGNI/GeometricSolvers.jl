@@ -21,6 +21,22 @@ so that a compat-only bump can be told apart from an interface change.
   the `ArgumentError` of its `Symbol`. A `Symbol` or a `Bool` known only at run time still gives
   an abstract result type, as the docstrings say.
 
+### Measurement scripts
+
+- **`scripts/spikes/capabilities/run.jl` gains an `eigen` column, named in its README.**
+  - **Cell:** `eigen(Hermitian(spd(A)))` runs on the backend's own array for each element type,
+    where `spd(A) = A*A' + n I` is built in `T` on the host. The cell passes when the
+    reconstruction `V * Diagonal(λ) * V'` matches the `T`-rounded input in `ComplexF64` within the
+    script's `rtol`.
+  - **Flags:** the cell appends ` [V not unitary]` when `V'V` differs from `I` by more than `rtol`,
+    and ` [vectors eltype Float32]` for `BFloat16`, which LinearAlgebra solves in `Float32`
+    (`Float16` gets `Float16` back).
+  - **Measured:** on the CPU every element type passes. On Metal (Metal.jl 1.12.1) `Float16`,
+    `BFloat16`, `Float32` and `ComplexF32` pass, and `Float64` and `ComplexF64` are unsupported
+    and have no run. The Metal relerr values equal the CPU ones in every printed digit, so a Metal
+    *pass* says that `eigen` returns a correct result on an `MtlArray`, not that a Metal kernel
+    computed it.
+
 ### Bug Fixes
 
 - **`LevenbergMarquardt(R; …)` infers a concrete type when one or more of its real keywords
@@ -74,7 +90,19 @@ so that a compat-only bump can be told apart from an interface change.
   R1 predictor, a problem with its own `J`, a `StationarityProblem`, a device array, another AD
   back end and `linear_inner = true` form the whole Jacobian as before. The inner block agrees
   with that of the whole Jacobian within `8 eps`, and the zero-allocation, inference and JET pins
-  of `test/nonlinear/eliminate.jl` hold.
+  of `test/nonlinear/eliminate.jl` hold. On the `MultisymplecticIntegrators` K95 case k52-tsr
+  (`MultisymplecticIntegrators` e932e9d, `Wave`, `:tsr`, two steps, cap 20, from
+  `Continuation()`, Julia 1.13.4, Apple M4 Max under load), a problem with `J` makes 2176 slab
+  Jacobians in 36–50 s on 091cc36 and on this release alike. The same case built without `J`
+  makes, on this release, 1000 slab Jacobians, 40 whole forward-mode Jacobians and 1136
+  single-pass inner Jacobians in 11–17 s, with the same step records, solution error and energy
+  error.
+- **CI runs one job per test group again: `test/ci-groups.toml` sets `split = true`.** With
+  `split = false`, the one macOS job of a pull request or a push to a branch ran the six groups
+  outside `once` and reached the 120-minute job limit before its tests finished, on the 0.1.1
+  release commit and on the pull requests after it. `once` stays `["quality", "verification"]`.
+  The required checks become one `Julia … - default - <group>` job for each group that a matrix
+  entry runs, the Doctests job and the two Metal jobs, 29 in place of 7.
 
 
 ## [0.1.1] — 2026-12-01
