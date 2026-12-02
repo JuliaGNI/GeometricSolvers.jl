@@ -1,7 +1,7 @@
 # The keyword constructor of `Newton` called from a runtime context: `@inferred` on a literal
 # keyword value would see a constant, so each value reaches the constructor as an argument of a
 # function. `test/nonlinear/newton.jl` runs these cases in its own process and in a child process
-# under `--code-coverage=user`, where Julia inlines nothing.
+# under `--code-coverage=user`, where Julia folds no call to a package method at compile time.
 
 using GeometricSolvers: Backtracking, BroydenUpdate, DogLeg, EisenstatWalkerChoice1, GMRES,
                         LevenbergMarquardt, Newton, QRFactorization, Refinement

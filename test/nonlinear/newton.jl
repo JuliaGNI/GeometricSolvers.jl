@@ -835,9 +835,10 @@ end
 end
 
 @testset "Newton(; …) infers a concrete type from runtime arguments under code coverage" begin
-    # Under `--code-coverage=user` Julia inlines nothing, so a constant default reaches the keyword
-    # body only by constant propagation. The child writes its coverage to an LCOV file in a
-    # temporary directory, not as `.cov` files beside the sources.
+    # Under `--code-coverage=user` no method of the package is effect-free, so Julia folds no call
+    # to one at compile time, and a constant default reaches the keyword body only by constant
+    # propagation. The child writes its coverage to an LCOV file in a temporary directory, not as
+    # `.cov` files beside the sources.
     helper = joinpath(@__DIR__, "..", "helpers", "newton_inference.jl")
     code = """
         include($(repr(helper)))
