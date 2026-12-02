@@ -1865,9 +1865,9 @@
   `‖x‖ = 5e7`–`3e8`, and 5 of 12 solves over `δ` in `1e-4, 3e-5, 1e-5`, `maxiter` in `20, 200`
   and both Gram–Schmidt forms return `SUCCESS` with `contracted = true` and `fnorm` from `0.79` to
   `3.1`. `δ = 1e-4`, `maxiter = 200`, CGS2 ends after 3 iterations at `fnorm = 1.06`, rate
-  `3.3e-5`, `stepnorm = 1.46` and `‖x‖ = 7.8e7`, with `‖F(x)‖ = 0.16` in `BigFloat` on the same
-  data. The other 7 return `STALLED`, and so do all 12 with `F` formed as `u₂ ⟨u₁ + u₂, x⟩ + δ u₁
-  ⟨u₁, x⟩ − u₁`. The step-kind rule of `ratio <= η` gives the same 12 results (Julia 1.13.4,
-  aarch64 macOS).
+  `3.3e-5`, `stepnorm = 1.46` and `‖x‖ = 7.8e7`; in `BigFloat`, `‖F(x)‖` is `0.60` with the dense
+  matrix and `0.16` with `J` formed from the `Float32` vectors `u₁` and `u₂`. The other 7 return
+  `STALLED`, and so do all 12 with `F` formed as `u₂ ⟨u₁ + u₂, x⟩ + δ u₁ ⟨u₁, x⟩ − u₁`. The
+  step-kind rule of `ratio <= η` gives the same 12 results (Julia 1.13.4, aarch64 macOS).
 - **kind:** defect
 - **found:** #175
