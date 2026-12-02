@@ -80,6 +80,23 @@ so that a compat-only bump can be told apart from an interface change.
 
 ### Changed
 
+- **The inner Newton iteration of `BlockEliminated` with `linear_inner = false` differentiates in
+  the inner unknowns `Y` alone, for a `NonlinearProblem` without `J` on an `SVector` iterate (R1)
+  or a host array with an `AutoForwardDiff` Jacobian (R3).** Its steps, the rank check of a first
+  call that starts below the inner tolerance, and its residual correction formed the Jacobian in
+  all unknowns and read the block `J[E_y, Y]`; they now take one forward-mode pass of `|Y|`
+  partials on R1, and `⌈|Y|/N⌉` passes of the Jacobian's chunk size `N` on R3, in the tag and the
+  dual buffers of the Jacobian. No keyword is added. The Schur complement, the outer Jacobian, the
+  R1 predictor, a problem with its own `J`, a `StationarityProblem`, a device array, another AD
+  back end and `linear_inner = true` form the whole Jacobian as before. The inner block agrees
+  with that of the whole Jacobian within `8 eps`, and the zero-allocation, inference and JET pins
+  of `test/nonlinear/eliminate.jl` hold. On the `MultisymplecticIntegrators` K95 case k52-tsr
+  (`MultisymplecticIntegrators` e932e9d, `Wave`, `:tsr`, two steps, cap 20, from
+  `Continuation()`, Julia 1.13.4, Apple M4 Max under load), a problem with `J` makes 2176 slab
+  Jacobians in 36–50 s on 091cc36 and on this release alike. The same case built without `J`
+  makes, on this release, 1000 slab Jacobians, 40 whole forward-mode Jacobians and 1136
+  single-pass inner Jacobians in 11–17 s, with the same step records, solution error and energy
+  error.
 - **CI runs one job per test group again: `test/ci-groups.toml` sets `split = true`.** With
   `split = false`, the one macOS job of a pull request or a push to a branch ran the six groups
   outside `once` and reached the 120-minute job limit before its tests finished, on the 0.1.1
