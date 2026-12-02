@@ -2,11 +2,13 @@
 # library or from its own generic kernels.
 #
 # For each element type -- F16, BF16, F32, F64, CF32, CF64 -- and each operation -- GEMM, lu!,
-# qr!, svd!, A \ b, cholesky, batched LU -- a cell is *pass*, *wrong* (the relative residual
-# exceeds a stated tolerance) or the first line of the thrown error, tagged with the step that
-# threw it: moving the input to the device, the computation, or reading the result back. The
+# qr!, svd!, A \ b, cholesky, eigen, batched LU -- a cell is *pass*, *wrong* (the relative
+# residual exceeds a stated tolerance) or the first line of the thrown error, tagged with the step
+# that threw it: moving the input to the device, the computation, or reading the result back. The
 # residual is taken in ComplexF64 against the T-rounded input: the product for GEMM, the
-# reconstruction L*U, Q*R, U*S*Vt or U'*U for a factorisation, A*x - b for A \ b. Two extra checks,
+# reconstruction L*U, Q*R, U*S*Vt, U'*U or V*Diagonal(λ)*V' for a factorisation, A*x - b for
+# A \ b. `eigen` runs on `Hermitian(spd(A))`, built in T on the host and moved to the device; its
+# cell also flags eigenvectors V that are not unitary to the same tolerance. Two extra checks,
 # not swept over every element type: a KernelAbstractions kernel doing BFloat16 arithmetic, and
 # DifferentiationInterface's `jacobian!` with `AutoForwardDiff()` on the backend's own array type
 # and on a `JLArray`.
@@ -44,7 +46,7 @@ const N = 8
 const SEED = 0x5eed
 const ELTYPES = (:F16 => Float16, :BF16 => BFloat16, :F32 => Float32, :F64 => Float64,
     :CF32 => ComplexF32, :CF64 => ComplexF64)
-const OPS = ("GEMM", "lu!", "qr!", "svd!", "A\\b", "cholesky", "batched LU")
+const OPS = ("GEMM", "lu!", "qr!", "svd!", "A\\b", "cholesky", "eigen", "batched LU")
 
 # Float16 and BFloat16 follow the `max(8, n) * eps` scaling of
 # `GeometricIntegratorsBase.default_options`; `svd!` sits near 5 eps at Float32, so the higher
@@ -186,6 +188,23 @@ function run_cell(backend::AbstractString, T::Type, op::AbstractString)
             # input keeps the Float32 factor, flagged here; a Float16 input is converted back to
             # Float16, so its cell cannot show that the arithmetic ran in Float32.
             eltype(F) == T ? verdict : verdict * " [factor eltype $(eltype(F))]"
+        elseif op == "eigen"
+            # `spd(A)` is Hermitian by construction and well-conditioned, so the cell tests the
+            # Hermitian eigensolver rather than the conditioning of the input. It is built in T on
+            # the host, so the device input and the reference are the same T-rounded matrix.
+            H = Matrix(Hermitian(spd(A)))
+            Hd = to_device(backend, H)
+            step = "compute"
+            F = eigen(Hermitian(Hd))
+            step = "read back"
+            λ = ComplexF64.(Array(F.values))
+            V = ComplexF64.(Array(F.vectors))
+            verdict = judge(V * Diagonal(λ) * V', ComplexF64.(H), T)
+            relerr(V' * V, I(N)) <= rtol(T, N) || (verdict *= " [V not unitary]")
+            # As for `cholesky`, LinearAlgebra solves Float16 and BFloat16 in Float32 (`eigtype`);
+            # a BFloat16 input keeps the Float32 vectors, a Float16 input gets Float16 back.
+            eltype(F.vectors) == T ? verdict :
+            verdict * " [vectors eltype $(eltype(F.vectors))]"
         end
     catch e
         "error ($step): " * firstline(e)
