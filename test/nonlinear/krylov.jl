@@ -884,10 +884,10 @@ end
 end
 
 # `F(x) = A x + c x.^3 - b` on a 2 × 2 system with one inner iteration and the forcing term `0.1`:
-# the solve stalls at `‖F‖ ≈ 0.3976`, and its last steps report a ratio within `2eps(T)` of 1.
-# Such a step takes `MeasuredSlope()`, and the solve ends `STALLED`; under `InexactStep` of that
-# ratio the line search of the last step fails, and the solve ends `LINESEARCH_FAILED`. The
-# earlier steps take `InexactStep` and no product for their slope.
+# the solve stalls at `‖F‖ ≈ 0.3976`. Under `InexactStep` of every ratio below 1, a step reports
+# `1 - ratio = eps(T) / 2`, its line search fails, and the solve ends `LINESEARCH_FAILED`. With
+# `MeasuredSlope()` for a ratio within `2eps(T)` of 1 it ends `STALLED`, and most steps take
+# `InexactStep` and no product for their slope.
 @testset "A step with a ratio within 2eps of 1 measures its slope, $M, $T" for M in (
         GMRES, DQGMRES),
     T in REAL_ELTYPES
