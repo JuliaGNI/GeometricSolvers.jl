@@ -86,26 +86,25 @@ so that a compat-only bump can be told apart from an interface change.
   release commit and on the pull requests after it. `once` stays `["quality", "verification"]`.
   The required checks become one `Julia … - default - <group>` job for each group that a matrix
   entry runs, the Doctests job and the two Metal jobs, 29 in place of 7.
-- **A matrix-free `Newton` step on `GMRES`, `BiCGStab`, `DQGMRES` or `MINRESQLP` with
-  `regularization = 0` hands its line search `InexactStep(resnorm / fnorm)` for every ratio below
-  1, met the forcing term `η` or not.** Before, a step passed it only for `resnorm / fnorm ≤ η`,
-  and `MeasuredSlope()` for a ratio above `η`, which costs one Jacobian–vector product more under
+- **A matrix-free `Newton` step on `GMRES`, `DQGMRES` or `MINRESQLP` with `regularization = 0`
+  hands its line search `InexactStep(resnorm / fnorm)` for every ratio below 1, met the forcing
+  term `η` or not.** Before, a step passed it only for `resnorm / fnorm ≤ η`, and
+  `MeasuredSlope()` for a ratio above `η`, which costs one Jacobian–vector product more under
   every line search but `Static`. The bound `‖F + J d‖ ≤ r ‖F‖` alone gives
-  `φ′(0) ≤ −2(1 − r) φ(0)`, so the inexact step kind holds for every `r < 1`. A ratio of 1 or more,
-  which bounds no decrease, and a step with `regularization > 0` keep `MeasuredSlope()`.
+  `φ′(0) ≤ −2(1 − r) φ(0)`, so the inexact step kind holds for every `r < 1` where `resnorm` is
+  `‖F + J d‖`. A ratio of 1 or more, which bounds no decrease, and a step with
+  `regularization > 0` keep `MeasuredSlope()`. **A `BiCGStab` step keeps the rule:**
+  `InexactStep` for a ratio at most `η`, else `MeasuredSlope()`. Its `resnorm` is the residual of
+  its recurrence, not `‖F + J d‖`, and near a breakdown the two differ by O(1), so a ratio below 1
+  does not bound the slope (K188 in `KNOWN_ISSUES.md`).
   - **K144's case:** with `F(x) = A x − b`, `A = [1e-3 1; −1 1e-3]`, `b = [1, 0]`, `x₀ = 0`,
     `Backtracking()`, `maxiter = 1` and `FixedForcing(0.5)`, `GMRES` and `DQGMRES` take 200
-    Jacobian–vector products and 201 residual evaluations on 86ed672, and 100 and 101 on 4dc9e7e;
-    both end MAXITERS after 100 iterations at the same `fnorm` on both commits, 0.99995 to five
-    digits in `Float64` and `Float32`. `MINRESQLP` on the `StationarityProblem` `½ xᵀAx − bᵀx` with
-    `A = [1e-3 1; 1 1e-3]` changes the same way. `BiCGStab`, whose ratio there is about 1000,
-    keeps its 300 products and its `fnorm`.
-  - **Reference table:** 4 cells of `test/verification/standard_reference.csv` change, all
-    `Newton Backtracking BiCGStab` cells flagged `unstable` that fail before and after, in their
-    evaluation counts only: 1/10u0/`Float64` and 1/100u0/`Float64` (LINESEARCH_FAILED, one
-    product and one or two residual evaluations fewer), 22/u0/`Float32` and 22/u0/`Float64`
-    (STALLED, 5 → 3 products). The products of the table go from 144 758 to 144 752, and
-    `compare_tables` against the old table reports no difference.
+    Jacobian–vector products and 201 residual evaluations on 86ed672, and 100 and 101 on
+    d60bd92; both end MAXITERS after 100 iterations at the same `fnorm` on both commits, 0.99995
+    to five digits in `Float64` and `Float32`. `MINRESQLP` on the `StationarityProblem`
+    `½ xᵀAx − bᵀx` with `A = [1e-3 1; 1 1e-3]` changes the same way. `BiCGStab` keeps its 300
+    products, 801 residual evaluations and its `fnorm`, 0.9998.
+  - **Reference table:** `test/verification/standard_reference.csv` does not change.
 
 
 ## [0.1.1] — 2026-12-01
