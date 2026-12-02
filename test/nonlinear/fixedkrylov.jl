@@ -12,6 +12,7 @@ using ForwardDiff: ForwardDiff
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
 using LinearAlgebra: LinearAlgebra, Diagonal, dot, mul!, norm
+using Random: Xoshiro
 using StaticArrays: SVector
 using Test
 
@@ -305,8 +306,9 @@ end
 end
 
 # `F(x) = x - 1` from `x = 0` with `μ = 10` and the inner tolerance `1e-12`: the line search
-# measures the slope of the regularized step, as for the dense `Newton`, and takes its steps; a
-# step kind from the residual ratio of `J + μ I` stalls at `‖F‖ = √3` after 2 iterations.
+# reads the measured slope of the regularized step, as for the dense `Newton`, and takes its
+# steps; a step kind from the residual ratio of `J + μ I` stalls at `‖F‖ = √3` after 2
+# iterations.
 @testset "A regularized step measures its slope as the dense Newton does, $M, $T" for M in FIXED_METHODS,
     T in REAL_ELTYPES
 
@@ -756,7 +758,7 @@ end
     T in REAL_ELTYPES
 
     x₀ = T[0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 0.25, 1.25]
-    # the last row is a regularized step, whose line search measures the slope
+    # the last row is a regularized step, which measures the slope for its line search
     rows = ((GeometricSolvers.Static(), zero(T)), (Backtracking(), zero(T)),
         (Backtracking(), T(0.1)))
     for (globalization, μ) in rows
@@ -963,6 +965,284 @@ end
     xm, _ = solve(prob, copy(x₀), m, nothing; options = opt)
     @test xm != x₀
     @test norm(xm - xd) <= 1000 * eps(T) * norm(xd - x₀)
+end
+
+# The residual `F = A x + x³/4 - b` of a nonsymmetric `A`, and for `MINRESQLP` the gradient
+# `F = S x + x³/4 - b` of the action `xᵀ S x / 2 + Σ xᵢ⁴ / 16 - bᵀ x`, `S = (A + Aᵀ) / 2`, with
+# the Jacobian of each in closed form, the problem, the state and the method in the working type
+# that a step reads, and the entrywise bound `|A| |x| + |x|³ / 4 + |b|` of the terms that the
+# residual sums.
+function regularized_case(L, ::Type{T}, m, x) where {T}
+    prob, K, b = regularized_problem(L, T)
+    F = y -> K * y .+ y .^ 3 ./ 4 .- b
+    J = y -> K + Diagonal(3 .* y .^ 2 ./ 4)
+    terms = y -> abs.(K) * abs.(y) .+ abs.(y) .^ 3 ./ 4 .+ abs.(b)
+    solver = init(prob, copy(x), m)
+    if L === MINRESQLP
+        st = solver.state
+        return st.rprob, st.inner, F, J, terms, solver.method
+    end
+    return prob, solver.state, F, J, terms, solver.method
+end
+
+# The problem of `regularized_case`, with the matrix `K` and the vector `b` of its residual.
+function regularized_problem(L, ::Type{T}) where {T}
+    A = T[4 1 0 0.5 0 0
+          -1 3 0.5 0 0 0
+          0 -0.5 5 1 0 0.2
+          0.3 0 -1 4 0.5 0
+          0 0 0.2 -0.5 3 1
+          0.1 0 0 0 -1 4]
+    b = T[1, -2, 3, 0.5, -1, 2]
+    K = L === MINRESQLP ? (A + A') / 2 : A
+    if L === MINRESQLP
+        prob = GeometricSolvers.StationarityProblem((y, q) -> dot(y, K * y) / 2 +
+                                                              sum(y .^ 4) / 16 - dot(b, y))
+    else
+        prob = NonlinearProblem((r, y, q) -> (mul!(r, K, y); r .+= y .^ 3 ./ 4 .- b; r))
+    end
+    return prob, K, b
+end
+
+# The direction of the inner solve, and the products that one of its iterations takes.
+direction(ws) = ws isa GeometricSolvers.MINRESQLPWorkspace ? ws.x : ws.d
+function inner_iterations(ws)
+    ws isa GeometricSolvers.GMRESWorkspace ? ws.gmres_iterations :
+    ws.iterations
+end
+products_per_iteration(L) = L === BiCGStab ? 2 : 1
+
+# With `regularization = μ`, the inner solve takes `J + μ I`, and the step records for the Choice 1
+# forcing term of the next step the linear residual of `J` itself: `‖F + α J d‖` of the accepted
+# step `α d` for `GMRES` and `MINRESQLP`, `‖F + J d‖` of the direction for `BiCGStab` and
+# `DQGMRES`, which record the residual of the direction on `J` without a shift too. The expected
+# value takes `J` in closed form and its own product. The record and the expected value each sum
+# the terms of `F` and of `J (α d)` with a rounding error of a few `eps` of their magnitudes, so the
+# bound is `8 eps` times the norm of those magnitudes; the residual of `J + μ I` differs from it by
+# more than `1000` times that bound. The start `4 x₀` under `c₁ = 0.5` takes `α = 1/2`, the start
+# `x₀` the full step. The `η` of the second step is the ratio of the rule,
+# `|‖F₁‖ - ℓ| / ‖F₀‖`, as `η₀ = 0.1` keeps the safeguard below `0.1`.
+@testset "A regularized step records ‖F + J d‖ of J for the forcing term, $(nameof(L)), $(nameof(typeof(g))), scale $s, $T" for L in (
+        GMRES, BiCGStab, DQGMRES, MINRESQLP),
+    (g, s) in ((Backtracking(; c₁ = 0.5), 1), (Backtracking(; c₁ = 0.5), 4), (
+        StrongWolfe(), 1)),
+    T in REAL_ELTYPES
+
+    μ = T(0.5)
+    forcing = EisenstatWalkerChoice1(T; η₀ = 0.1, η_max = 0.9)
+    x = s .* T[1, -1, 2, 0.5, -0.5, 1.5]
+    prob, state, F, J, terms, m = regularized_case(
+        L, T, Newton(; linsolve = L(; forcing), globalization = g, regularization = μ), x)
+    Fx = F(x)
+    f₀ = norm(Fx)
+    state = start!!(state, m, prob, x, copy(Fx), nothing, f₀)
+    x₁, _, state, info = step!!(state, m, prob, copy(x), copy(Fx), nothing)
+    @test info.code == SUCCESS
+    @test x₁ != x
+    ws = state.ws
+    d = copy(direction(ws))
+    α = L in (GMRES, MINRESQLP) ? info.stepnorm / norm(d) : one(T)
+    @test (α < 1) == (s == 4 && L in (GMRES, MINRESQLP))
+    ℓ = norm(Fx .+ J(x) * (α .* d))
+    bound = 8 * eps(T) * (norm(terms(x)) + norm(abs.(J(x)) * abs.(α .* d)))
+    @test abs(ws.linres - ℓ) <= bound
+    # the residual of the shifted system is no such record
+    @test abs(norm(Fx .+ (J(x) + μ * LinearAlgebra.I) * (α .* d)) - ℓ) > 1000 * bound
+    F₁ = F(x₁)
+    f₁ = norm(F₁)
+    _, _, state, info = step!!(state, m, prob, copy(x₁), copy(F₁), nothing)
+    η = compute_forcing(forcing, 1, f₁, f₀, T(0.1), ℓ)
+    @test isapprox(η, abs(f₁ - ℓ) / f₀; rtol = 8 * eps(T))
+    @test abs(state.ws.last_eta - η) <= (bound + 8 * eps(T) * f₁) / f₀
+end
+
+# A restarted `GMRES` solve has no Arnoldi relation for the accepted step, and its own residual
+# is that of `J + μ I`: with `μ > 0` under a line search, the step records `‖F + α J d‖` of `J`
+# after a restart too. `restart = 2` or `3` and `η₀ = 1e-4` take more inner iterations than one
+# cycle holds; the start, the bound and the "must fail" margin are those of the test above.
+@testset "A restarted regularized GMRES step records ‖F + J d‖ of J, restart $restart, $(nameof(typeof(g))), scale $s, $T" for restart in (
+        2, 3),
+    (g, s) in ((Backtracking(; c₁ = 0.5), 1), (Backtracking(; c₁ = 0.5), 4), (
+        StrongWolfe(), 1)),
+    T in REAL_ELTYPES
+
+    μ = T(0.5)
+    forcing = EisenstatWalkerChoice1(T; η₀ = T(1e-4), η_max = 0.9)
+    x = s .* T[1, -1, 2, 0.5, -0.5, 1.5]
+    prob, state, F, J, terms, m = regularized_case(
+        GMRES, T,
+        Newton(; linsolve = GMRES(; forcing, restart, maxiter = 30), globalization = g,
+            regularization = μ),
+        x)
+    Fx = F(x)
+    state = start!!(state, m, prob, x, copy(Fx), nothing, norm(Fx))
+    x₁, _, state, info = step!!(state, m, prob, copy(x), copy(Fx), nothing)
+    @test info.code == SUCCESS
+    @test x₁ != x
+    ws = state.ws
+    @test ws.gmres_iterations > ws.arnoldi
+    d = copy(ws.d)
+    α = info.stepnorm / norm(d)
+    # the ratio of two norms of one step rounds within a few `eps` of the step length
+    @test isapprox(α, s == 4 ? T(1 / 2) : one(T); rtol = 8 * eps(T))
+    ℓ = norm(Fx .+ J(x) * (α .* d))
+    bound = 8 * eps(T) * (norm(terms(x)) + norm(abs.(J(x)) * abs.(α .* d)))
+    @test abs(ws.linres - ℓ) <= bound
+    @test abs(norm(Fx .+ (J(x) + μ * LinearAlgebra.I) * (α .* d)) - ℓ) > 1000 * bound
+end
+
+# A regularized step forms its slope and the linear residual of its forcing term from one product
+# `J d`, beside the products of its inner solve: three steps of a `Backtracking` search, which
+# measures no other slope, each take one product more than the inner solve, which takes one per
+# iteration, and two for `BiCGStab`.
+@testset "A regularized step takes one product beside its inner solve, $(nameof(L)), $T" for L in (
+        GMRES, BiCGStab, DQGMRES, MINRESQLP),
+    T in REAL_ELTYPES
+
+    forcing = EisenstatWalkerChoice1(T; η₀ = 0.1, η_max = 0.9)
+    x = T[1, -1, 2, 0.5, -0.5, 1.5]
+    prob, state, F, _, _, m = regularized_case(
+        L, T,
+        Newton(; linsolve = L(; forcing), globalization = Backtracking(),
+            regularization = T(0.5)),
+        x)
+    Fx = F(x)
+    state = start!!(state, m, prob, x, copy(Fx), nothing, norm(Fx))
+    for k in 1:3
+        before = GeometricSolvers.jvp_calls(state)
+        x₊, _, state, info = step!!(state, m, prob, copy(x), copy(Fx), nothing)
+        @test info.code == SUCCESS
+        @test x₊ != x
+        k_inner = inner_iterations(state.ws)
+        @test k_inner > 0
+        # a BiCGStab solve that converges at the half step of its last iteration takes one
+        # product less
+        inner = GeometricSolvers.jvp_calls(state) - before - 1
+        @test products_per_iteration(L) * k_inner - (L === BiCGStab) <= inner <=
+              products_per_iteration(L) * k_inner
+        x = x₊
+        Fx = F(x)
+    end
+end
+
+# `Static` measures no slope, so a regularized step under it takes the products of its inner solve
+# and no other; at a root, `‖F‖ = 0`, a regularized step under `Backtracking` takes none at all,
+# as the step kind `InexactStep(0)` asks for no slope.
+@testset "A regularized step without a measured slope takes no product for it, $(nameof(L)), $T" for L in (
+        GMRES, BiCGStab, DQGMRES, MINRESQLP),
+    T in REAL_ELTYPES
+
+    forcing = EisenstatWalkerChoice1(T; η₀ = 0.1, η_max = 0.9)
+    x = T[1, -1, 2, 0.5, -0.5, 1.5]
+    prob, state, F, _, _, m = regularized_case(
+        L, T,
+        Newton(; linsolve = L(; forcing), globalization = Static(),
+            regularization = T(0.5)),
+        x)
+    Fx = F(x)
+    state = start!!(state, m, prob, x, copy(Fx), nothing, norm(Fx))
+    before = GeometricSolvers.jvp_calls(state)
+    x₊, _, state, info = step!!(state, m, prob, copy(x), copy(Fx), nothing)
+    @test info.code == SUCCESS
+    @test x₊ != x
+    k_inner = inner_iterations(state.ws)
+    @test k_inner > 0
+    inner = GeometricSolvers.jvp_calls(state) - before
+    @test products_per_iteration(L) * k_inner - (L === BiCGStab) <= inner <=
+          products_per_iteration(L) * k_inner
+
+    root = ones(T, 3)
+    zero_prob = L === MINRESQLP ?
+                GeometricSolvers.StationarityProblem((y, q) -> sum((y .- 1) .^ 2) / 2) :
+                NonlinearProblem((r, y, q) -> (r .= y .- 1; r))
+    solver = init(zero_prob, copy(root),
+        Newton(; linsolve = L(; forcing), globalization = Backtracking(),
+            regularization = T(0.5)))
+    m = solver.method
+    prob = L === MINRESQLP ? solver.state.rprob : zero_prob
+    state = L === MINRESQLP ? solver.state.inner : solver.state
+    state = start!!(state, m, prob, root, zeros(T, 3), nothing, zero(T))
+    before = GeometricSolvers.jvp_calls(state)
+    _, _, state, info = step!!(state, m, prob, copy(root), zeros(T, 3), nothing)
+    @test info.code == GeometricSolvers.STALLED
+    @test GeometricSolvers.jvp_calls(state) == before
+end
+
+# Choice 2 and `FixedForcing` read no linear residual of the last step, so a regularized solve
+# under them takes the same steps whatever a step records for Choice 1. The iterations, residual
+# calls and products of the whole solve from `x₀` come from a tree whose steps record the residual
+# of `J + μ I` (c9cb35b, Julia 1.13.4), the same with `--check-bounds=yes` and `=auto`.
+const REGULARIZED_COUNTS = Dict(
+    (Float32, GMRES, :choice2) => (5, 11, 17),
+    (Float32, GMRES, :fixed) => (4, 9, 12),
+    (Float32, BiCGStab, :choice2) => (5, 11, 19),
+    (Float32, BiCGStab, :fixed) => (4, 9, 12),
+    (Float32, DQGMRES, :choice2) => (5, 11, 17),
+    (Float32, DQGMRES, :fixed) => (4, 9, 12),
+    (Float32, MINRESQLP, :choice2) => (5, 11, 13),
+    (Float32, MINRESQLP, :fixed) => (4, 9, 12),
+    (Float64, GMRES, :choice2) => (9, 19, 33),
+    (Float64, GMRES, :fixed) => (9, 19, 27),
+    (Float64, BiCGStab, :choice2) => (9, 19, 35),
+    (Float64, BiCGStab, :fixed) => (9, 19, 27),
+    (Float64, DQGMRES, :choice2) => (9, 19, 33),
+    (Float64, DQGMRES, :fixed) => (9, 19, 27),
+    (Float64, MINRESQLP, :choice2) => (10, 21, 28),
+    (Float64, MINRESQLP, :fixed) => (9, 19, 26))
+
+@testset "A regularized solve under $rule takes the counts of the base, $(nameof(L)), $T" for L in (
+        GMRES, BiCGStab, DQGMRES, MINRESQLP),
+    rule in (:choice2, :fixed),
+    T in REAL_ELTYPES
+    forcing = rule === :choice2 ? GeometricSolvers.EisenstatWalkerChoice2(T) :
+              FixedForcing(T(0.1))
+    x₀ = T[1, -1, 2, 0.5, -0.5, 1.5]
+    prob, _, _ = regularized_problem(L, T)
+    m = Newton(; linsolve = L(; forcing), globalization = Backtracking(),
+        regularization = T(0.5))
+    _, st = solve!(init(prob, copy(x₀), m), copy(x₀))
+    @test st.code == SUCCESS
+    @test (st.iterations, st.f_calls, st.jvp_calls) == REGULARIZED_COUNTS[(T, L, rule)]
+end
+
+# The linear residual `‖F + α J d‖` of an accepted step from `‖F‖`, `ρ = ‖F + J d‖` and
+# `c = Re⟨F, F + J d⟩`, against the norm of the vector itself: a full step and a step of length
+# zero or `NaN` keep `ρ`, `α = 0` gives `‖F‖`, and a residual whose `‖F‖²` overflows gives a
+# finite value. The bound is `8 eps` of `‖F‖ + α ‖J d‖`, the magnitudes that the vector sums.
+@testset "The linear residual of an accepted step from its norms, $T" for T in REAL_ELTYPES
+    linres = GeometricSolvers.accepted_unshifted_linres
+    F = T[3, -1, 2, 0.5]
+    Jd = T[-2.5, 0.5, -1, 1]
+    r = F .+ Jd
+    ρ, c, f = norm(r), dot(F, r), norm(F)
+    @test linres(ρ, c, f, T(2), T(2)) === ρ
+    @test linres(ρ, c, f, zero(T), zero(T)) === ρ
+    @test linres(ρ, c, f, T(NaN), T(2)) === ρ
+    @test isapprox(linres(ρ, c, f, zero(T), T(2)), f; rtol = 8 * eps(T))
+    for α in T[0.25, 0.5, 0.9, 1.5, 3]
+        expected = norm(F .+ α .* Jd)
+        @test abs(linres(ρ, c, f, α * 2, T(2)) - expected) <=
+              8 * eps(T) * (norm(F) + α * norm(Jd))
+    end
+    # `F + J d = κ F` with `κ < 0` and the step `α = 1 / (1 - κ)`, where `F + α J d` vanishes up to
+    # the rounding of `α`: the squared norm cancels to a few `eps` of its terms, which can round
+    # below zero, and the value is finite, nonnegative and below `max(‖F‖, ρ) √(8 eps)`
+    rng = Xoshiro(7)
+    for _ in 1:200
+        κ = -10 * T(rand(rng))
+        value = linres(abs(κ), κ, one(T), one(T) / (1 - κ), one(T))
+        @test 0 <= value <= max(1, abs(κ)) * sqrt(8 * eps(T))
+    end
+    # `‖F‖²` overflows, `c` does not
+    s = 4 * sqrt(floatmax(T))
+    big_F = s .* F
+    big_value = linres(ρ, s * c, norm(big_F), T(1), T(2))
+    expected = T(norm((1 - big(0.5)) .* big.(big_F) .+ big(0.5) .* big.(r)))
+    @test isfinite(big_value)
+    @test isapprox(big_value, expected; rtol = 8 * eps(T))
+    # `F = e₁`, `J d = s e₂`: `ρ² / ‖F‖²` overflows, and `‖F + J d / 2‖ = √(1 + s² / 4)`
+    @test isapprox(linres(hypot(one(T), s), one(T), one(T), T(1), T(2)), s / 2;
+        rtol = 8 * eps(T))
 end
 
 # ─── The refusals of the trait ──────────────────────────────────────────────

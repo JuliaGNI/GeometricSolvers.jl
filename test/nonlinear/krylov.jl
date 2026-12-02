@@ -1841,7 +1841,7 @@ end
     Base.JLOptions().check_bounds == 1 && continue
     R = real(T)
     x₀ = T.(collect(R5_COUPLED_X))
-    # the last row is a regularized step, whose line search measures the slope
+    # the last row is a regularized step, which measures the slope for its line search
     for m in (Newton(; linsolve = GMRES(; maxiter = 8)),
         Newton(; linsolve = GMRES(; maxiter = 8, forcing = FixedForcing(R(1e-10))),
         globalization = Backtracking()),

@@ -107,10 +107,10 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
   the linear residual ``J d + F`` to zero, which a least-squares step with more residuals than
   unknowns does not reach, and the refusal raises an `ArgumentError` where the state is built.
 - `regularization::R`: non-negative finite diagonal shift ``μ ≥ 0`` added as ``J + μ I`` before
-  factorisation when `μ > 0`. A step with `μ > 0` has the step kind [`MeasuredSlope`](@ref),
-  with a factorisation and with a matrix-free linear method, so every line search but
-  [`Static`](@ref) evaluates its slope with one product of ``J``; a matrix-free step with `μ = 0`
-  has it too where its inner solve stops short of the forcing term. A
+  factorisation when `μ > 0`. A step with `μ > 0` evaluates its slope with one product of ``J``
+  under every line search but [`Static`](@ref): a factorising step has the step kind
+  [`MeasuredSlope`](@ref), and a matrix-free step evaluates the slope itself and passes the
+  number; with `μ = 0` it has `MeasuredSlope` where its inner solve misses the forcing term. A
   [`LeastSquaresProblem`](@ref) with more residuals than unknowns takes none, and `μ > 0` raises
   an `ArgumentError` where the state is built.
 - `reuse::K`: `nothing` (`K = Nothing`, factorise at every step) or `Int32(k)` (`K = Int32`,
@@ -2273,7 +2273,7 @@ end
 # A `Newton` whose linear method is a `GMRES` forms no Jacobian: the step solves `J d = -F` with a
 # Jacobian–vector product, to the relative tolerance of the forcing term, and globalizes the
 # direction under the step kind `InexactStep(η_ach)` of Eisenstat and Walker (1996, p. 24) where
-# the inner solve meets the forcing term on `J`, and under `MeasuredSlope()` otherwise. The
+# the inner solve meets the forcing term on `J`, else `MeasuredSlope()` or its measured slope. The
 # linear-solver workspace of the state is its `GMRESWorkspace`, and it is `nothing` for every
 # factorising method. The hooks route to these bodies on that workspace and not on the type of the
 # linear method: a method on `Newton{<:GMRES}` is ambiguous with the ones on a `DogLeg` or a
@@ -2409,12 +2409,69 @@ end
 # linear residual `resnorm` from `‖F_k‖ = fnorm` with the forcing term `η` and the shift `μ`:
 # `InexactStep(resnorm / fnorm)` where the solve met `η` on `J` itself, and `MeasuredSlope()` where
 # it stopped short of `η` or solved `(J + μ I) d = -F` with `μ > 0`. Neither of the two bounds the
-# linear residual `‖F + J d‖` by `η ‖F‖`, so the line search evaluates `φ′(0)` instead, at one
-# product of `J`. A zero `‖F_k‖` takes `InexactStep(0)`, with or without a shift.
+# linear residual `‖F + J d‖` by `η ‖F‖`, so `φ′(0)` is evaluated instead, at one product of `J`:
+# by the line search, or by `globalize_krylov!!` where the shift is `μ > 0`. A zero `‖F_k‖` takes
+# `InexactStep(0)`, with or without a shift.
 @inline function krylov_stepkind(μ, resnorm, fnorm::R, η::R) where {R}
     iszero(fnorm) && return InexactStep(zero(R))
     ratio = R(resnorm) / fnorm
     return iszero(μ) && ratio <= η ? InexactStep(ratio) : MeasuredSlope()
+end
+
+# The globalization of a matrix-free direction `d` from `‖F_k‖ = fnorm`. It returns the result of
+# `globalize_merit!!`, whether the step measured `J d` itself, and then `ρ = ‖F + J d‖` and
+# `c = Re⟨F, F + J d⟩` of `J` without the shift. A step whose inner solve took the shift `μ > 0`,
+# under a line search other than `Static` and with `‖F_k‖ > 0`, measures the slope
+# `φ′(0) = 2 Re⟨F, J d⟩` as the line search measures it for `MeasuredSlope()`, at `x` and with its
+# one product, and passes the number as the step kind: the same product gives the linear residual
+# of `J` that the Choice 1 forcing term of the next step reads, where the residual of the inner
+# solve is that of `J + μ I`. Any other step globalizes under the step kind of `krylov_stepkind`.
+@inline function globalize_krylov!!(
+        state::NewtonState, m::Newton, prob, x, Fx, d, p, resnorm, fnorm::R, η) where {R}
+    jvpprep = merit_jvp(state.jvpprep)
+    if iszero(m.regularization) || iszero(fnorm) || !measures_slope(m.globalization)
+        x₊, F₊, _, info, merit = globalize_merit!!(
+            state.g, m.globalization, prob, x, Fx, d, p, jvpprep,
+            krylov_stepkind(m.regularization, resnorm, fnorm, η), state.merit)
+        return x₊, F₊, info, merit, false, R(NaN), R(NaN)
+    end
+    slope, ρ, c = unshifted_slope!(state.g, prob, x, d, p, jvpprep)
+    x₊, F₊, _, info, merit = globalize_merit!!(
+        state.g, m.globalization, prob, x, Fx, d, p, jvpprep, slope, state.merit)
+    return x₊, F₊, info, merit, true, ρ, c
+end
+
+# Whether a globalization measures the slope `φ′(0)` of a `MeasuredSlope()` step: a line search
+# does, and `Static`, which searches nothing, does not.
+@inline measures_slope(g) = false
+@inline measures_slope(::LineSearch) = true
+@inline measures_slope(::Static) = false
+
+# The slope `φ′(0) = 2 Re⟨F, J d⟩` at `x`, as `φ′(lf, 0)` of the line function forms it in the
+# workspace `g` of the line search, and `‖F + J d‖` and `Re⟨F, F + J d⟩` from the same product.
+@inline function unshifted_slope!(g, prob, x, d, p, jvpprep)
+    T = eltype(x)
+    R = real(T)
+    x₀ = update_iterate!!(g.xt, x, zero(R), d)
+    F₀ = primal_residual!!(g.Ft, prob, x₀, p)
+    Jd = jvp!!(g.Jv, jvpprep, prob, x₀, d, p)
+    slope = R(2 * rdot(F₀, Jd))
+    r = axpby!!(Jd, one(T), F₀, one(T), Jd)
+    return slope, R(rnorm(r)), R(rdot(F₀, r))
+end
+
+# The linear residual `‖F + α J d‖` of the accepted step `α d`, `α = stepnorm / ‖d‖`, from
+# `‖F‖ = fnorm`, `ρ = ‖F + J d‖` and `c = Re⟨F, F + J d⟩`: `F + α J d = (1 - α) F + α (F + J d)`,
+# whose squared norm is `(1 - α)² ‖F‖² + 2α (1 - α) c + α² ρ²`, here scaled by `s = max(‖F‖, ρ)`
+# so that no square overflows. A full step, and a step whose `α` is not finite, take `ρ`.
+@inline function accepted_unshifted_linres(ρ::R, c::R, fnorm::R, stepnorm, dnorm) where {R}
+    α = R(stepnorm) / R(dnorm)
+    (isfinite(α) && α != one(R)) || return ρ
+    s = max(fnorm, ρ)
+    a = (one(R) - α) * (fnorm / s)
+    b = α * (ρ / s)
+    q = a^2 + 2 * α * (one(R) - α) * ((c / s) / s) + b^2
+    return s * sqrt(max(q, zero(R)))
 end
 
 # Whether a step refreshes the preconditioner: every step without `reuse`, and with `reuse = k` a
@@ -2433,7 +2490,7 @@ end
 end
 
 # The step of a `Newton` with `GMRES`: the inner solve and the globalization of its direction. A line
-# search gets the step kind of `krylov_stepkind`; a `DogLeg` runs its matrix-free trial loop on
+# search gets the step kind of `globalize_krylov!!`; a `DogLeg` runs its matrix-free trial loop on
 # the Arnoldi relation of that same solve. That relation holds for one Arnoldi cycle only, so
 # under a `DogLeg` the inner solve stops at the width of the basis, `min(maxiter, n)`, and never
 # restarts.
@@ -2457,10 +2514,13 @@ end
     end
     counted = counting_problem(prob, ws)
     dnorm = R(rnorm(d))
-    x₊, F₊, _, info, merit = globalize_merit!!(
-        state.g, m.globalization, counted, x, Fx, d, p, merit_jvp(state.jvpprep),
-        krylov_stepkind(m.regularization, resnorm, fnorm, η), state.merit)
-    accepted_linres!(ws, info.stepnorm, dnorm)
+    x₊, F₊, info, merit, measured, ρ, c = globalize_krylov!!(
+        state, m, counted, x, Fx, d, p, resnorm, fnorm, η)
+    if measured
+        ws.linres = accepted_unshifted_linres(ρ, c, fnorm, info.stepnorm, dnorm)
+    else
+        accepted_linres!(ws, info.stepnorm, dnorm)
+    end
     info = bump_failures(info, failures)
     rule = preconditioner_rule(state.rule, m, refreshed, info.code, failures)
     return x₊, F₊, with_merit(with_rule(state, rule), merit, info.fnorm), info
@@ -2618,8 +2678,8 @@ Base.adjoint(J::SymmetricJVP) = J
 @inline finite_product(::SymmetricJVP, y) = all(isfinite, y)
 
 # The step of a `Newton` with `MINRESQLP`: the inner solve and the globalization of its direction,
-# or the Steihaug step in its place. A line search gets the step kind of `krylov_stepkind`, as for
-# `GMRES`; a `DogLeg` runs the factorised trial loop on `SymmetricJVP`, whose Cauchy point
+# or the Steihaug step in its place. A line search gets the step kind of `globalize_krylov!!`, as
+# for `GMRES`; a `DogLeg` runs the factorised trial loop on `SymmetricJVP`, whose Cauchy point
 # takes two products and whose predicted reduction takes one product per trial.
 @inline function gmres_step!!(state::NewtonState, ws::MINRESQLPWorkspace,
         m::Newton, g::MINRESQLP, prob, x, Fx, p)
@@ -2654,10 +2714,13 @@ Base.adjoint(J::SymmetricJVP) = J
         return x₊, F₊, with_merit(state₊, state.merit, info.fnorm), info
     end
     dnorm = R(rnorm(d))
-    x₊, F₊, _, info, merit = globalize_merit!!(
-        state.g, m.globalization, counted, x, Fx, d, p, merit_jvp(state.jvpprep),
-        krylov_stepkind(m.regularization, inner.resnorm, fnorm, η), state.merit)
-    accepted_linres!(ws, info.stepnorm, dnorm, fnorm, inner.resnorm)
+    x₊, F₊, info, merit, measured, ρ, c = globalize_krylov!!(
+        state, m, counted, x, Fx, d, p, inner.resnorm, fnorm, η)
+    if measured
+        ws.linres = accepted_unshifted_linres(ρ, c, fnorm, info.stepnorm, dnorm)
+    else
+        accepted_linres!(ws, info.stepnorm, dnorm, fnorm, inner.resnorm)
+    end
     info = bump_failures(info, failures)
     return x₊, F₊, with_merit(state, merit, info.fnorm), info
 end
@@ -2680,9 +2743,13 @@ const FixedKrylovWorkspace = Union{BiCGStabWorkspace, DQGMRESWorkspace}
 
 # The step of a `Newton` with `BiCGStab` or `DQGMRES`: the forcing term of the step, the refresh of
 # the right preconditioner, the inner solve, and the globalization of its direction under the
-# step kind of `krylov_stepkind`, as for `GMRES`. Neither method has a relation that gives
+# step kind of `globalize_krylov!!`, as for `GMRES`. Neither method has a relation that gives
 # the linear residual of a shortened step without a product, so the Choice 1 forcing term of the
-# next step reads the residual of the direction, as after a restarted `GMRES` solve.
+# next step reads the linear residual of the direction. With `μ = 0` it is the residual of the
+# inner solve, as after a restarted `GMRES` solve. With `μ > 0` under a line search it is
+# `‖F + J d‖` of `J`, from the product with which the step measures its slope, where a `GMRES`
+# step, restarted or not, records that of the accepted step. With `μ > 0` under `Static` it is the
+# residual of the inner solve on `J + μ I`.
 @inline function gmres_step!!(state::NewtonState, ws::FixedKrylovWorkspace,
         m::Newton, g::Union{BiCGStab, DQGMRES}, prob, x, Fx, p)
     R = real(eltype(x))
@@ -2702,10 +2769,9 @@ const FixedKrylovWorkspace = Union{BiCGStabWorkspace, DQGMRESWorkspace}
     # the direction
     (isfinite(inner.resnorm) && all(isfinite, d)) ||
         return x, Fx, state, StepInfo{R}(NONFINITE, fnorm, zero(R), failures, false, false)
-    x₊, F₊, _, info, merit = globalize_merit!!(
-        state.g, m.globalization, counting_problem(prob, ws), x, Fx, d, p,
-        merit_jvp(state.jvpprep),
-        krylov_stepkind(m.regularization, inner.resnorm, fnorm, η), state.merit)
+    x₊, F₊, info, merit, measured, ρ, _ = globalize_krylov!!(
+        state, m, counting_problem(prob, ws), x, Fx, d, p, inner.resnorm, fnorm, η)
+    measured && (ws.linres = ρ)
     info = bump_failures(info, failures)
     return x₊, F₊, with_merit(state, merit, info.fnorm), info
 end

@@ -93,7 +93,11 @@ Eisenstat and Walker's Choice 1 forcing term (Eisenstat and Walker 1996, §2.2),
 linear residual of the last step `s_{k-1}`. After a line search on an unrestarted inner solve,
 `s_{k-1}` is the step that the search accepted, whose linear residual the Arnoldi relation gives
 without a product; after a restarted inner solve or a [`DogLeg`](@ref) step, it is the direction
-GMRES returned:
+GMRES returned. Where the inner solve takes `J + μ I` with `regularization = μ > 0`, under a line
+search other than [`Static`](@ref), the linear residual is that of ``J`` itself, from the product
+``J d`` with which the step measures the slope that it passes to the search, and `s_{k-1}` is the
+step that the search accepted on `GMRES` and `MINRESQLP`, after a restart too, and the direction
+on `BiCGStab` and `DQGMRES`:
 
 ```math
 \\eta_k^{\\mathrm{raw}} =
@@ -167,7 +171,10 @@ forcing term's constants.
 ``\\eta_0`` of the term. `fnorm` is ``\\|F_k\\|``, `fnorm_prev` is ``\\|F_{k-1}\\|``, `η_prev` is
 ``\\eta_{k-1}``, and `linres_prev` is the linear residual ``\\|F_{k-1} + J_{k-1} s_{k-1}\\|`` of the
 last step: the step that a line search accepted on an unrestarted inner solve, and the direction
-GMRES returned after a restarted one or a [`DogLeg`](@ref) step. Only
+GMRES returned after a restarted one or a [`DogLeg`](@ref) step. Where the inner solve takes
+`J + μ I` with `μ > 0` under a line search other than [`Static`](@ref), its linear residual is
+that of ``J``, and it is the step that the search accepted on `GMRES` and `MINRESQLP`, after a
+restart too, and the direction on `BiCGStab` and `DQGMRES`. Only
 [`EisenstatWalkerChoice1`](@ref) reads it. A zero, non-finite or `NaN`
 `fnorm_prev` gives ``\\eta_{\\max}``: the ratio of the rule is then undefined, and a residual that
 vanished ends the solve before the next step reads its tolerance, so the value is a guard and
@@ -416,7 +423,9 @@ largest inner count of the solve, `arnoldi` the number of Arnoldi steps of the l
 which the matrix-free `DogLeg` reads, and `step` the zero-based index of the current Newton step,
 which the forcing term reads. `last_eta`, `prev_fnorm`, `linres` and `beta` are the ``\\eta_k``,
 ``\\|F_{k-1}\\|``, linear residual and ``\\beta_0`` of the last step, `linres` being that of the
-step a line search accepted on an unrestarted inner solve and that of the direction otherwise;
+step a line search accepted on an unrestarted inner solve, or on any inner solve of `J + μ I` with
+`μ > 0` under a line search other than `Static`, where it is that of `J`, and that of the
+direction otherwise;
 `start!!` sets them for the solve and `finish!!` returns them to
 `NaN`, so they are `NaN` on a state that no `start!!` saw and on the state that `solve!!` returned,
 and a step there fails closed. The counters are mutable, so that a step reports them without
