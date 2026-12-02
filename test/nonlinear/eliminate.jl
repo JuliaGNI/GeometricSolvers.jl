@@ -1641,6 +1641,43 @@ function record_pass!(x)
     return nothing
 end
 
+# The same recorder for the action of a `StationarityProblem`, whose Hessian passes see a dual of
+# duals: one level carries the seeds of the Hessian's columns and one those of the gradient. An
+# entry seeded at both levels takes part in that pass of the Hessian; a pass with an
+# outer entry so seeded is Z-seeded, and one with only inner entries so seeded is Y-only.
+function seeded_twice(d)
+    d isa ForwardDiff.Dual && ForwardDiff.value(d) isa ForwardDiff.Dual || return false
+    return seeded(ForwardDiff.value(d)) &&
+           any(q -> !iszero(ForwardDiff.value(q)), ForwardDiff.partials(d))
+end
+
+function record_hessian_pass!(x)
+    eltype(x) <: ForwardDiff.Dual{<:Any, <:ForwardDiff.Dual} || return nothing
+    if any(i -> seeded_twice(x[i]), PASS_Z[])
+        Z_SEEDED[] += 1
+    elseif any(i -> seeded_twice(x[i]), PASS_Y[])
+        Y_ONLY[] += 1
+    end
+    return nothing
+end
+
+action_rec(x, p) = (record_hessian_pass!(x); action_elim(x, p))
+
+# A residual that differentiates itself: its own forward-mode derivative nests inside the inner
+# AD, which then needs a tag that orders against the residual's own.
+function f_nested(x, p)
+    T = eltype(x)
+    return SVector{3, T}(
+        x[1]^2 + ForwardDiff.derivative(t -> sin(t * x[2]), x[1]) - x[3],
+        x[2] - x[1] * x[3],
+        x[3]^2 - T(1 // 2) + x[1]
+    )
+end
+function f_nested!(F, x, p)
+    F .= f_nested(SVector{3}(x), p)
+    return F
+end
+
 f_elim_rec(x, p) = (record_pass!(x); f_elim(x, p))
 f_elim_rec!(F, x, p) = (record_pass!(x); f_elim!(F, x, p))
 j_elim_counting(x, p) = (J_CALLS[] += 1; j_elim(x, p))
@@ -1783,6 +1820,7 @@ end
         reset_passes!()
         residual!!(nothing, elim, x0, 0.0)
         @test Z_SEEDED[] >= 1
+        @test Y_ONLY[] == 0
 
         elim3 = BlockEliminated(prob_rec!, [1, 2]; outer = [3, 4], linear_inner = true)
         x = Vector(x0)
@@ -1790,7 +1828,27 @@ end
         reset_passes!()
         residual!!(similar(x, 2), ws, elim3, x, 0.0)
         @test Z_SEEDED[] >= 1
+        @test Y_ONLY[] == 0
     end
+end
+
+@testset "A StationarityProblem keeps the whole Hessian, $T" for T in REAL_ELTYPES
+    prob = StationarityProblem(action_rec)
+    x0 = SVector{3, T}(T(1 // 5), T(4 // 5), T(1 // 4))
+
+    elim = BlockEliminated(prob, (1, 2); outer = (3,), linear_inner = false)
+    reset_passes!([1, 2], [3])
+    residual!!(nothing, elim, x0, nothing)
+    @test Z_SEEDED[] >= 1
+    @test Y_ONLY[] == 0
+
+    elim3 = BlockEliminated(prob, [1, 2]; outer = [3], linear_inner = false)
+    x = Vector(x0)
+    ws = r3_prep(elim3, x, nothing)
+    reset_passes!([1, 2], [3])
+    residual!!(similar(x, 1), ws, elim3, x, nothing)
+    @test Z_SEEDED[] >= 1
+    @test Y_ONLY[] == 0
 end
 
 @testset "The device route keeps the whole Jacobian" begin
@@ -1830,6 +1888,23 @@ end
         @test eltype(J3) === T
         @test norm(J3 - J_ref) <= tol * norm(J_ref)
     end
+end
+
+@testset "The inner Jacobian of a residual that differentiates itself, $T" for T in REAL_ELTYPES
+    x = SVector{3, T}(T(3 // 10), T(7 // 10), T(9 // 10))
+    Y = SVector(1, 2)
+    J_ref = ForwardDiff.jacobian(x -> f_nested(x, nothing), x)[Y, Y]
+    tol = 8 * eps(T)
+
+    J1 = GS._inner_jac_yy_r1(
+        AutoForwardDiff(), NonlinearProblem(f_nested), x, nothing, Y, Y)
+    @test norm(J1 - J_ref) <= tol * norm(J_ref)
+
+    elim = BlockEliminated(NonlinearProblem(f_nested!), [1, 2]; outer = [3])
+    ws = r3_prep(elim, Vector(x), nothing)
+    copyto!(ws.x_buf, Vector(x))
+    J3 = GS._inner_jac_yy_r3!(ws, elim.prob, nothing)
+    @test norm(J3 - J_ref) <= tol * norm(J_ref)
 end
 
 @testset "A partial last chunk of the inner Jacobian, $T" for T in REAL_ELTYPES
