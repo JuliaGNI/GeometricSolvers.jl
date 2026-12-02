@@ -291,7 +291,8 @@ end
 # decrease and measures its slope. The solve runs to the iteration cap with a lower `‖F‖` than the
 # bound `InexactStep(η)` leaves, which stalls `DQGMRES` at `‖F‖ = 1` after 2 iterations and leaves
 # `BiCGStab` at `‖F‖ ≈ 0.99985` after 100. The step kinds give `1 - 5e-5` and `0.9998`; each
-# bound lies halfway between.
+# bound lies halfway between. A `DQGMRES` step takes the one product of its inner iteration, a
+# `BiCGStab` step the two of its inner iteration and one more for its slope.
 @testset "A step far short of the forcing term takes the decrease it gives, $M, $T" for M in FIXED_METHODS,
     T in REAL_ELTYPES
 
@@ -304,6 +305,7 @@ end
     @test st.code == GeometricSolvers.MAXITERS
     @test st.iterations == 100
     @test st.fnorm < (M === BiCGStab ? 0.999825 : 1 - 2.5e-5)
+    @test st.jvp_calls == (M === BiCGStab ? 300 : 100)
 end
 
 # `F(x) = x - 1` from `x = 0` with `μ = 10` and the inner tolerance `1e-12`: the line search

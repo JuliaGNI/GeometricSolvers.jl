@@ -798,7 +798,8 @@ end
 # step kind `InexactStep(ratio)` asks for the small decrease the direction gives, and the solve
 # runs to the iteration cap at `‖F‖ ≈ 1 - 5e-5`. A bound of `InexactStep(η)` asks for more
 # decrease than the direction gives and stalls the solve at `‖F‖ = 1` after 2 iterations; the
-# bound `1 - 2.5e-5` lies halfway between the two.
+# bound `1 - 2.5e-5` lies halfway between the two. Each step of `InexactStep(ratio)` takes the one
+# product of its inner iteration; a step of `MeasuredSlope()` takes one more for its slope.
 @testset "A step far short of the forcing term takes the decrease it gives, $T" for T in REAL_ELTYPES
     A = T[1e-3 1; -1 1e-3]
     b = T[1, 0]
@@ -809,6 +810,7 @@ end
     @test st.code == GeometricSolvers.MAXITERS
     @test st.iterations == 100
     @test st.fnorm < 1 - 2.5e-5
+    @test st.jvp_calls == 100
 end
 
 # `F(x) = x - 1` from `x = 0` with `μ = 10`: the regularized direction scales `‖F‖` by `10/11` per

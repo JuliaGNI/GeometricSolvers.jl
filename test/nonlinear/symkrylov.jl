@@ -714,7 +714,8 @@ end
     # `ratio ≈ 1 - 5e-7`, above the forcing term `0.5`. The step kind `InexactStep(ratio)` asks for
     # the small decrease the direction gives, and the solve runs to the iteration cap at
     # `‖F‖ ≈ 1 - 5e-5`; the bound `InexactStep(η)` stalls it at `‖F‖ = 1` after 2 iterations. The
-    # bound `1 - 2.5e-5` lies halfway between.
+    # bound `1 - 2.5e-5` lies halfway between. Each step takes the one product of its inner
+    # iteration; a step of `MeasuredSlope()` would take one more for its slope.
     @testset "A MINRESQLP step far short of the forcing term takes the decrease it gives, $T" for T in REAL_ELTYPES
         A = T[1e-3 1; 1 1e-3]
         b = T[1, 0]
@@ -725,6 +726,7 @@ end
         @test st.code == MAXITERS
         @test st.iterations == 100
         @test st.fnorm < 1 - 2.5e-5
+        @test st.jvp_calls == 100
     end
 
     # `S(x) = ½ ‖x - 1‖²` from `x = 0` with `μ = 10` and the inner tolerance `1e-12`: the line
