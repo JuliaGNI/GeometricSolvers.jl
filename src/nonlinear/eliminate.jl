@@ -48,6 +48,10 @@ inner Jacobian (`fac_yy.rank < |Y|` under SVD) increments `status.step_failures`
 of `linear_inner = true` solves the inner equations only when they are affine in `y`: an inner
 residual ``\\|F_{E_y}(y^*(z), z)\\|_2`` above ``\\sqrt{\\varepsilon}\\max(1, \\|F_{E_y}(0, z)\\|_2)``
 also counts as an inner failure, and the solve goes on.
+
+`linear_inner` also takes `Val(false)` or `Val(true)`, which give the type of their `Bool`. The
+choice is a type parameter, so the result type is inferred concretely for a constant `Bool` or a
+`Val`, but not for a `Bool` known only at run time; give the `Val` form there.
 """
 struct BlockEliminated{P <: AbstractNonlinearProblem, YI, ZI, EY, EZ, M, LI, IO} <:
        AbstractNonlinearProblem
@@ -110,6 +114,11 @@ solve of `linear_inner = true` minimises over `y` only when `r` is affine in `y`
 ``\\|\\Phi(y^*)^H r(y^*, z)\\|_2`` above
 ``\\sqrt{\\varepsilon}\\max(1, \\|r(0, z)\\|_2)\\max(1, \\|\\Phi(y^*)\\|_F)`` also counts as an
 inner failure, and the solve goes on.
+
+`jacobian_mode` also takes `Val(:kaufman)` or `Val(:golub_pereyra)`, and `linear_inner` takes
+`Val(false)` or `Val(true)`; each gives the type of its `Symbol` or `Bool`. Both choices are type
+parameters, so the result type is inferred concretely for a constant `Symbol` or `Bool` or a
+`Val`, but not for a `Symbol` or `Bool` known only at run time; give the `Val` form there.
 """
 struct VariableProjection{P <: LeastSquaresProblem, YI, ZI, LS, JM, LI, M, IO} <:
        AbstractNonlinearProblem
@@ -241,16 +250,21 @@ function _validate_varpro_ctor(inner, outer, jacobian_mode::Symbol, inner_option
     return nothing
 end
 
-function BlockEliminated(
+# `linear_inner` and `jacobian_mode` become type parameters. Each is given as a value or as its
+# `Val` (`_unval`), whose type carries the value to the result type. The constant default
+# `linear_inner = false` reaches the keyword body of `BlockEliminated` only where Julia inlines it
+# or where the method is marked `:aggressive`; under code coverage it is not inlined.
+Base.@constprop :aggressive function BlockEliminated(
         prob::Union{NonlinearProblem, StationarityProblem},
         inner;
         outer = nothing,
         inner_eqs = inner,
         outer_eqs = outer,
         inner_method = Newton(; linsolve = SVDFactorization()),
-        linear_inner::Bool = false,
+        linear_inner::Union{Bool, Val} = false,
         inner_options = nothing
 )
+    li = _unval(linear_inner)::Bool
     inner_n = _normalize_part_indices(inner, :inner)
     outer_n = _normalize_part_indices(outer, :outer)
     ieqs_n = _normalize_part_indices(inner_eqs, :inner_eqs)
@@ -259,7 +273,7 @@ function BlockEliminated(
     return BlockEliminated{
         typeof(prob), typeof(inner_n), typeof(outer_n),
         typeof(ieqs_n), typeof(oeqs_n), typeof(inner_method),
-        linear_inner, typeof(inner_options)}(
+        li, typeof(inner_options)}(
         prob, inner_n, outer_n, ieqs_n, oeqs_n, inner_method, inner_options)
 end
 
@@ -268,17 +282,19 @@ function VariableProjection(
         inner;
         outer = nothing,
         linsolve = SVDFactorization(),
-        jacobian_mode::Symbol = :kaufman,
-        linear_inner::Bool = true,
+        jacobian_mode::Union{Symbol, Val} = :kaufman,
+        linear_inner::Union{Bool, Val} = true,
         inner_method = GaussNewton(; linsolve = SVDFactorization()),
         inner_options = nothing
 )
+    jm = _unval(jacobian_mode)::Symbol
+    li = _unval(linear_inner)::Bool
     inner_n = _normalize_part_indices(inner, :inner)
     outer_n = _normalize_part_indices(outer, :outer)
-    _validate_varpro_ctor(inner_n, outer_n, jacobian_mode, inner_options)
+    _validate_varpro_ctor(inner_n, outer_n, jm, inner_options)
     return VariableProjection{
         typeof(prob), typeof(inner_n), typeof(outer_n),
-        typeof(linsolve), jacobian_mode, linear_inner,
+        typeof(linsolve), jm, li,
         typeof(inner_method), typeof(inner_options)}(
         prob, inner_n, outer_n, linsolve, inner_method, inner_options)
 end
