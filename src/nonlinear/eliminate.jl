@@ -49,6 +49,15 @@ of `linear_inner = true` solves the inner equations only when they are affine in
 residual ``\\|F_{E_y}(y^*(z), z)\\|_2`` above ``\\sqrt{\\varepsilon}\\max(1, \\|F_{E_y}(0, z)\\|_2)``
 also counts as an inner failure, and the solve goes on.
 
+With `linear_inner = false`, a `NonlinearProblem` without `J`, and an `SVector` iterate (R1) or a
+host array with an `AutoForwardDiff` Jacobian (R3), the inner iteration differentiates in `y`
+alone: its steps, the rank check of a first call that starts below the inner tolerance, and the
+residual correction form ``J_{yy}`` from one forward-mode pass of ``|Y|`` partials on R1, and
+from ``\\lceil |Y|/N \\rceil`` passes on R3, with `N` the chunk size of the Jacobian. Everything
+else forms the whole Jacobian and reads its blocks: the Schur complement and the outer Jacobian,
+the R1 predictor from the previous outer iterate, a problem with its own `J` (called at every
+site), a `StationarityProblem`, a device array, another AD back end, and `linear_inner = true`.
+
 `linear_inner` also takes `Val(false)` or `Val(true)`, which give the type of their `Bool`. The
 choice is a type parameter, so the result type is inferred concretely for a constant `Bool` or a
 `Val`, but not for a `Bool` known only at run time; give the `Val` form there.
@@ -622,6 +631,24 @@ end
     return max(τ_floor, min(inner_atol_cap, τ_cap)), max_it
 end
 
+# The inner block `J_yy = J[E_y, Y]` of the Jacobian at `x`. Any problem but a `NonlinearProblem`
+# without `J` forms its whole Jacobian and reads the block.
+@inline function _inner_jac_yy_r1(backend, prob_in, x, p, Y, E_y)
+    return _inner_jac_r1(backend, prob_in, x, p)[E_y, Y]
+end
+
+# A `NonlinearProblem` without `J` differentiates in `Y` alone: one pass of `|Y|` partials, lane
+# `k` seeded on entry `Y[k]`, with the tag and the seeding of the whole Jacobian, and rows `E_y`
+# read off the dual residual.
+@inline function _inner_jac_yy_r1(
+        backend::AutoForwardDiff, prob::NonlinearProblem{<:Any, Nothing},
+        x::SVector{N, T}, p, Y::SVector{Ny, Int}, E_y::SVector{Ny, Int}) where {N, Ny, T}
+    D = dual_type(T, typeof(tag_of(backend, prob, x)), Ny)
+    xdual = SVector{N, D}(ntuple(
+        i -> seed(zero(D), x[i], ntuple(k -> Y[k] == i, Val(Ny))), Val(N)))
+    return static_jacobian(prob.F(xdual, p)[E_y], Val(Ny), T)
+end
+
 @inline function _schur_res_corr_r1(
         backend, ls_y, prob_in,
         y::SVector{Ny, T}, z::SVector{Nz, T}, x::SVector{N, T}, p,
@@ -630,8 +657,7 @@ end
         E_y::SVector{Ny, Int}, E_z::SVector{Nz, Int},
         fnorm_y::R, τ_floor::R) where {N, Ny, Nz, T, R <: Real}
     (fnorm_y <= τ_floor || !isfinite(fnorm_y)) && return y, Fz, x, false
-    J_full = _inner_jac_r1(backend, prob_in, x, p)
-    J_yy = J_full[E_y, Y]
+    J_yy = _inner_jac_yy_r1(backend, prob_in, x, p, Y, E_y)
     fac_yy = factorize!!(nothing, ls_y, J_yy)
     fail_c = returncode(fac_yy) != SUCCESS || _is_rank_deficient(fac_yy, Ny)
     y_base = fail_c ? ldiv!!(nothing, fac_yy, J_yy * y) : y
@@ -699,8 +725,7 @@ end
     if fnorm_y0 <= τ_in
         fail_0 = !isfinite(fnorm_y0)
         if !isfinite(fnorm_z_prev) && isfinite(fnorm_y0)
-            J_full0 = _inner_jac_r1(backend, prob_in, x, p)
-            J_yy0 = J_full0[E_y, Y]
+            J_yy0 = _inner_jac_yy_r1(backend, prob_in, x, p, Y, E_y)
             fac_yy0 = factorize!!(nothing, ls_y, J_yy0)
             if returncode(fac_yy0) != SUCCESS || _is_rank_deficient(fac_yy0, Ny)
                 fail_0 = true
@@ -747,8 +772,7 @@ end
     fnorm_y = fnorm_y0
     for _ in 1:max_it
         iters += 1
-        J_full = _inner_jac_r1(backend, prob_in, x, p)
-        J_yy = J_full[E_y, Y]
+        J_yy = _inner_jac_yy_r1(backend, prob_in, x, p, Y, E_y)
         fac_yy = factorize!!(nothing, ls_y, J_yy)
         if returncode(fac_yy) != SUCCESS || _is_rank_deficient(fac_yy, Ny)
             failed = true
@@ -1385,6 +1409,7 @@ mutable struct BlockElimPrep{
     const Z_h::Vector{Int}
     const Ey_h::Vector{Int}
     const Ez_h::Vector{Int}
+    const Ypos_h::Vector{Int}
     const Y_d::IV
     const Z_d::IV
     const Ey_d::IV
@@ -1520,6 +1545,11 @@ function _build_block_elim_prep(
     Z_d = copyto!(similar(x, Int, nz), Z_h)
     Ey_d = copyto!(similar(x, Int, ny), Ey_h)
     Ez_d = copyto!(similar(x, Int, nz), Ez_h)
+    # the position of each unknown in `Y`, and 0 for an outer one: the seeding of the inner AD
+    Ypos_h = zeros(Int, n)
+    for (k, i) in enumerate(Y_h)
+        Ypos_h[i] = k
+    end
     _gather_vec!(z_curr, x, Z_h, Z_d)
     copyto!(z_prev, z_curr)
     copyto!(x_buf, x)
@@ -1531,7 +1561,7 @@ function _build_block_elim_prep(
         typeof(inner_prep), typeof(fac_yy)}(
         x_buf, F_buf, J_buf, y_warm, y_trial, dy_buf, Fy_buf, Fz_buf, w_col,
         J_yy, J_yz, J_zy, J_zz, W_mat, Sz_jvp, z_curr, z_prev,
-        Y_h, Z_h, Ey_h, Ez_h, Y_d, Z_d, Ey_d, Ez_d,
+        Y_h, Z_h, Ey_h, Ez_h, Ypos_h, Y_d, Z_d, Ey_d, Ez_d,
         inner_prep, fac_yy, R(NaN), 0, Int32(0), Int32(0))
 end
 
@@ -1668,13 +1698,55 @@ function _eliminate_r3!(
     return ws.Fz_buf
 end
 
+# The inner block `ws.J_yy = J[E_y, Y]` of the Jacobian at `ws.x_buf`. A `NonlinearProblem`
+# without `J`, on a host array and with the chunked forward mode of `AutoForwardDiff`,
+# differentiates in `Y` alone (`_inner_ad_jac_yy_r3!`). Any other problem, a device array or
+# another back end forms the whole Jacobian and reads the block. The choice is made on types.
+function _inner_jac_yy_r3!(ws::BlockElimPrep, prob_in, p)
+    if _inner_ad_in_y(ws, prob_in)
+        _inner_ad_jac_yy_r3!(
+            ws.J_yy, ws.inner_prep, prob_in, ws.x_buf, ws.Ypos_h, ws.Ey_h, p)
+    else
+        _inner_jac_r3!(ws.J_buf, ws.inner_prep, prob_in, ws.x_buf, p)
+        _extract_submat!(ws.J_yy, ws.J_buf, ws.Ey_h, ws.Y_h, ws.Ey_d, ws.Y_d)
+    end
+    return ws.J_yy
+end
+
+@inline _inner_ad_in_y(ws, prob_in) = false
+@inline function _inner_ad_in_y(
+        ws::BlockElimPrep{<:Any, <:Any, <:Any, <:Any, <:Any, <:ChunkedForwardDiff},
+        ::NonlinearProblem{<:Any, Nothing})
+    return !(ws.x_buf isa AbstractGPUArray)
+end
+
+# `⌈|Y|/N⌉` residual evaluations of `N` partials, in the buffers, the tag and the chunk size of the
+# Jacobian preparation: lane `k` of entry `i` is one exactly where `i` is inner column `j0 + k`
+# (`Ypos[i]` is the position of `i` in `Y`, 0 for an outer unknown), so an outer unknown and the
+# spare lanes of a partial last chunk seed zero, and rows `E_y` of the dual residual are read.
+function _inner_ad_jac_yy_r3!(
+        J_yy::AbstractMatrix, prep::ChunkedForwardDiff{N}, prob::NonlinearProblem,
+        x::AbstractVector, Ypos::Vector{Int}, Ey::Vector{Int}, p) where {N}
+    ny = size(J_yy, 2)
+    for j0 in 0:N:(ny - 1)
+        lanes(q) = ntuple(k -> q == j0 + k, Val(N))
+        m = min(N, ny - j0)
+        prep.xdual .= seed.(prep.xdual, x, lanes.(Ypos))
+        prob.F(prep.rdual, prep.xdual, p)
+        for c in 1:m, r in eachindex(Ey)
+
+            J_yy[r, j0 + c] = dual_partial(prep.rdual[Ey[r]], c)
+        end
+    end
+    return J_yy
+end
+
 function _schur_res_corr_r3!(
         ws::BlockElimPrep{T, R}, ls_y, prob_in, z::AbstractVector{T},
         p, fnorm_y::R, τ_floor::R) where {T, R}
     (fnorm_y <= τ_floor || !isfinite(fnorm_y)) && return ws.Fz_buf
     ny = length(ws.Y_h)
-    _inner_jac_r3!(ws.J_buf, ws.inner_prep, prob_in, ws.x_buf, p)
-    _extract_submat!(ws.J_yy, ws.J_buf, ws.Ey_h, ws.Y_h, ws.Ey_d, ws.Y_d)
+    _inner_jac_yy_r3!(ws, prob_in, p)
     fac_yy = factorize!!(ws.fac_yy, ls_y, ws.J_yy)
     if returncode(fac_yy) != SUCCESS || _is_rank_deficient(fac_yy, ny)
         ws.inner_failures += one(Int32)
@@ -1716,8 +1788,7 @@ function _eliminate_r3!(
         if !isfinite(fnorm_y0)
             ws.inner_failures += one(Int32)
         elseif !isfinite(ws.fnorm_z_prev)
-            _inner_jac_r3!(ws.J_buf, ws.inner_prep, prob_in, ws.x_buf, p)
-            _extract_submat!(ws.J_yy, ws.J_buf, ws.Ey_h, ws.Y_h, ws.Ey_d, ws.Y_d)
+            _inner_jac_yy_r3!(ws, prob_in, p)
             fac_yy0 = factorize!!(ws.fac_yy, ls_y, ws.J_yy)
             if returncode(fac_yy0) != SUCCESS || _is_rank_deficient(fac_yy0, ny)
                 ws.inner_failures += one(Int32)
@@ -1760,8 +1831,7 @@ function _eliminate_r3!(
     stopped = false
     for _ in 1:max_it
         iters += 1
-        _inner_jac_r3!(ws.J_buf, ws.inner_prep, prob_in, ws.x_buf, p)
-        _extract_submat!(ws.J_yy, ws.J_buf, ws.Ey_h, ws.Y_h, ws.Ey_d, ws.Y_d)
+        _inner_jac_yy_r3!(ws, prob_in, p)
         fac_yy = factorize!!(ws.fac_yy, ls_y, ws.J_yy)
         if returncode(fac_yy) != SUCCESS || _is_rank_deficient(fac_yy, ny)
             failed = true

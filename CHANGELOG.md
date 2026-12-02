@@ -20,6 +20,9 @@ so that a compat-only bump can be told apart from an interface change.
   the value of its `Symbol` or `Bool`, and an invalid `Val`, such as `scaling = Val(:foo)`, raises
   the `ArgumentError` of its `Symbol`. A `Symbol` or a `Bool` known only at run time still gives
   an abstract result type, as the docstrings say.
+- **`best` of `Newton` takes `Val(false)` and `Val(true)`, also through `QuasiNewton`** (K186).
+  Each `Val` gives the value and the type of its `Bool`, so a caller whose choice is not a
+  constant at compile time passes the `Val` form for a concrete result type.
 
 ### Measurement scripts
 
@@ -55,9 +58,25 @@ so that a compat-only bump can be told apart from an interface change.
   concretely now, with and without coverage. `VariableProjection`, and `BlockEliminated` on a
   `LeastSquaresProblem` (which forwards to it), already inferred their defaults concretely with
   runtime `Vector` indices; tests pin all three: the defaults with runtime index tuples and
-  vectors, and the constant `linear_inner = true` with runtime indices. The fix covers these three
-  constructors only: `Newton(; globalization = lm)` with a runtime argument still infers an
-  abstract type, also for a concrete `lm` (K186).
+  vectors, and the constant `linear_inner = true` with runtime indices.
+- **`Newton(; …)` infers a concrete type when one or more of its keywords are runtime values and
+  `best` is a constant, its default included** (K186). Before, `n(lm) = Newton(; globalization =
+  lm)` inferred a `Union` of two `Newton` types whose parameter `B` of `best` was abstract, also
+  for a concrete `LevenbergMarquardt` or `Backtracking` `lm`, and so did
+  `Newton(; globalization = LevenbergMarquardt(; μ₀ = μ))` with a runtime `μ`, with
+  `linsolve = QRFactorization()` beside it too, a runtime `regularization` or `reuse`, a runtime
+  `forcing` or `preconditioner` beside a `GMRES` `linsolve`, and a runtime `reuse` beside
+  `update = BroydenUpdate(m)`. The keyword body formed `Val(best)`, which Julia inferred as
+  abstract beside a runtime argument; it now branches on the value of `best` in place of
+  `Val(best)`, which gives one of two concrete types, and the constructor is marked
+  `Base.@constprop :aggressive`, so that Julia propagates a constant `best` into the keyword body
+  also where a call passes `forcing` or `preconditioner`, or `update` beside a runtime `reuse`.
+  Under code coverage (`--code-coverage=user`, Julia 1.13.4) the runtime `μ` cases were concrete
+  before and the others abstract; all of them infer concretely now, with and without coverage,
+  and `QuasiNewton`, which passes its keywords on, with them. A `Bool` `best` or `refinement`
+  known only at run time infers a `Union` of two concrete types; `refinement` takes no `Val` form,
+  because `Refinement()` and `NoRefinement()` carry the choice in their type and infer concretely
+  as runtime arguments.
 - **A matrix-free `Newton` step with `regularization = μ > 0` under `Backtracking`, `Bisection` or
   `StrongWolfe` records for the `EisenstatWalkerChoice1` forcing term of the next step the linear
   residual `‖F + J d‖` of `J`, where it recorded that of the inner solve on `J + μ I`.** This holds
@@ -80,6 +99,23 @@ so that a compat-only bump can be told apart from an interface change.
 
 ### Changed
 
+- **The inner Newton iteration of `BlockEliminated` with `linear_inner = false` differentiates in
+  the inner unknowns `Y` alone, for a `NonlinearProblem` without `J` on an `SVector` iterate (R1)
+  or a host array with an `AutoForwardDiff` Jacobian (R3).** Its steps, the rank check of a first
+  call that starts below the inner tolerance, and its residual correction formed the Jacobian in
+  all unknowns and read the block `J[E_y, Y]`; they now take one forward-mode pass of `|Y|`
+  partials on R1, and `⌈|Y|/N⌉` passes of the Jacobian's chunk size `N` on R3, in the tag and the
+  dual buffers of the Jacobian. No keyword is added. The Schur complement, the outer Jacobian, the
+  R1 predictor, a problem with its own `J`, a `StationarityProblem`, a device array, another AD
+  back end and `linear_inner = true` form the whole Jacobian as before. The inner block agrees
+  with that of the whole Jacobian within `8 eps`, and the zero-allocation, inference and JET pins
+  of `test/nonlinear/eliminate.jl` hold. On the `MultisymplecticIntegrators` K95 case k52-tsr
+  (`MultisymplecticIntegrators` e932e9d, `Wave`, `:tsr`, two steps, cap 20, from
+  `Continuation()`, Julia 1.13.4, Apple M4 Max under load), a problem with `J` makes 2176 slab
+  Jacobians in 36–50 s on 091cc36 and on this release alike. The same case built without `J`
+  makes, on this release, 1000 slab Jacobians, 40 whole forward-mode Jacobians and 1136
+  single-pass inner Jacobians in 11–17 s, with the same step records, solution error and energy
+  error.
 - **CI runs one job per test group again: `test/ci-groups.toml` sets `split = true`.** With
   `split = false`, the one macOS job of a pull request or a push to a branch ran the six groups
   outside `once` and reached the 120-minute job limit before its tests finished, on the 0.1.1
@@ -97,7 +133,7 @@ so that a compat-only bump can be told apart from an interface change.
   `InexactStep` for a ratio at most `η`, else `MeasuredSlope()`. Its `resnorm` is the residual of
   its recurrence, not `‖F + J d‖`, and near a breakdown the two differ by O(1), so a ratio below 1
   does not bound the slope (K188 in `KNOWN_ISSUES.md`).
-  - **K144's case:** with `F(x) = A x − b`, `A = [1e-3 1; −1 1e-3]`, `b = [1, 0]`, `x₀ = 0`,
+  - **The case of PR #165 (K144):** with `F(x) = A x − b`, `A = [1e-3 1; −1 1e-3]`, `b = [1, 0]`, `x₀ = 0`,
     `Backtracking()`, `maxiter = 1` and `FixedForcing(0.5)`, `GMRES` and `DQGMRES` take 200
     Jacobian–vector products and 201 residual evaluations on 86ed672, and 100 and 101 on
     d60bd92; both end MAXITERS after 100 iterations at the same `fnorm` on both commits, 0.99995
