@@ -1849,7 +1849,8 @@
   counts are 1 of 38 and 3 of 37. The step then searches under a false bound. Among the solves
   with `η < r < 1`, which take `MeasuredSlope()`, the bound breaks in 25 of 124 (`Float64`) and 18
   of 119 (`Float32`). `GMRES`, `DQGMRES` and `MINRESQLP` take `InexactStep` for every reported
-  ratio below `1 - 2eps` on the premise that the reported residual is `‖F + J d‖`; a `GMRES` on a reduced
-  basis at the breakdown of K149 reports a residual that need not be it, and is not measured here.
+  ratio below `1 - 2eps` on the premise that the reported residual is at least `‖F + J d‖`; a
+  `GMRES` on a reduced basis at the breakdown of K149 reports a residual that need not be it, and
+  is not measured here.
 - **kind:** defect
 - **found:** 2026-12-02, the critic of part SK (round 1b)

@@ -2436,9 +2436,9 @@ end
 end
 
 # Whether a step on the linear method `g` takes the bound `φ′(0) ≤ -2(1 - ratio) φ(0)` from the
-# ratio `ratio = resnorm / fnorm` that its inner solve reports. `GMRES`, `DQGMRES` and
-# `MINRESQLP` report `‖F + J d‖` up to round-off (a `GMRES` on a reduced basis reports a
-# residual that need not be it, K188), and `‖F + J d‖ ≤ r ‖F‖` alone gives the bound
+# ratio `ratio = resnorm / fnorm` that its inner solve reports. `GMRES` and `MINRESQLP` report
+# `‖F + J d‖` up to round-off (a `GMRES` on a reduced basis reports a residual that need not be
+# it, K188), `DQGMRES` a bound above it, and `‖F + J d‖ ≤ r ‖F‖` alone gives the bound
 # for every `r < 1`, met `η` or not. A ratio within `2eps(R)` of 1 takes no bound: there the
 # decrease `1 - ratio` that the bound asserts is of the size of the round-off of the reported
 # ratio itself. A ratio of 1 or more bounds no decrease. `1 - ratio` is exact for every

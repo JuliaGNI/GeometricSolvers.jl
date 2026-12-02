@@ -17,10 +17,10 @@ so that a compat-only bump can be told apart from an interface change.
   `MeasuredSlope()` for a ratio above `η`, which costs one Jacobian–vector product more under
   every line search but `Static`. The bound `‖F + J d‖ ≤ r ‖F‖` alone gives
   `φ′(0) ≤ −2(1 − r) φ(0)`, so the inexact step kind holds for every `r < 1` where `resnorm` is
-  `‖F + J d‖`. A ratio within `2eps` of 1, where the decrease `1 − r` that the bound asserts is
-  of the size of the round-off of `r`, a ratio of 1 or more, which bounds no decrease, and a step
-  with `regularization > 0` keep `MeasuredSlope()`; `eps` is that of the real type of the
-  solve. **A `BiCGStab` step keeps the rule:** `InexactStep` for a ratio at most `η`, else
+  at least `‖F + J d‖`. A ratio within `2eps` of 1, where the decrease `1 − r` that the bound
+  asserts is of the size of the round-off of `r`, a ratio of 1 or more, which bounds no decrease,
+  and a step with `regularization > 0` keep `MeasuredSlope()`; `eps` is that of the real type of
+  the solve. **A `BiCGStab` step keeps the rule:** `InexactStep` for a ratio at most `η`, else
   `MeasuredSlope()`. Its `resnorm` is the residual of its recurrence, not `‖F + J d‖`, and near a
   breakdown the two differ by O(1), so a ratio below 1 does not bound the slope (K188 in
   `KNOWN_ISSUES.md`).
