@@ -3,8 +3,9 @@
 # function. `test/nonlinear/newton.jl` runs these cases in its own process and in a child process
 # under `--code-coverage=user`, where Julia inlines nothing.
 
-using GeometricSolvers: Backtracking, DogLeg, LevenbergMarquardt, Newton, QRFactorization,
-                        Refinement
+using GeometricSolvers: Backtracking, BroydenUpdate, DogLeg, EisenstatWalkerChoice1, GMRES,
+                        LevenbergMarquardt, Newton, QRFactorization, Refinement
+using LinearAlgebra: I
 
 newton_glob(g) = Newton(; globalization = g)
 newton_lm(μ) = Newton(; globalization = LevenbergMarquardt(; μ₀ = μ))
@@ -16,6 +17,10 @@ newton_reg(μ) = Newton(; regularization = μ)
 newton_reuse(k) = Newton(; reuse = k)
 newton_best(b) = Newton(; best = b)
 newton_refinement(r) = Newton(; refinement = r)
+newton_forcing(f) = Newton(; linsolve = GMRES(), forcing = f)
+newton_preconditioner(P) = Newton(; linsolve = GMRES(), preconditioner = P)
+newton_reuse_update(k) = Newton(; reuse = k, update = BroydenUpdate(4))
+newton_update(u) = Newton(; reuse = 3, update = u)
 
 # Each case: a label, the function, and its runtime argument.
 function newton_inference_cases()
@@ -28,6 +33,10 @@ function newton_inference_cases()
         ("regularization = μ", newton_reg, 0.25),
         ("reuse = k", newton_reuse, 3),
         ("refinement = Refinement()", newton_refinement, Refinement()),
+        ("forcing = EisenstatWalkerChoice1()", newton_forcing, EisenstatWalkerChoice1()),
+        ("preconditioner = I", newton_preconditioner, I),
+        ("reuse = k, update = BroydenUpdate(4)", newton_reuse_update, 3),
+        ("update = BroydenUpdate(4)", newton_update, BroydenUpdate(4)),
         ("best = Val(false)", newton_best, Val(false)),
         ("best = Val(true)", newton_best, Val(true))
     )

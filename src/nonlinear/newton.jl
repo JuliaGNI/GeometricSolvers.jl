@@ -304,11 +304,12 @@ function Newton(
 end
 
 # The type parameter `B` comes from the value of `best`, a `Bool` or its `Val`. The ternary on the
-# value gives one of two concrete types, so a constant `best`, the default included, gives one
-# concrete type beside runtime arguments, also under code coverage; `Val(b)` there infers an
-# abstract type. A `Bool` known only at run time gives one of the two types, and a non-`Bool`
-# raises the `TypeError` of the branch.
-function Newton(;
+# value gives one of two concrete types, and a non-`Bool` raises the `TypeError` of the branch.
+# The mark lets Julia propagate a constant `best`, the default included, into the keyword body, so
+# the result type is concrete beside runtime arguments, also under code coverage; without it Julia
+# 1.13 infers a `Union` over `B` where a call passes `forcing` or `preconditioner`, or `update`
+# beside a runtime `reuse`. A `Bool` known only at run time gives a `Union` of the two types.
+Base.@constprop :aggressive function Newton(;
         linsolve = LUFactorization(),
         globalization = Static(),
         jacobian = nothing,

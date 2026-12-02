@@ -778,6 +778,7 @@ end
     # a non-`Bool` `best` fails the branch of the keyword constructor on its value
     @test_throws r"^TypeError: non-boolean \(Int64\) used in boolean context$" Newton(;
         best = 1)
+    @test_throws r"^TypeError: non-boolean \(Int64\)" Newton(; best = Val(1))
     @test QuasiNewton(2; best = true).best === Val(true)
     @test GaussNewton(; best = true).best === Val(true)
     @test GaussNewton().best === Val(false)
