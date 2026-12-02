@@ -1664,7 +1664,7 @@ end
 action_rec(x, p) = (record_hessian_pass!(x); action_elim(x, p))
 
 # A residual that differentiates itself: its own forward-mode derivative nests inside the inner
-# AD, which then needs a tag that orders against the residual's own.
+# AD, whose block must still match that of a plain `ForwardDiff.jacobian`.
 function f_nested(x, p)
     T = eltype(x)
     return SVector{3, T}(
