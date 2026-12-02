@@ -20,6 +20,9 @@ so that a compat-only bump can be told apart from an interface change.
   the value of its `Symbol` or `Bool`, and an invalid `Val`, such as `scaling = Val(:foo)`, raises
   the `ArgumentError` of its `Symbol`. A `Symbol` or a `Bool` known only at run time still gives
   an abstract result type, as the docstrings say.
+- **`best` of `Newton` takes `Val(false)` and `Val(true)`, also through `QuasiNewton`** (K186).
+  Each `Val` gives the value and the type of its `Bool`, so a caller whose choice is not a
+  constant at compile time passes the `Val` form for a concrete result type.
 
 ### Bug Fixes
 
@@ -39,9 +42,22 @@ so that a compat-only bump can be told apart from an interface change.
   concretely now, with and without coverage. `VariableProjection`, and `BlockEliminated` on a
   `LeastSquaresProblem` (which forwards to it), already inferred their defaults concretely with
   runtime `Vector` indices; tests pin all three: the defaults with runtime index tuples and
-  vectors, and the constant `linear_inner = true` with runtime indices. The fix covers these three
-  constructors only: `Newton(; globalization = lm)` with a runtime argument still infers an
-  abstract type, also for a concrete `lm` (K186).
+  vectors, and the constant `linear_inner = true` with runtime indices.
+- **`Newton(; …)` infers a concrete type when one or more of its keywords are runtime values and
+  `best` is a constant, its default included** (K186). Before, `n(lm) = Newton(; globalization =
+  lm)` inferred a `Union` of two `Newton` types whose parameter `B` of `best` was abstract, also
+  for a concrete `LevenbergMarquardt` or `Backtracking` `lm`, and so did
+  `Newton(; globalization = LevenbergMarquardt(; μ₀ = μ))` with a runtime `μ`, with
+  `linsolve = QRFactorization()` beside it too, and a runtime `regularization` or `reuse`. Julia
+  did not inline the keyword body of the constructor, and it did not propagate the constant
+  default `best` into that body beside a runtime argument; the constructor is now marked
+  `Base.@constprop :aggressive`, as `LevenbergMarquardt` is, and its body branches on the value
+  of `best`. Under code coverage (`--code-coverage=user`, Julia 1.13.4) the runtime `μ` cases were
+  concrete before and the others abstract; all of them infer concretely now, with and without
+  coverage, and `QuasiNewton`, which passes its keywords on, with them. A `Bool` `best` or
+  `refinement` known only at run time gives one of two concrete types; `refinement` takes no
+  `Val` form, because `Refinement()` and `NoRefinement()` carry the choice in their type and infer
+  concretely as runtime arguments.
 - **A matrix-free `Newton` step with `regularization = μ > 0` under `Backtracking`, `Bisection` or
   `StrongWolfe` records for the `EisenstatWalkerChoice1` forcing term of the next step the linear
   residual `‖F + J d‖` of `J`, where it recorded that of the inner solve on `J + μ I`.** This holds
