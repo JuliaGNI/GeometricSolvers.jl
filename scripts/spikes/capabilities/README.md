@@ -1,8 +1,8 @@
 # Capability census
 
 `run.jl` is a capability census: for each element type (F16, BF16, F32, F64, CF32, CF64) and each
-dense linear-algebra operation (GEMM, `lu!`, `qr!`, `svd!`, `A \ b`, `cholesky`, batched LU), does
-the backend array support it? Plus two one-off checks: a KernelAbstractions kernel doing `BFloat16` arithmetic, and
+dense linear-algebra operation (GEMM, `lu!`, `qr!`, `svd!`, `A \ b`, `cholesky`, `eigen`, batched
+LU), does the backend array support it? Plus two one-off checks: a KernelAbstractions kernel doing `BFloat16` arithmetic, and
 `DifferentiationInterface`'s `jacobian!` with `AutoForwardDiff()` on the backend array and on a
 `JLArray`.
 
@@ -44,7 +44,10 @@ Each cell is *pass*, *wrong* (with the relative-error and tolerance printed), *u
 `cpu` and `metal`, which do not have it), *not measured* (batched LU on `cuda` and `rocm`, which
 have no check yet), or the first line of the thrown error, tagged with the step that threw it
 (`to device`, `compute` or `read back`). A `cholesky` cell whose factor element type differs from
-the input's names the factor type. `lu!`, `cholesky` and `A \ b` are skipped for `Float16` on
+the input's names the factor type. `eigen` runs on `Hermitian(A * A' + n I)`, built on the host in
+the element type and moved to the device; it is judged by the reconstruction `V * Diagonal(λ) * V'`,
+flags eigenvectors that are not unitary to the same tolerance, and names the eigenvector type when
+it differs from the input's. `lu!`, `cholesky` and `A \ b` are skipped for `Float16` on
 `metal`: they crash the Julia process rather than raise a catchable exception, so the script does
 not attempt them. The last line records the versions of the packages that decide each cell.
 
