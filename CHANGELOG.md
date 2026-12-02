@@ -62,6 +62,20 @@ so that a compat-only bump can be told apart from an interface change.
   `5.15e-8` with 49. A step under `Static`, `DogLeg` or `Steihaug` still records the residual of
   `J + μ I` (K184, K185 in `KNOWN_ISSUES.md`).
 
+### Changed
+
+- **The inner Newton iteration of `BlockEliminated` with `linear_inner = false` differentiates in
+  the inner unknowns `Y` alone, for a `NonlinearProblem` without `J` on an `SVector` iterate (R1)
+  or a host array with an `AutoForwardDiff` Jacobian (R3).** Its steps, the rank check of a first
+  call that starts below the inner tolerance, and its residual correction formed the Jacobian in
+  all unknowns and read the block `J[E_y, Y]`; they now take one forward-mode pass of `|Y|`
+  partials on R1, and `⌈|Y|/N⌉` passes of the Jacobian's chunk size `N` on R3, in the tag and the
+  dual buffers of the Jacobian. No keyword is added. The Schur complement, the outer Jacobian, the
+  R1 predictor, a problem with its own `J`, a `StationarityProblem`, a device array, another AD
+  back end and `linear_inner = true` form the whole Jacobian as before. The inner block agrees
+  with that of the whole Jacobian within `8 eps`, and the zero-allocation, inference and JET pins
+  of `test/nonlinear/eliminate.jl` hold.
+
 
 ## [0.1.1] — 2026-12-01
 

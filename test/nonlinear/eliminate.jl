@@ -1,4 +1,6 @@
+using ADTypes: AutoFiniteDiff
 using Adapt: Adapt
+using FiniteDiff: FiniteDiff
 using ForwardDiff: ForwardDiff
 using GPUArraysCore: allowscalar
 using JET: JET
@@ -1602,6 +1604,245 @@ end
                 a -> solve!(solver_vp_r3, copyto!(a, x0_ls_r3), :exact), x_in_ls) == 0
         end
     end
+end
+
+# ─── The inner Jacobian: AD passes per elimination ─────────────────────────────────────────────
+
+# A recorder of the residual evaluations on a dual iterate. A Z-seeded pass carries a nonzero
+# partial on some outer entry (it is part of a Jacobian in all unknowns); a Y-only pass carries
+# partials on inner entries alone. Plain-valued calls are not counted. `J_CALLS` counts the calls of
+# a problem's own Jacobian.
+const PASS_Y = Ref([1, 2])
+const PASS_Z = Ref([3, 4])
+const Z_SEEDED = Ref(0)
+const Y_ONLY = Ref(0)
+const J_CALLS = Ref(0)
+
+function reset_passes!(Y = [1, 2], Z = [3, 4])
+    PASS_Y[] = Y
+    PASS_Z[] = Z
+    Z_SEEDED[] = 0
+    Y_ONLY[] = 0
+    J_CALLS[] = 0
+    return nothing
+end
+
+seeded(d::ForwardDiff.Dual) = any(!iszero, ForwardDiff.partials(d))
+seeded(d::Complex{<:ForwardDiff.Dual}) = seeded(real(d)) || seeded(imag(d))
+
+function record_pass!(x)
+    eltype(x) <: Union{ForwardDiff.Dual, Complex{<:ForwardDiff.Dual}} || return nothing
+    xh = x isa JLArray ? Array(x) : x
+    if any(i -> seeded(xh[i]), PASS_Z[])
+        Z_SEEDED[] += 1
+    elseif any(i -> seeded(xh[i]), PASS_Y[])
+        Y_ONLY[] += 1
+    end
+    return nothing
+end
+
+f_elim_rec(x, p) = (record_pass!(x); f_elim(x, p))
+f_elim_rec!(F, x, p) = (record_pass!(x); f_elim!(F, x, p))
+j_elim_counting(x, p) = (J_CALLS[] += 1; j_elim(x, p))
+function j_elim_counting!(J, x, p)
+    J_CALLS[] += 1
+    J .= j_elim(SVector{4}(x), p)
+    return J
+end
+
+# A residual whose block of rows `E_y = (3, 2)` and columns `Y = (4, 1)` is the non-symmetric
+# `[0 1; sin(x₄) 1/2]`, so that seeding by `1:|Y|`, reading rows `Y` or transposing the block each
+# give another matrix.
+function f_perm(x, p)
+    T = eltype(x)
+    return SVector{4, T}(
+        x[1]^2 + x[2] + x[3] * x[4],
+        -cos(x[4]) + x[1] / 2 + x[2]^2 + x[3],
+        x[1] + x[2] * x[3] + x[3]^2,
+        x[4] + x[2]^3 - x[3]
+    )
+end
+function f_perm!(F, x, p)
+    F .= f_perm(SVector{4}(x), p)
+    return F
+end
+j_perm_yy(x) = [0 1; sin(x[4]) 1/2]
+
+# A residual typed for `Float64` alone: a dual iterate is a `MethodError`.
+f_elim_f64!(F::Vector{Float64}, x::Vector{Float64}, p) = f_elim!(F, x, p)
+
+function r1_elimination(elim, x, p)
+    GS._eliminate_r1(
+        elim, nothing, x[SVector(1, 2)], x[SVector(3, 4)], p, real(eltype(x))(NaN),
+        SVector(1, 2), SVector(3, 4), SVector(1, 2), SVector(3, 4))
+end
+
+function r3_prep(elim, x, p; backend = AutoForwardDiff())
+    prepare_ad(
+        backend, elim, similar(x, length(elim.outer)), x, p)
+end
+
+@testset "The inner iteration differentiates in Y alone, $T" for T in REAL_ELTYPES
+    x0 = SVector{4, T}(0.2, 0.4, 0.5, 0.6)
+    # the inner residual falls 1.5 → 9e-2 → 4e-4 → below 1e-6: a cap of 1e-3 stops the iteration
+    # after two steps, above the floor 10 eps max(1, ‖F_y⁰‖) of Float32 and Float64 alike
+    opt_c = Options(; f_abstol = 1e-3, f_reltol = 0)
+    prob_rec = NonlinearProblem(f_elim_rec)
+    prob_rec! = NonlinearProblem(f_elim_rec!)
+
+    @testset "R1" begin
+        elim = BlockEliminated(prob_rec, (1, 2); outer = (3, 4), linear_inner = false)
+        reset_passes!()
+        residual!!(nothing, elim, x0, 0.2)
+        @test Z_SEEDED[] == 0
+        @test Y_ONLY[] >= 2
+
+        # the loop stops above the floor, so the residual correction runs
+        elim_c = BlockEliminated(prob_rec, (1, 2); outer = (3, 4), inner_options = opt_c)
+        reset_passes!()
+        _, _, x_c, _, iters = r1_elimination(elim_c, x0, 0.2)
+        @test Z_SEEDED[] == 0
+        @test iters >= 1
+        @test Y_ONLY[] == iters + 1
+
+        # a start at y*(z) takes the first-call rank check
+        reset_passes!()
+        residual!!(nothing, elim_c, x_c, 0.2)
+        @test Z_SEEDED[] == 0
+        @test Y_ONLY[] >= 1
+
+        # the Schur Jacobian forms the whole Jacobian once, and no inner pass beside the
+        # elimination's own
+        reset_passes!()
+        residual!!(nothing, elim, x0, 0.2)
+        y_only_elim = Y_ONLY[]
+        reset_passes!()
+        jacobian!!(nothing, AutoForwardDiff(), elim, x0, 0.2)
+        @test Z_SEEDED[] == 1
+        @test Y_ONLY[] == y_only_elim
+    end
+
+    @testset "R3 on a host array" begin
+        elim = BlockEliminated(prob_rec!, [1, 2]; outer = [3, 4], linear_inner = false)
+        x = Vector(x0)
+        ws = r3_prep(elim, x, 0.2)
+        reset_passes!()
+        residual!!(similar(x, 2), ws, elim, x, 0.2)
+        @test Z_SEEDED[] == 0
+        @test Y_ONLY[] >= 2
+
+        elim_c = BlockEliminated(prob_rec!, [1, 2]; outer = [3, 4], inner_options = opt_c)
+        ws_c = r3_prep(elim_c, x, 0.2)
+        reset_passes!()
+        residual!!(similar(x, 2), ws_c, elim_c, x, 0.2)
+        @test Z_SEEDED[] == 0
+        @test ws_c.last_inner_iters >= 1
+        @test Y_ONLY[] == ws_c.last_inner_iters + 1
+
+        x_c = copy(ws_c.x_buf)
+        ws_s = r3_prep(elim_c, x_c, 0.2)
+        reset_passes!()
+        residual!!(similar(x, 2), ws_s, elim_c, x_c, 0.2)
+        @test ws_s.last_inner_iters == 0
+        @test Z_SEEDED[] == 0
+        @test Y_ONLY[] >= 1
+
+        ws_r = r3_prep(elim, x, 0.2)
+        reset_passes!()
+        residual!!(similar(x, 2), ws_r, elim, x, 0.2)
+        y_only_elim = Y_ONLY[]
+        ws_j = r3_prep(elim, x, 0.2)
+        reset_passes!()
+        jacobian!!(similar(x, 2, 2), ws_j, elim, x, 0.2)
+        @test Z_SEEDED[] == 1
+        @test Y_ONLY[] == y_only_elim
+    end
+
+    @testset "a problem with J keeps calling J" begin
+        elim = BlockEliminated(NonlinearProblem(f_elim_rec, j_elim_counting), (1, 2);
+            outer = (3, 4))
+        reset_passes!()
+        residual!!(nothing, elim, x0, 0.2)
+        @test J_CALLS[] >= 1
+        @test Y_ONLY[] == 0
+        @test Z_SEEDED[] == 0
+
+        elim3 = BlockEliminated(NonlinearProblem(f_elim_rec!, j_elim_counting!), [1, 2];
+            outer = [3, 4])
+        x = Vector(x0)
+        ws = r3_prep(elim3, x, 0.2)
+        reset_passes!()
+        residual!!(similar(x, 2), ws, elim3, x, 0.2)
+        @test J_CALLS[] >= 1
+        @test Y_ONLY[] == 0
+        @test Z_SEEDED[] == 0
+    end
+
+    @testset "linear_inner = true keeps the whole Jacobian" begin
+        elim = BlockEliminated(prob_rec, (1, 2); outer = (3, 4), linear_inner = true)
+        reset_passes!()
+        residual!!(nothing, elim, x0, 0.0)
+        @test Z_SEEDED[] >= 1
+
+        elim3 = BlockEliminated(prob_rec!, [1, 2]; outer = [3, 4], linear_inner = true)
+        x = Vector(x0)
+        ws = r3_prep(elim3, x, 0.0)
+        reset_passes!()
+        residual!!(similar(x, 2), ws, elim3, x, 0.0)
+        @test Z_SEEDED[] >= 1
+    end
+end
+
+@testset "The device route keeps the whole Jacobian" begin
+    elim = BlockEliminated(NonlinearProblem(f_elim_rec!), [1, 2]; outer = [3, 4])
+    x = JLArray([0.2, 0.4, 0.5, 0.6])
+    ws = r3_prep(elim, x, 0.2)
+    reset_passes!()
+    residual!!(similar(x, 2), ws, elim, x, 0.2)
+    @test Z_SEEDED[] >= 1
+end
+
+@testset "Another AD back end keeps its own Jacobian" begin
+    elim = BlockEliminated(NonlinearProblem(f_elim_f64!), [1, 2]; outer = [3, 4])
+    _, status = solve(elim, [0.2, 0.4, 0.5, 0.6], Newton(; jacobian = AutoFiniteDiff()), 0.2)
+    @test status.code == SUCCESS
+end
+
+@testset "The inner Jacobian is J[E_y, Y], $T" for T in ELTYPES
+    x = SVector{4, T}(0.3, -0.7, 1.1, 0.9)
+    tol = 8 * eps(real(T))
+    J_ref = T.(j_perm_yy(x))
+    Y = SVector(4, 1)
+    E_y = SVector(3, 2)
+
+    J1 = GS._inner_jac_yy_r1(
+        AutoForwardDiff(), NonlinearProblem(f_perm), x, nothing, Y, E_y)
+    @test eltype(J1) === T
+    @test norm(J1 - J_ref) <= tol * norm(J_ref)
+
+    elim = BlockEliminated(NonlinearProblem(f_perm!), [4, 1]; outer = [2, 3],
+        inner_eqs = [3, 2], outer_eqs = [1, 4])
+    for N in (1, 2)
+        ws = r3_prep(elim, Vector(x), nothing; backend = AutoForwardDiff(; chunksize = N))
+        copyto!(ws.x_buf, Vector(x))
+        J3 = GS._inner_jac_yy_r3!(ws, elim.prob, nothing)
+        @test J3 === ws.J_yy
+        @test eltype(J3) === T
+        @test norm(J3 - J_ref) <= tol * norm(J_ref)
+    end
+end
+
+@testset "A partial last chunk of the inner Jacobian, $T" for T in REAL_ELTYPES
+    x = T[0.2, 0.4, 0.5, 0.6]
+    elim = BlockEliminated(NonlinearProblem(f_elim_rec!), [1, 2, 3]; outer = [4])
+    ws = r3_prep(elim, x, 0.2; backend = AutoForwardDiff(; chunksize = 2))
+    copyto!(ws.x_buf, x)
+    reset_passes!([1, 2, 3], [4])
+    J3 = GS._inner_jac_yy_r3!(ws, elim.prob, 0.2)
+    @test Z_SEEDED[] == 0
+    @test Y_ONLY[] == cld(3, 2)
+    J_ref = j_elim(SVector{4}(x), 0.2)[1:3, 1:3]
+    @test norm(J3 - J_ref) <= 8 * eps(T) * norm(J_ref)
 end
 
 # ─── Reduced-space elimination: an R2 batch inside the outer residual ───────────────────────────
