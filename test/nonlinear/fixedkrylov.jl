@@ -286,12 +286,13 @@ end
 # ─── The step kind of a short or regularized step ────────────────────────────
 
 # `F(x) = A x - b` with `A = [1e-3 1; -1 1e-3]` and `b = (1, 0)`, and one inner iteration, whose
-# relative linear residual is near 1, above the forcing term `0.5`: the line search measures the
-# slope of the step, and the solve runs to the iteration cap with a lower `‖F‖` than the bound
-# `InexactStep(η)` leaves, which stalls `DQGMRES` at `‖F‖ = 1` after 2 iterations and leaves
-# `BiCGStab` at `‖F‖ ≈ 0.99985` after 100. The measured slope gives `1 - 5e-5` and `0.9998`; each
+# relative linear residual is far above the forcing term `0.5`: `1 - 5e-7` for `DQGMRES`, whose
+# step takes `InexactStep` of that ratio, and about `1000` for `BiCGStab`, whose step bounds no
+# decrease and measures its slope. The solve runs to the iteration cap with a lower `‖F‖` than the
+# bound `InexactStep(η)` leaves, which stalls `DQGMRES` at `‖F‖ = 1` after 2 iterations and leaves
+# `BiCGStab` at `‖F‖ ≈ 0.99985` after 100. The step kinds give `1 - 5e-5` and `0.9998`; each
 # bound lies halfway between.
-@testset "A step short of the forcing term measures its slope, $M, $T" for M in FIXED_METHODS,
+@testset "A step far short of the forcing term takes the decrease it gives, $M, $T" for M in FIXED_METHODS,
     T in REAL_ELTYPES
 
     A = T[1e-3 1; -1 1e-3]
@@ -336,6 +337,31 @@ end
     @test st_s.code == st_b.code == SUCCESS
     @test st_b.iterations == st_s.iterations > 1
     @test st_b.jvp_calls == st_s.jvp_calls
+end
+
+# `F(x) = A x - b` with the 4 × 4 matrix of the affine system of `test/nonlinear/krylov.jl`, and an
+# inner solve of one BiCGStab or two DQGMRES iterations that stops short of the forcing term `1e-6`
+# at every step: the step kind is `InexactStep` of the attained ratio, which lies between `η` and
+# 1. On an affine residual the full step leaves the residual norm `ratio ‖F‖`, below the bound
+# `[1 - c₁ (1 - ratio)] ‖F‖` of the inexact test, so `Backtracking` accepts it and takes the
+# products of `Static`, two per inner solve.
+@testset "A step short of the forcing term takes no product for its slope, $M, $T" for M in FIXED_METHODS,
+    T in REAL_ELTYPES
+
+    A = T[4.0 1.0 0.5 0.2
+          0.3 3.0 0.8 0.1
+          0.2 0.4 2.5 0.6
+          0.1 0.2 0.3 2.0]
+    b = T[1.0, -2.0, 1.5, -0.5]
+    prob = NonlinearProblem((r, x, q) -> (mul!(r, A, x); r .-= b; r))
+    lin = M(; maxiter = M === BiCGStab ? 1 : 2, forcing = FixedForcing(1e-6))
+    _, st_s = solve(prob, zeros(T, 4), Newton(; linsolve = lin))
+    _, st_b = solve(prob, zeros(T, 4), Newton(; linsolve = lin, globalization = Backtracking()))
+    @test st_s.code == st_b.code == SUCCESS
+    @test st_b.iterations == st_s.iterations > 1
+    # every inner solve ends at its cap short of `η`
+    @test st_b.step_failures == st_b.iterations
+    @test st_b.jvp_calls == st_s.jvp_calls == 2 * st_s.iterations
 end
 
 # ─── The four guards of BiCGStab ────────────────────────────────────────────

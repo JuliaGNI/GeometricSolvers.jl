@@ -110,7 +110,8 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
   factorisation when `μ > 0`. A step with `μ > 0` evaluates its slope with one product of ``J``
   under every line search but [`Static`](@ref): a factorising step has the step kind
   [`MeasuredSlope`](@ref), and a matrix-free step evaluates the slope itself and passes the
-  number; with `μ = 0` it has `MeasuredSlope` where its inner solve misses the forcing term. A
+  number; with `μ = 0` it has `MeasuredSlope` where its inner solve attains the ratio
+  ``\\|F + J d\\| / \\|F\\| ≥ 1``, and else the step kind [`InexactStep`](@ref) of that ratio. A
   [`LeastSquaresProblem`](@ref) with more residuals than unknowns takes none, and `μ > 0` raises
   an `ArgumentError` where the state is built.
 - `reuse::K`: `nothing` (`K = Nothing`, factorise at every step) or `Int32(k)` (`K = Int32`,
@@ -2273,11 +2274,12 @@ end
 # A `Newton` whose linear method is a `GMRES` forms no Jacobian: the step solves `J d = -F` with a
 # Jacobian–vector product, to the relative tolerance of the forcing term, and globalizes the
 # direction under the step kind `InexactStep(η_ach)` of Eisenstat and Walker (1996, p. 24) where
-# the inner solve meets the forcing term on `J`, else `MeasuredSlope()` or its measured slope. The
-# linear-solver workspace of the state is its `GMRESWorkspace`, and it is `nothing` for every
-# factorising method. The hooks route to these bodies on that workspace and not on the type of the
-# linear method: a method on `Newton{<:GMRES}` is ambiguous with the ones on a `DogLeg` or a
-# `LevenbergMarquardt` globalization, which constrain another argument of the same signature.
+# the inner solve on `J` attains the ratio `η_ach = ‖F + J d‖ / ‖F‖ < 1`, met the forcing term or
+# not, else `MeasuredSlope()` or its measured slope. The linear-solver workspace of the state is
+# its `GMRESWorkspace`, and it is `nothing` for every factorising method. The hooks route to these
+# bodies on that workspace and not on the type of the linear method: a method on `Newton{<:GMRES}`
+# is ambiguous with the ones on a `DogLeg` or a `LevenbergMarquardt` globalization, which
+# constrain another argument of the same signature.
 
 @inline gmres_workspace(state::NewtonState) = state.ws
 
@@ -2407,15 +2409,17 @@ end
 
 # The step kind that a line search gets for a matrix-free direction whose inner solve reached the
 # linear residual `resnorm` from `‖F_k‖ = fnorm` with the forcing term `η` and the shift `μ`:
-# `InexactStep(resnorm / fnorm)` where the solve met `η` on `J` itself, and `MeasuredSlope()` where
-# it stopped short of `η` or solved `(J + μ I) d = -F` with `μ > 0`. Neither of the two bounds the
-# linear residual `‖F + J d‖` by `η ‖F‖`, so `φ′(0)` is evaluated instead, at one product of `J`:
-# by the line search, or by `globalize_krylov!!` where the shift is `μ > 0`. A zero `‖F_k‖` takes
-# `InexactStep(0)`, with or without a shift.
+# `InexactStep(resnorm / fnorm)` where the solve ran on `J` itself and the ratio is below 1, met
+# `η` or not, because `‖F + J d‖ ≤ r ‖F‖` alone gives `φ′(0) ≤ -2(1 - r) φ(0)` for every `r < 1`.
+# A ratio of 1 or more bounds no decrease, and a solve of `(J + μ I) d = -F` with `μ > 0` bounds
+# the residual of `J + μ I`, not of `J`: both take `MeasuredSlope()`, and `φ′(0)` is evaluated
+# instead, at one product of `J`, by the line search, or by `globalize_krylov!!` where the shift
+# is `μ > 0`. The rule does not read `η`. A zero `‖F_k‖` takes `InexactStep(0)`, with or without a
+# shift.
 @inline function krylov_stepkind(μ, resnorm, fnorm::R, η::R) where {R}
     iszero(fnorm) && return InexactStep(zero(R))
     ratio = R(resnorm) / fnorm
-    return iszero(μ) && ratio <= η ? InexactStep(ratio) : MeasuredSlope()
+    return iszero(μ) && ratio < 1 ? InexactStep(ratio) : MeasuredSlope()
 end
 
 # The globalization of a matrix-free direction `d` from `‖F_k‖ = fnorm`. It returns the result of

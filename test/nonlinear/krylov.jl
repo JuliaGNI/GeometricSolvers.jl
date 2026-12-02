@@ -794,12 +794,12 @@ end
 # ─── The step kind of a short or regularized step ────────────────────────────
 
 # `F(x) = A x - b` with `A = [1e-3 1; -1 1e-3]` and `b = (1, 0)`: one GMRES iteration from `x = 0`
-# leaves the relative linear residual `≈ 1`, far above the forcing term `0.5`. With
-# `InexactStep(min(ratio, η))` the search asks for more decrease than the direction gives and the
-# solve stalls at `‖F‖ = 1` after 2 iterations. The measured slope accepts the small decrease the
-# direction gives: the solve runs to the iteration cap at `‖F‖ ≈ 1 - 5e-5`; the bound
-# `1 - 2.5e-5` lies halfway between the two.
-@testset "A step short of the forcing term measures its slope, $T" for T in REAL_ELTYPES
+# leaves the relative linear residual `ratio ≈ 1 - 5e-7`, far above the forcing term `0.5`. The
+# step kind `InexactStep(ratio)` asks for the small decrease the direction gives, and the solve
+# runs to the iteration cap at `‖F‖ ≈ 1 - 5e-5`. A bound of `InexactStep(η)` asks for more
+# decrease than the direction gives and stalls the solve at `‖F‖ = 1` after 2 iterations; the
+# bound `1 - 2.5e-5` lies halfway between the two.
+@testset "A step far short of the forcing term takes the decrease it gives, $T" for T in REAL_ELTYPES
     A = T[1e-3 1; -1 1e-3]
     b = T[1, 0]
     prob = NonlinearProblem((r, x, q) -> (mul!(r, A, x); r .-= b; r))
@@ -842,18 +842,45 @@ end
     @test isapprox(st_jl.fnorm, ref.fnorm; rtol = 1e-6)
 end
 
-# The rule at its edges: a ratio equal to the forcing term meets it, a zero residual norm takes
-# `InexactStep(0)` with or without a shift, and a shift or a ratio above `η` takes the slope.
+# The rule at its edges: with `μ = 0` every ratio below 1 takes `InexactStep` of the ratio, below,
+# at and above the forcing term alike, and a ratio of 1 or more, which bounds no decrease, takes
+# the slope. A shift takes the slope at every ratio, and a zero residual norm takes
+# `InexactStep(0)` with or without a shift.
 @testset "The step kind of a matrix-free step at its edges, $T" for T in REAL_ELTYPES
     stepkind = GeometricSolvers.krylov_stepkind
     η = T(0.5)
     @test stepkind(0, T(0.25), one(T), η) === InexactStep(T(0.25))
     @test stepkind(0, η, one(T), η) === InexactStep(η)
-    @test stepkind(0, nextfloat(η), one(T), η) === GeometricSolvers.MeasuredSlope()
+    @test stepkind(0, nextfloat(η), one(T), η) === InexactStep(nextfloat(η))
+    @test stepkind(0, T(0.75), one(T), η) === InexactStep(T(0.75))
+    @test stepkind(0, prevfloat(one(T)), one(T), η) === InexactStep(prevfloat(one(T)))
+    @test stepkind(0, one(T), one(T), η) === GeometricSolvers.MeasuredSlope()
+    @test stepkind(0, nextfloat(one(T)), one(T), η) === GeometricSolvers.MeasuredSlope()
+    @test stepkind(0, T(3), T(2), η) === GeometricSolvers.MeasuredSlope()
     @test stepkind(T(10), T(0.25), one(T), η) === GeometricSolvers.MeasuredSlope()
+    @test stepkind(T(10), T(0.75), one(T), η) === GeometricSolvers.MeasuredSlope()
     @test stepkind(T(10), zero(T), one(T), η) === GeometricSolvers.MeasuredSlope()
     @test stepkind(0, zero(T), zero(T), η) === InexactStep(zero(T))
     @test stepkind(T(10), zero(T), zero(T), η) === InexactStep(zero(T))
+end
+
+# `F(x) = A x - b` on the affine system of Check 4, whose two-iteration inner solve stops short of
+# the forcing term `1e-6` at every step: the step kind is `InexactStep` of the attained ratio,
+# which lies between `η` and 1. On an affine residual the full step leaves the residual norm
+# `ratio ‖F‖`, below the bound `[1 - c₁ (1 - ratio)] ‖F‖` of the inexact test, so `Backtracking`
+# accepts it and takes the products of `Static`, those of its inner solves.
+@testset "A step short of the forcing term takes no product for its slope, $T" for T in REAL_ELTYPES
+    A = T.(R5_A4)
+    b = T.(R5_B4)
+    prob = NonlinearProblem((r, x, q) -> (mul!(r, A, x); r .-= b; r))
+    lin = GMRES(; maxiter = 2, forcing = FixedForcing(1e-6))
+    _, st_s = solve(prob, zeros(T, 4), Newton(; linsolve = lin))
+    _, st_b = solve(prob, zeros(T, 4), Newton(; linsolve = lin, globalization = Backtracking()))
+    @test st_s.code == st_b.code == SUCCESS
+    @test st_b.iterations == st_s.iterations > 1
+    # every inner solve ends at its cap short of `η`
+    @test st_b.step_failures == st_b.iterations
+    @test st_b.jvp_calls == st_s.jvp_calls == 2 * st_s.iterations
 end
 
 # A step that meets the forcing term with `μ = 0` keeps the step kind of its attained ratio, which
