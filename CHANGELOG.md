@@ -21,6 +21,22 @@ so that a compat-only bump can be told apart from an interface change.
   the `ArgumentError` of its `Symbol`. A `Symbol` or a `Bool` known only at run time still gives
   an abstract result type, as the docstrings say.
 
+### Measurement scripts
+
+- **`scripts/spikes/capabilities/run.jl` gains an `eigen` column, named in its README.**
+  - **Cell:** `eigen(Hermitian(spd(A)))` runs on the backend's own array for each element type,
+    where `spd(A) = A*A' + n I` is built in `T` on the host. The cell passes when the
+    reconstruction `V * Diagonal(λ) * V'` matches the `T`-rounded input in `ComplexF64` within the
+    script's `rtol`.
+  - **Flags:** the cell appends ` [V not unitary]` when `V'V` differs from `I` by more than `rtol`,
+    and ` [vectors eltype Float32]` for `BFloat16`, which LinearAlgebra solves in `Float32`
+    (`Float16` gets `Float16` back).
+  - **Measured:** on the CPU every element type passes. On Metal (Metal.jl 1.12.1) `Float16`,
+    `BFloat16`, `Float32` and `ComplexF32` pass, and `Float64` and `ComplexF64` are unsupported
+    and have no run. The Metal relerr values equal the CPU ones in every printed digit, so a Metal
+    *pass* says that `eigen` returns a correct result on an `MtlArray`, not that a Metal kernel
+    computed it.
+
 ### Bug Fixes
 
 - **`LevenbergMarquardt(R; …)` infers a concrete type when one or more of its real keywords
