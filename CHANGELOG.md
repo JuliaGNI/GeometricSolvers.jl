@@ -62,6 +62,21 @@ so that a compat-only bump can be told apart from an interface change.
   `5.15e-8` with 49. A step under `Static`, `DogLeg` or `Steihaug` still records the residual of
   `J + μ I` (K184, K185 in `KNOWN_ISSUES.md`).
 
+### Measurement scripts
+
+- **`scripts/spikes/capabilities/run.jl` gains an `eigen` column, named in its README.**
+  - **Cell:** `eigen(Hermitian(spd(A)))` runs on the backend's own array for each element type,
+    where `spd(A) = A*A' + n I` is built in `T` on the host. The cell passes when the
+    reconstruction `V * Diagonal(λ) * V'` matches the `T`-rounded input in `ComplexF64` within the
+    script's `rtol`.
+  - **Flags:** the cell appends ` [V not unitary]` when `V'V` differs from `I` by more than `rtol`,
+    and ` [vectors eltype Float32]` for `BFloat16`, which LinearAlgebra solves in `Float32`
+    (`Float16` gets `Float16` back).
+  - **Measured:** on the CPU every element type passes. On Metal (Metal.jl 1.12.1) `Float16`,
+    `BFloat16`, `Float32` and `ComplexF32` pass, `Float64` and `ComplexF64` are unsupported and
+    have no run, and a `Float32` input returns vectors of type
+    `MtlMatrix{Float32, Metal.SharedStorage}`.
+
 
 ## [0.1.1] — 2026-12-01
 
