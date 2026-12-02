@@ -2,9 +2,9 @@
 
 `run.jl` is a capability census: for each element type (F16, BF16, F32, F64, CF32, CF64) and each
 dense linear-algebra operation (GEMM, `lu!`, `qr!`, `svd!`, `A \ b`, `cholesky`, `eigen`, batched
-LU), does the backend array support it? Plus two one-off checks: a KernelAbstractions kernel doing `BFloat16` arithmetic, and
-`DifferentiationInterface`'s `jacobian!` with `AutoForwardDiff()` on the backend array and on a
-`JLArray`.
+LU), does the backend array support it? Plus two one-off checks: a KernelAbstractions kernel
+doing `BFloat16` arithmetic, and `DifferentiationInterface`'s `jacobian!` with `AutoForwardDiff()`
+on the backend array and on a `JLArray`.
 
 ## Run it
 
