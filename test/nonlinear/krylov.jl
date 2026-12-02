@@ -842,24 +842,32 @@ end
     @test isapprox(st_jl.fnorm, ref.fnorm; rtol = 1e-6)
 end
 
-# The rule at its edges: with `μ = 0` every ratio below 1 takes `InexactStep` of the ratio, below,
-# at and above the forcing term alike, and a ratio of 1 or more, which bounds no decrease, takes
-# the slope. A shift takes the slope at every ratio, and a zero residual norm takes
-# `InexactStep(0)` with or without a shift.
-@testset "The step kind of a matrix-free step at its edges, $T" for T in REAL_ELTYPES
-    stepkind = GeometricSolvers.krylov_stepkind
+# The rule at its edges. With `μ = 0`, a `GMRES`, `DQGMRES` or `MINRESQLP` step takes
+# `InexactStep` of every ratio below 1, below, at and above the forcing term alike, and a ratio of
+# 1 or more, which bounds no decrease, takes the slope. A `BiCGStab` step takes `InexactStep` of a
+# ratio at or below the forcing term only, and the slope above it. A shift takes the slope at
+# every ratio, and a zero residual norm takes `InexactStep(0)` with or without a shift.
+@testset "The step kind of a matrix-free step at its edges, $M, $T" for M in (
+        GMRES, DQGMRES, MINRESQLP, BiCGStab),
+    T in REAL_ELTYPES
+
+    stepkind(μ, resnorm, fnorm, η) = GeometricSolvers.krylov_stepkind(
+        M(), μ, resnorm, fnorm, η)
+    slope = GeometricSolvers.MeasuredSlope()
     η = T(0.5)
+    # the kind of a ratio in `(η, 1)` with `μ = 0`
+    short(r) = M === BiCGStab ? slope : InexactStep(r)
     @test stepkind(0, T(0.25), one(T), η) === InexactStep(T(0.25))
     @test stepkind(0, η, one(T), η) === InexactStep(η)
-    @test stepkind(0, nextfloat(η), one(T), η) === InexactStep(nextfloat(η))
-    @test stepkind(0, T(0.75), one(T), η) === InexactStep(T(0.75))
-    @test stepkind(0, prevfloat(one(T)), one(T), η) === InexactStep(prevfloat(one(T)))
-    @test stepkind(0, one(T), one(T), η) === GeometricSolvers.MeasuredSlope()
-    @test stepkind(0, nextfloat(one(T)), one(T), η) === GeometricSolvers.MeasuredSlope()
-    @test stepkind(0, T(3), T(2), η) === GeometricSolvers.MeasuredSlope()
-    @test stepkind(T(10), T(0.25), one(T), η) === GeometricSolvers.MeasuredSlope()
-    @test stepkind(T(10), T(0.75), one(T), η) === GeometricSolvers.MeasuredSlope()
-    @test stepkind(T(10), zero(T), one(T), η) === GeometricSolvers.MeasuredSlope()
+    @test stepkind(0, nextfloat(η), one(T), η) === short(nextfloat(η))
+    @test stepkind(0, T(0.75), one(T), η) === short(T(0.75))
+    @test stepkind(0, prevfloat(one(T)), one(T), η) === short(prevfloat(one(T)))
+    @test stepkind(0, one(T), one(T), η) === slope
+    @test stepkind(0, nextfloat(one(T)), one(T), η) === slope
+    @test stepkind(0, T(3), T(2), η) === slope
+    @test stepkind(T(10), T(0.25), one(T), η) === slope
+    @test stepkind(T(10), T(0.75), one(T), η) === slope
+    @test stepkind(T(10), zero(T), one(T), η) === slope
     @test stepkind(0, zero(T), zero(T), η) === InexactStep(zero(T))
     @test stepkind(T(10), zero(T), zero(T), η) === InexactStep(zero(T))
 end

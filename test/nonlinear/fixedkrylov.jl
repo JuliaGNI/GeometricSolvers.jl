@@ -341,11 +341,13 @@ end
 
 # `F(x) = A x - b` with the 4 × 4 matrix of the affine system of `test/nonlinear/krylov.jl`, and an
 # inner solve of one BiCGStab or two DQGMRES iterations that stops short of the forcing term `1e-6`
-# at every step: the step kind is `InexactStep` of the attained ratio, which lies between `η` and
-# 1. On an affine residual the full step leaves the residual norm `ratio ‖F‖`, below the bound
-# `[1 - c₁ (1 - ratio)] ‖F‖` of the inexact test, so `Backtracking` accepts it and takes the
-# products of `Static`, two per inner solve.
-@testset "A step short of the forcing term takes no product for its slope, $M, $T" for M in FIXED_METHODS,
+# at every step, at a ratio between `η` and 1, with two products per inner solve. A `DQGMRES` step
+# takes `InexactStep` of that ratio. On an affine residual the full step leaves the residual norm
+# `ratio ‖F‖`, below the bound `[1 - c₁ (1 - ratio)] ‖F‖` of the inexact test, so `Backtracking`
+# accepts it and takes the products of `Static`. A `BiCGStab` step, whose reported residual is
+# that of its recurrence, takes `MeasuredSlope()` above `η`, and `Backtracking` takes one product
+# more per step, for its slope.
+@testset "A step short of the forcing term takes the slope product of its method, $M, $T" for M in FIXED_METHODS,
     T in REAL_ELTYPES
 
     A = T[4.0 1.0 0.5 0.2
@@ -361,7 +363,8 @@ end
     @test st_b.iterations == st_s.iterations > 1
     # every inner solve ends at its cap short of `η`
     @test st_b.step_failures == st_b.iterations
-    @test st_b.jvp_calls == st_s.jvp_calls == 2 * st_s.iterations
+    @test st_s.jvp_calls == 2 * st_s.iterations
+    @test st_b.jvp_calls == (M === BiCGStab ? 3 : 2) * st_b.iterations
 end
 
 # ─── The four guards of BiCGStab ────────────────────────────────────────────
@@ -396,8 +399,8 @@ end
 
 # The same systems as the Newton problems `F(x) = A x - b` from zero: the step goes on with the
 # direction of the guard, as after a `GMRES` breakdown on a singular operator. On the `ω` system the
-# direction `α p̂ = e₁` leaves `‖b - A d‖ = ‖b‖`, a ratio `1` above the forcing term, so the line
-# search measures the slope of the direction; the solve then succeeds.
+# direction `α p̂ = e₁` leaves `‖b - A d‖ = ‖b‖`, a ratio of 1, which bounds no decrease, so the
+# line search measures the slope of the direction; the solve then succeeds.
 @testset "The Newton step goes on after the BiCGStab guard on $name, $T" for (name, (
         A0, b0)) in GUARD_SYSTEMS,
     T in REAL_ELTYPES

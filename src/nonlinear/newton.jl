@@ -110,8 +110,10 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
   factorisation when `μ > 0`. A step with `μ > 0` evaluates its slope with one product of ``J``
   under every line search but [`Static`](@ref): a factorising step has the step kind
   [`MeasuredSlope`](@ref), and a matrix-free step evaluates the slope itself and passes the
-  number; with `μ = 0` it has `MeasuredSlope` where its inner solve attains the ratio
-  ``\\|F + J d\\| / \\|F\\| ≥ 1``, and else the step kind [`InexactStep`](@ref) of that ratio. A
+  number. With `μ = 0` a matrix-free step has the step kind [`InexactStep`](@ref) of the ratio
+  of the linear residual that its inner solve reports to ``\\|F\\|``, where that ratio is below 1
+  on [`GMRES`](@ref), [`DQGMRES`](@ref) and [`MINRESQLP`](@ref), and at most the forcing term on
+  [`BiCGStab`](@ref), and else `MeasuredSlope`. A
   [`LeastSquaresProblem`](@ref) with more residuals than unknowns takes none, and `μ > 0` raises
   an `ArgumentError` where the state is built.
 - `reuse::K`: `nothing` (`K = Nothing`, factorise at every step) or `Int32(k)` (`K = Int32`,
@@ -2407,20 +2409,30 @@ end
     return ok, R(info.resnorm), η, failures, fnorm, refreshed
 end
 
-# The step kind that a line search gets for a matrix-free direction whose inner solve reached the
-# linear residual `resnorm` from `‖F_k‖ = fnorm` with the forcing term `η` and the shift `μ`:
-# `InexactStep(resnorm / fnorm)` where the solve ran on `J` itself and the ratio is below 1, met
-# `η` or not, because `‖F + J d‖ ≤ r ‖F‖` alone gives `φ′(0) ≤ -2(1 - r) φ(0)` for every `r < 1`.
-# A ratio of 1 or more bounds no decrease, and a solve of `(J + μ I) d = -F` with `μ > 0` bounds
-# the residual of `J + μ I`, not of `J`: both take `MeasuredSlope()`, and `φ′(0)` is evaluated
-# instead, at one product of `J`, by the line search, or by `globalize_krylov!!` where the shift
-# is `μ > 0`. The rule does not read `η`. A zero `‖F_k‖` takes `InexactStep(0)`, with or without a
-# shift.
-@inline function krylov_stepkind(μ, resnorm, fnorm::R, η::R) where {R}
+# The step kind that a line search gets for a matrix-free direction whose inner solve with the
+# linear method `g` reported the linear residual `resnorm` from `‖F_k‖ = fnorm` with the forcing
+# term `η` and the shift `μ`: `InexactStep(resnorm / fnorm)` where the solve ran on `J` itself and
+# the ratio bounds the decrease of the direction (`bounds_decrease`), and `MeasuredSlope()` else.
+# A solve of `(J + μ I) d = -F` with `μ > 0` bounds the residual of `J + μ I`, not of `J`, so it
+# takes `MeasuredSlope()` at every ratio. Under `MeasuredSlope()` `φ′(0)` is evaluated instead, at
+# one product of `J`, by the line search, or by `globalize_krylov!!` where the shift is `μ > 0`. A
+# zero `‖F_k‖` takes `InexactStep(0)`, with or without a shift.
+@inline function krylov_stepkind(g, μ, resnorm, fnorm::R, η::R) where {R}
     iszero(fnorm) && return InexactStep(zero(R))
     ratio = R(resnorm) / fnorm
-    return iszero(μ) && ratio < 1 ? InexactStep(ratio) : MeasuredSlope()
+    return iszero(μ) && bounds_decrease(g, ratio, η) ? InexactStep(ratio) : MeasuredSlope()
 end
+
+# Whether a step on the linear method `g` takes the bound `φ′(0) ≤ -2(1 - ratio) φ(0)` from the
+# ratio `ratio = resnorm / fnorm` that its inner solve reports. `GMRES`, `DQGMRES` and
+# `MINRESQLP` report a residual `‖F + J d‖` up to the round-off of the solve (a `GMRES` on a
+# reduced basis up to that of its basis, K188), and `‖F + J d‖ ≤ r ‖F‖` alone gives the bound
+# for every `r < 1`, met `η` or not; a ratio of 1 or more bounds no decrease. `BiCGStab` reports
+# the residual of its recurrence, which can lie far below `‖F + J d‖` near a breakdown, and its
+# step takes the bound only for a ratio that meets the forcing term `η`, where the solve reports
+# convergence; the gap can reach that ratio too (K188).
+@inline bounds_decrease(g, ratio, η) = ratio < 1
+@inline bounds_decrease(::BiCGStab, ratio, η) = ratio <= η
 
 # The globalization of a matrix-free direction `d` from `‖F_k‖ = fnorm`. It returns the result of
 # `globalize_merit!!`, whether the step measured `J d` itself, and then `ρ = ‖F + J d‖` and
@@ -2436,7 +2448,7 @@ end
     if iszero(m.regularization) || iszero(fnorm) || !measures_slope(m.globalization)
         x₊, F₊, _, info, merit = globalize_merit!!(
             state.g, m.globalization, prob, x, Fx, d, p, jvpprep,
-            krylov_stepkind(m.regularization, resnorm, fnorm, η), state.merit)
+            krylov_stepkind(m.linsolve, m.regularization, resnorm, fnorm, η), state.merit)
         return x₊, F₊, info, merit, false, R(NaN), R(NaN)
     end
     slope, ρ, c = unshifted_slope!(state.g, prob, x, d, p, jvpprep)
