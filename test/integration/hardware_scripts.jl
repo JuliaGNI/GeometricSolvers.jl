@@ -703,6 +703,35 @@ end
     @test isempty(read(log, String))
 end
 
+# a git hook in a linked worktree runs with an absolute `GIT_DIR`, which `git -C` follows, as it
+# follows `GIT_WORK_TREE` and `GIT_INDEX_FILE`, which `git commit` sets for its hooks; the
+# repository of the test is built with all three unset, so that under a hook its commit lands in
+# `repo` and not in the checkout that is pushed, and with no signing, which a global
+# `commit.gpgsign` would ask for
+@testset "script_commit reads its own directory under GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE" begin
+    repo = mktempdir()
+    write(joinpath(repo, "a.txt"), "a")
+    head = withenv("GIT_DIR" => nothing, "GIT_WORK_TREE" => nothing,
+        "GIT_INDEX_FILE" => nothing) do
+        run(`git -C $repo init --quiet`)
+        run(`git -C $repo add a.txt`)
+        run(`git -C $repo -c user.name=t -c user.email=t@example.org commit --quiet --no-gpg-sign -m one`)
+        readchomp(`git -C $repo rev-parse --short=7 HEAD`)
+    end
+    # `dir` is no checkout; as a work tree it lacks `a.txt`, so a read of it gives `-dirty`, as
+    # does a read through an index that lacks it
+    dir = mktempdir()
+    for env in (["GIT_DIR" => joinpath(repo, ".git")],
+        ["GIT_WORK_TREE" => dir],
+        ["GIT_DIR" => joinpath(repo, ".git"), "GIT_WORK_TREE" => dir],
+        ["GIT_INDEX_FILE" => joinpath(mktempdir(), "index")])
+        withenv(env...) do
+            @test KALULarge.script_commit(dir) == "unknown"
+            @test KALULarge.script_commit(repo) == head
+        end
+    end
+end
+
 @testset "the vendor counts of sync_cost.jl name the device" begin
     # each factorisation reads `matrix_exponent`'s maximum before it factorises
     @test SyncCost.phase_counts(:vendor, 64, "metal")[3] == (2, 2)
