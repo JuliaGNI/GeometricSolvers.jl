@@ -19,7 +19,8 @@ so `p` may be a placeholder such as `nothing` where the parameters of the solves
 or where they hold the solver itself. The one exception is an `AutoSparse` Jacobian back end that
 detects its sparsity pattern in the preparation: there the state holds for parameters of
 `typeof(p)` only, and a solve with others raises `ArgumentError` (see [`prepare_ad`](@ref)). The
-residual and the Jacobian are evaluated at `p` while the state is built, so they must accept it.
+residual can be evaluated at `p` while the state is built, by the AD preparation among others, so
+it must accept it.
 """
 function init_state end
 

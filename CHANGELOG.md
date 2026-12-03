@@ -28,8 +28,8 @@ so that a compat-only bump can be told apart from an interface change.
   - **The exception:** an `AutoSparse` back end that detects its sparsity pattern during
     preparation (a detector other than `KnownJacobianSparsityDetector`,
     `KnownHessianSparsityDetector` or `NoSparsityDetector`) has a pattern that holds only for
-    parameters of the preparation's type. `jacobian!!`, and the stationarity Hessian, raise an
-    `ArgumentError` on parameters of another type instead of using a possibly wrong pattern.
+    parameters of the preparation's type. `jacobian!!` raises an `ArgumentError` on parameters
+    of another type instead of using a possibly wrong pattern.
     The internal `prep_context_type` gives that type, and `DIJacobian` and `DIStationarity` gain a
     last type parameter `C` for it.
 
