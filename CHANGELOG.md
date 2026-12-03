@@ -7,6 +7,40 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [Unreleased] — targeting 0.1.4
+
+### Bug Fixes
+
+- **A solver state built with parameters of one type solves with parameters of another type for
+  every DifferentiationInterface back end.** This covers `AutoFiniteDiff`, `AutoSparse` with a
+  `jacobian_prototype` or a `KnownJacobianSparsityDetector`, `AutoEnzyme`, and the
+  `StationarityProblem` path through DI's gradient and Hessian. Before,
+  `init(prob, x₀, Newton(jacobian = AutoFiniteDiff()), nothing)` followed by
+  `solve!!(solver.state, solver.prob, x, solver.method, p, solver.options)` with a real `p`
+  threw DI's `PreparationMismatchError` at the first Jacobian, because `prepare_ad`,
+  `prepare_jvp` and the `DIStationarity` preparation prepared in DI's strict mode, which binds the
+  preparation to the type of the `Constant(p)` context. They now prepare with
+  `strict = Val(false)`. The chunked ForwardDiff path (`AutoForwardDiff()`, the default) and an
+  analytic Jacobian were not affected.
+  - **Why it matters:** a caller whose parameters hold the solver, such as a time integrator,
+    builds the state with `p = nothing` and passes the real parameters to each `solve!!`, which
+    makes the step free of runtime dispatch and allocation.
+  - **The exception:** an `AutoSparse` back end that detects its sparsity pattern during
+    preparation (a detector other than `KnownJacobianSparsityDetector`,
+    `KnownHessianSparsityDetector` or `NoSparsityDetector`) has a pattern that holds only for
+    parameters of the preparation's type. `jacobian!!`, and the stationarity Hessian, raise an
+    `ArgumentError` on parameters of another type instead of using a possibly wrong pattern.
+    The internal `prep_context_type` gives that type, and `DIJacobian` and `DIStationarity` gain a
+    last type parameter `C` for it.
+
+### Changed
+
+- **The docstrings of `init_state`, `solve!!` and `init` state what a caller may change between
+  `init` or `init_state` and `solve!!`:** the values of `x₀`, and the values and the type of `p`.
+  `prob` and `method` stay. The fields `prob`, `method`, `options` and `state` of `NonlinearSolver`
+  are documented as public and read-only; this is additive.
+
+
 ## [0.1.3] — 2026-12-03
 
 ### Measurement scripts
