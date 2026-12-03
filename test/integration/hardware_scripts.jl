@@ -704,14 +704,17 @@ end
 end
 
 # a git hook in a linked worktree runs with an absolute `GIT_DIR`, which `git -C` follows, as it
-# follows `GIT_WORK_TREE`
+# follows `GIT_WORK_TREE`; the repository of the test is built with both unset, so that under the
+# `pre-push` hook its commit lands in `repo` and not in the checkout that is pushed
 @testset "script_commit reads its own directory under GIT_DIR and GIT_WORK_TREE" begin
     repo = mktempdir()
     write(joinpath(repo, "a.txt"), "a")
-    run(`git -C $repo init --quiet`)
-    run(`git -C $repo add a.txt`)
-    run(`git -C $repo -c user.name=t -c user.email=t@example.org commit --quiet -m one`)
-    head = readchomp(`git -C $repo rev-parse --short=7 HEAD`)
+    head = withenv("GIT_DIR" => nothing, "GIT_WORK_TREE" => nothing) do
+        run(`git -C $repo init --quiet`)
+        run(`git -C $repo add a.txt`)
+        run(`git -C $repo -c user.name=t -c user.email=t@example.org commit --quiet -m one`)
+        readchomp(`git -C $repo rev-parse --short=7 HEAD`)
+    end
     # `dir` is no checkout; as a work tree it lacks `a.txt`, so a read of it gives `-dirty`
     dir = mktempdir()
     for env in (["GIT_DIR" => joinpath(repo, ".git")],
