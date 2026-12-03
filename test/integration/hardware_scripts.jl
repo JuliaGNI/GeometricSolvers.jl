@@ -703,6 +703,27 @@ end
     @test isempty(read(log, String))
 end
 
+# a git hook in a linked worktree runs with an absolute `GIT_DIR`, which `git -C` follows, as it
+# follows `GIT_WORK_TREE`
+@testset "script_commit reads its own directory under GIT_DIR and GIT_WORK_TREE" begin
+    repo = mktempdir()
+    write(joinpath(repo, "a.txt"), "a")
+    run(`git -C $repo init --quiet`)
+    run(`git -C $repo add a.txt`)
+    run(`git -C $repo -c user.name=t -c user.email=t@example.org commit --quiet -m one`)
+    head = readchomp(`git -C $repo rev-parse --short=7 HEAD`)
+    # `dir` is no checkout; as a work tree it lacks `a.txt`, so a read of it gives `-dirty`
+    dir = mktempdir()
+    for env in (["GIT_DIR" => joinpath(repo, ".git")],
+        ["GIT_WORK_TREE" => dir],
+        ["GIT_DIR" => joinpath(repo, ".git"), "GIT_WORK_TREE" => dir])
+        withenv(env...) do
+            @test KALULarge.script_commit(dir) == "unknown"
+            @test KALULarge.script_commit(repo) == head
+        end
+    end
+end
+
 @testset "the vendor counts of sync_cost.jl name the device" begin
     # each factorisation reads `matrix_exponent`'s maximum before it factorises
     @test SyncCost.phase_counts(:vendor, 64, "metal")[3] == (2, 2)
