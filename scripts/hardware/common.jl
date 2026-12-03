@@ -49,12 +49,13 @@ end
 # The commit of the checkout that holds this script, with `-dirty` for uncommitted changes, or
 # `unknown` where `git` cannot read it, such as in a copy of the files without the repository;
 # `git`'s own message then goes to `devnull`, not around the table. `dir` is the directory of
-# the checkout, this script's by default. `GIT_DIR` and `GIT_WORK_TREE` are unset for the call:
-# a git hook in a linked worktree sets `GIT_DIR`, and `git -C` would then read that repository,
-# or that work tree, in place of `dir`'s.
+# the checkout, this script's by default. `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` are
+# unset for the call: a git hook in a linked worktree sets `GIT_DIR`, `git commit` sets
+# `GIT_INDEX_FILE` for its hooks, and `git -C` would then read that repository, that work tree or
+# that index in place of `dir`'s.
 function script_commit(dir::AbstractString = @__DIR__)
     cmd = addenv(`git -C $dir describe --always --dirty --abbrev=7`,
-        "GIT_DIR" => nothing, "GIT_WORK_TREE" => nothing)
+        "GIT_DIR" => nothing, "GIT_WORK_TREE" => nothing, "GIT_INDEX_FILE" => nothing)
     try
         return readchomp(pipeline(cmd; stderr = devnull))
     catch

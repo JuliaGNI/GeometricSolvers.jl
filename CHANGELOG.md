@@ -12,14 +12,15 @@ so that a compat-only bump can be told apart from an interface change.
 ### Measurement scripts
 
 - **The commit in the header of a table names the checkout of the script, also inside a git
-  hook.** `script_commit` in `scripts/hardware/common.jl` runs `git -C <dir>` with `GIT_DIR` and
-  `GIT_WORK_TREE` unset. A hook in a linked worktree sets an absolute `GIT_DIR`, and `git` then
-  read that repository in place of the script's: the `pre-push` suite of the 0.1.2 release, pushed
-  from a linked worktree, failed the test "script_commit outside a git checkout is unknown and
-  writes no stderr" with `v0.1.1-37-g1eb57f5-dirty` in place of `unknown`. A set `GIT_WORK_TREE`
-  alone made a clean checkout read as `-dirty`. A new testset of
-  `test/integration/hardware_scripts.jl` sets each variable, and both, on a repository of its
-  own.
+  hook.** `script_commit` in `scripts/hardware/common.jl` runs `git -C <dir>` with `GIT_DIR`,
+  `GIT_WORK_TREE` and `GIT_INDEX_FILE` unset. A hook in a linked worktree sets an absolute
+  `GIT_DIR`, and `git` then read that repository in place of the script's: the `pre-push` suite of
+  the 0.1.2 release, pushed from a linked worktree, failed the test "script_commit outside a git
+  checkout is unknown and writes no stderr" with `v0.1.1-37-g1eb57f5-dirty` in place of
+  `unknown`. A set `GIT_WORK_TREE` alone made a clean checkout read as `-dirty`, and so did a set
+  `GIT_INDEX_FILE`, which `git commit` sets for its hooks. A new testset of
+  `test/integration/hardware_scripts.jl` sets each variable, and `GIT_DIR` with `GIT_WORK_TREE`,
+  on a repository of its own, which it builds with the three unset and without commit signing.
 
 ### Changed
 
