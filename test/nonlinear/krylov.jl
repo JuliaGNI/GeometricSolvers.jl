@@ -794,12 +794,13 @@ end
 # ─── The step kind of a short or regularized step ────────────────────────────
 
 # `F(x) = A x - b` with `A = [1e-3 1; -1 1e-3]` and `b = (1, 0)`: one GMRES iteration from `x = 0`
-# leaves the relative linear residual `≈ 1`, far above the forcing term `0.5`. With
-# `InexactStep(min(ratio, η))` the search asks for more decrease than the direction gives and the
-# solve stalls at `‖F‖ = 1` after 2 iterations. The measured slope accepts the small decrease the
-# direction gives: the solve runs to the iteration cap at `‖F‖ ≈ 1 - 5e-5`; the bound
-# `1 - 2.5e-5` lies halfway between the two.
-@testset "A step short of the forcing term measures its slope, $T" for T in REAL_ELTYPES
+# leaves the relative linear residual `ratio ≈ 1 - 5e-7`, far above the forcing term `0.5`. The
+# step kind `InexactStep(ratio)` asks for the small decrease the direction gives, and the solve
+# runs to the iteration cap at `‖F‖ ≈ 1 - 5e-5`. A bound of `InexactStep(η)` asks for more
+# decrease than the direction gives and stalls the solve at `‖F‖ = 1` after 2 iterations; the
+# bound `1 - 2.5e-5` lies halfway between the two. Each step of `InexactStep(ratio)` takes the one
+# product of its inner iteration; a step of `MeasuredSlope()` takes one more for its slope.
+@testset "A step far short of the forcing term takes the decrease it gives, $T" for T in REAL_ELTYPES
     A = T[1e-3 1; -1 1e-3]
     b = T[1, 0]
     prob = NonlinearProblem((r, x, q) -> (mul!(r, A, x); r .-= b; r))
@@ -809,6 +810,7 @@ end
     @test st.code == GeometricSolvers.MAXITERS
     @test st.iterations == 100
     @test st.fnorm < 1 - 2.5e-5
+    @test st.jvp_calls == 100
 end
 
 # `F(x) = x - 1` from `x = 0` with `μ = 10`: the regularized direction scales `‖F‖` by `10/11` per
@@ -842,18 +844,86 @@ end
     @test isapprox(st_jl.fnorm, ref.fnorm; rtol = 1e-6)
 end
 
-# The rule at its edges: a ratio equal to the forcing term meets it, a zero residual norm takes
-# `InexactStep(0)` with or without a shift, and a shift or a ratio above `η` takes the slope.
-@testset "The step kind of a matrix-free step at its edges, $T" for T in REAL_ELTYPES
-    stepkind = GeometricSolvers.krylov_stepkind
+# The rule at its edges. With `μ = 0`, a `GMRES`, `DQGMRES` or `MINRESQLP` step takes
+# `InexactStep` of every ratio below `1 - 2eps(T)`, below, at and above the forcing term alike,
+# and a ratio of `1 - 2eps(T)` or more takes the slope: within `2eps(T)` of 1 the bound is of the
+# size of the round-off of the ratio, and a ratio of 1 or more bounds no decrease. A `BiCGStab`
+# step takes `InexactStep` of a ratio at or below the forcing term only, also within `2eps(T)`
+# of 1, and the slope above it. A shift takes the slope at every ratio, and a zero residual norm
+# takes `InexactStep(0)` with or without a shift.
+@testset "The step kind of a matrix-free step at its edges, $M, $T" for M in (
+        GMRES, DQGMRES, MINRESQLP, BiCGStab),
+    T in REAL_ELTYPES
+
+    stepkind(μ, resnorm, fnorm, η) = GeometricSolvers.krylov_stepkind(
+        M(), μ, resnorm, fnorm, η)
+    slope = GeometricSolvers.MeasuredSlope()
     η = T(0.5)
+    # the kind of a ratio in `(η, 1)` with `μ = 0`
+    short(r) = M === BiCGStab ? slope : InexactStep(r)
     @test stepkind(0, T(0.25), one(T), η) === InexactStep(T(0.25))
     @test stepkind(0, η, one(T), η) === InexactStep(η)
-    @test stepkind(0, nextfloat(η), one(T), η) === GeometricSolvers.MeasuredSlope()
-    @test stepkind(T(10), T(0.25), one(T), η) === GeometricSolvers.MeasuredSlope()
-    @test stepkind(T(10), zero(T), one(T), η) === GeometricSolvers.MeasuredSlope()
+    @test stepkind(0, nextfloat(η), one(T), η) === short(nextfloat(η))
+    @test stepkind(0, T(0.75), one(T), η) === short(T(0.75))
+    # the edge `1 - 2eps(T)`, exact in `T`, and the float below it
+    edge = 1 - 2eps(T)
+    @test stepkind(0, prevfloat(edge), one(T), η) === short(prevfloat(edge))
+    @test stepkind(0, edge, one(T), η) === slope
+    @test stepkind(0, 1 - eps(T), one(T), η) === slope
+    @test stepkind(0, prevfloat(one(T)), one(T), η) === slope
+    # a forcing term next to 1: `BiCGStab` takes `InexactStep` of a ratio at the edge
+    ηₑ = prevfloat(one(T))
+    @test stepkind(0, edge, one(T), ηₑ) === (M === BiCGStab ? InexactStep(edge) : slope)
+    @test stepkind(0, prevfloat(edge), one(T), ηₑ) === InexactStep(prevfloat(edge))
+    @test stepkind(0, one(T), one(T), η) === slope
+    @test stepkind(0, nextfloat(one(T)), one(T), η) === slope
+    @test stepkind(0, T(3), T(2), η) === slope
+    @test stepkind(T(10), T(0.25), one(T), η) === slope
+    @test stepkind(T(10), T(0.75), one(T), η) === slope
+    @test stepkind(T(10), zero(T), one(T), η) === slope
     @test stepkind(0, zero(T), zero(T), η) === InexactStep(zero(T))
     @test stepkind(T(10), zero(T), zero(T), η) === InexactStep(zero(T))
+end
+
+# `F(x) = A x + c x.^3 - b` on a 2 × 2 system with one inner iteration and the forcing term `0.1`:
+# the solve stalls at `‖F‖ ≈ 0.3976`. Under `InexactStep` of every ratio below 1, a step reports
+# `1 - ratio = eps(T) / 2`, its line search fails, and the solve ends `LINESEARCH_FAILED`. With
+# `MeasuredSlope()` for a ratio within `2eps(T)` of 1 it ends `STALLED`, and most steps take
+# `InexactStep` and no product for their slope.
+@testset "A step with a ratio within 2eps of 1 measures its slope, $M, $T" for M in (
+        GMRES, DQGMRES),
+    T in REAL_ELTYPES
+
+    A = T[0.5988194574208323 1.1943430660268004; -0.50889537164727 -0.4820508411645509]
+    b = T[0.5864717697634653, 0.06424769298336239]
+    c = T(0.08912593632534216)
+    prob = NonlinearProblem((r, x, q) -> (mul!(r, A, x); r .+= c .* x .^ 3; r .-= b; r))
+    lin = M(; maxiter = 1, forcing = FixedForcing(0.1))
+    _, st = solve(prob, zeros(T, 2), Newton(; linsolve = lin, globalization = Backtracking()))
+    @test st.code == STALLED
+    @test isapprox(st.fnorm, 0.3976147794803767; rtol = 1e-4)
+    @test st.step_failures == st.iterations > 1
+    # one product per inner solve, and one more for a measured slope on a few steps only
+    @test st.iterations < st.jvp_calls < 2 * st.iterations
+end
+
+# `F(x) = A x - b` on the affine system of Check 4, whose two-iteration inner solve stops short of
+# the forcing term `1e-6` at every step: the step kind is `InexactStep` of the attained ratio,
+# which lies between `η` and 1. On an affine residual the full step leaves the residual norm
+# `ratio ‖F‖`, below the bound `[1 - c₁ (1 - ratio)] ‖F‖` of the inexact test, so `Backtracking`
+# accepts it and takes the products of `Static`, those of its inner solves.
+@testset "A step short of the forcing term takes no product for its slope, $T" for T in REAL_ELTYPES
+    A = T.(R5_A4)
+    b = T.(R5_B4)
+    prob = NonlinearProblem((r, x, q) -> (mul!(r, A, x); r .-= b; r))
+    lin = GMRES(; maxiter = 2, forcing = FixedForcing(1e-6))
+    _, st_s = solve(prob, zeros(T, 4), Newton(; linsolve = lin))
+    _, st_b = solve(prob, zeros(T, 4), Newton(; linsolve = lin, globalization = Backtracking()))
+    @test st_s.code == st_b.code == SUCCESS
+    @test st_b.iterations == st_s.iterations > 1
+    # every inner solve ends at its cap short of `η`
+    @test st_b.step_failures == st_b.iterations
+    @test st_b.jvp_calls == st_s.jvp_calls == 2 * st_s.iterations
 end
 
 # A step that meets the forcing term with `μ = 0` keeps the step kind of its attained ratio, which

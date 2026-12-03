@@ -702,7 +702,7 @@
   `1.57e-7` against `1.46e-7 ‖b‖`, and `3.0e-16` against `2.4e-16 ‖b‖`. At `j = n` the vector `w₂`
   is round-off, and CGS2 orthogonalises it once more, so `H[n+1, n] = rnorm(w₂)` is the round-off
   of a round-off vector, and the recursive residual, which `H[n+1, n]` scales, falls with it.
-  `Newton` stores the reported value as `ws.linres` (`src/nonlinear/newton.jl:2407`). The true
+  `Newton` stores the reported value as `ws.linres` (`src/nonlinear/newton.jl:2412`). The true
   residual stays at the round-off of the solve; the reported value is low only where the solve
   runs to `j = n`. The `converged` flag is wrong too where `tol` lies between the two: with
   `tol = 1e-20`, `restart = 6` and `maxiter = 12`, the default path reports `converged = true`:
@@ -1145,7 +1145,7 @@
 
 ### K136 · The docstrings of `stored_factors` and `promoted_factors` and the regimes page name `GMRES` as the matrix-free solve that holds no factor, and leave out `MINRESQLP`, `BiCGStab` and `DQGMRES`
 
-- **location:** `src/nonlinear/newton.jl:1347` (`stored_factors`), `:1363` (`promoted_factors`);
+- **location:** `src/nonlinear/newton.jl:1351` (`stored_factors`), `:1367` (`promoted_factors`);
   `docs/src/manual/regimes.md:147`
 - **evidence:** each line names "a matrix-free [`GMRES`](@ref) solve" as the solve that holds no
   factor. A `Newton` with any linear method for which `matrix_free` is `true` holds no factor.
@@ -1157,10 +1157,10 @@
 
 ### K137 · A comment in the GMRES tests says that no linear method other than `GMRES` takes the `forcing` and `preconditioner` keywords of `Newton`
 
-- **location:** `test/nonlinear/krylov.jl:1453`
+- **location:** `test/nonlinear/krylov.jl:1523`
 - **evidence:** the comment reads "the keywords configure a GMRES, and no other linear method takes
   them". `MINRESQLP` takes `forcing`, and `BiCGStab` and `DQGMRES` take both
-  (`src/nonlinear/newton.jl:329–332`, `with_forcing`). The comment was already false at `9023f76`,
+  (`src/nonlinear/newton.jl:333–336`, `with_forcing`). The comment was already false at `9023f76`,
   for `MINRESQLP`. The two `@test_throws` below it use the default `LUFactorization()` and hold.
 - **kind:** docs
 - **found:** 2026-11-26
@@ -1172,7 +1172,7 @@
 - **evidence:** the default constructors fix `Float64` parameters whatever the type of the iterate.
   `globalize_merit!!` with `Static{Float64}` and a `Float32` iterate returns `StepInfo{Float64}`,
   while the early returns of the step build `StepInfo{Float32}`, so `code_typed` of `step!!` and
-  of `gmres_step!!` (`src/nonlinear/newton.jl:2508` for `GMRES`, `:2764` for `BiCGStab` and
+  of `gmres_step!!` (`src/nonlinear/newton.jl:2527` for `GMRES`, `:2783` for `BiCGStab` and
   `DQGMRES`) infers the union. With `Static(1f0)` or `Backtracking(; c₁ = 1f-4, p = 0.5f0)` each
   step infers `StepInfo{Float32}`. `solve` infers `Tuple{Vector{T}, SolverStatus{T}}` in every case,
   and the whole solve allocates 0 bytes for `BiCGStab` and `DQGMRES` × `Float32`, `Float64` ×
@@ -1301,10 +1301,10 @@
 
 ### K147 · With `regularization = μ > 0`, the trust-region steps model `J + μ I`, so they end far from the root where a line search makes progress
 
-- **location:** `src/nonlinear/newton.jl:1989` (the dense `DogLeg`, `dogleg_step` on the
-  regularized Jacobian), `:2520` (`dogleg_step_mf` on `GMRES`, on the Arnoldi relation of the inner
-  solve on `J + μ I`, `RegularizedJVP`, `:2360`), `:2721` (the `DogLeg` on `MINRESQLP`,
-  `SymmetricJVP` of the operator on `J + μ I`, `:2628`), `:2704` (`steihaug_step!!` on that
+- **location:** `src/nonlinear/newton.jl:1993` (the dense `DogLeg`, `dogleg_step` on the
+  regularized Jacobian), `:2539` (`dogleg_step_mf` on `GMRES`, on the Arnoldi relation of the inner
+  solve on `J + μ I`, `RegularizedJVP`, `:2365`), `:2740` (the `DogLeg` on `MINRESQLP`,
+  `SymmetricJVP` of the operator on `J + μ I`, `:2647`), `:2723` (`steihaug_step!!` on that
   operator)
 - **evidence:** The model of each trust-region step is built on `J + μ I`, so its predicted
   reduction is that of the regularized system and not of `‖F‖`. With `F(x) = x − 1` on three
@@ -1384,7 +1384,7 @@
 
 ### K151 · A `Newton(; reuse = k, keep_factor = true)` solve that returns `SUCCESS` at its start, with no step, drops the kept factor, so the next solve factorises at its first step
 
-- **location:** `src/nonlinear/newton.jl:1454` (`keeps_factor`)
+- **location:** `src/nonlinear/newton.jl:1458` (`keeps_factor`)
 - **evidence:** `keeps_factor` keeps the factor after `SUCCESS` only with `status.iterations == 1`
   or a last rate `θ ≤ 10⁻³`; a solve of no step has `iterations == 0` and the rate `NaN`, which
   fails both. With the midpoint residual of `test/nonlinear/stopping.jl`,
@@ -1774,7 +1774,7 @@
 
 ### K183 · The predicted reduction of `LevenbergMarquardt` underflows to zero below a residual of about `1e-162`, so every trial is rejected and a solve with zero tolerances stalls there
 
-- **location:** `src/nonlinear/newton.jl:2200-2211` (`pred` from `rdot` and `norm2`, the
+- **location:** `src/nonlinear/newton.jl:2204-2215` (`pred` from `rdot` and `norm2`, the
   fallback `(fnorm − ‖F + Jδ‖)(fnorm + ‖F + Jδ‖)`, and `ared` alike)
 - **evidence:** `F(x, p) = SVector(x[1] + x[1]^2, 2x[1] + x[1]^2)`, root `x = 0`, from
   `SVector(0.1)` with `Newton(; linsolve = QRFactorization(), globalization =
@@ -1793,9 +1793,9 @@
 
 ### K184 · With `regularization = μ > 0`, the trust-region steps on `GMRES` and `MINRESQLP` record the linear residual of `J + μ I` for the Choice 1 forcing term of the next step
 
-- **location:** `src/nonlinear/newton.jl:2407` (`ws.linres = info.resnorm` of the inner solve on
-  `J + μ I`, which the `DogLeg` branch of the `GMRES` step at `:2517` keeps), `:2712` (the
-  `MINRESQLP` step records `inner.resnorm` before its `DogLeg` branch at `:2718`), `:2706` (the
+- **location:** `src/nonlinear/newton.jl:2412` (`ws.linres = info.resnorm` of the inner solve on
+  `J + μ I`, which the `DogLeg` branch of the `GMRES` step at `:2536` keeps), `:2731` (the
+  `MINRESQLP` step records `inner.resnorm` before its `DogLeg` branch at `:2737`), `:2725` (the
   `Steihaug` step records the model residual of `steihaug_step!!` on the operator of `J + μ I`)
 - **evidence:** With `F = A x + x³/4 − b` and, for `MINRESQLP`, the gradient of the action of the
   symmetric part (`regularized_case` in `test/nonlinear/fixedkrylov.jl`), `μ = 0.5`,
@@ -1811,7 +1811,7 @@
 
 ### K185 · With `regularization = μ > 0`, a matrix-free step under `Static` records the linear residual of `J + μ I` for the Choice 1 forcing term of the next step
 
-- **location:** `src/nonlinear/newton.jl:2459` (`measures_slope(::Static) = false`, so the step
+- **location:** `src/nonlinear/newton.jl:2478` (`measures_slope(::Static) = false`, so the step
   keeps the record of its inner solve)
 - **evidence:** With the residual and the start of K184 and `Static()`, one `step!!` records
   `linres = 0.357644` on `GMRES`, `0.361746` on `BiCGStab`, `0.357644` on `DQGMRES` and
@@ -1835,3 +1835,39 @@
   at compile time has no form that gives a concrete result type.
 - **kind:** found late
 - **found:** 2026-12-02, the review of the `Val` form of `best` of `Newton`
+
+### K188 · A `BiCGStab` step whose reported ratio meets the forcing term takes `InexactStep` of that ratio, while the true linear residual of its direction can exceed `‖F‖`
+
+- **location:** `src/nonlinear/newton.jl:2449` (`bounds_decrease(::BiCGStab, ratio, η)`)
+- **evidence:** `BiCGStab` reports the residual of its recurrence, not `‖F + J d‖`. On the 300
+  seeded 4 × 4 affine problems of seed 7 (`A = randn + randn · u vᵀ`, every odd one shifted by
+  its Rayleigh quotient of `b`), one solve of `J d = b` from zero with `maxiter` in 1:3 and
+  `tol = η = 0.5` reports `r ≤ η` in 165 solves in `Float64` and 161 in `Float32`. In 7 and 8 of
+  them the direction breaks the bound `⟨b, J d⟩ ≥ (1 − r) ‖b‖²` that `InexactStep(r)` asserts by
+  more than 10 %, and in 4 and 3 it ascends, `⟨b, J d⟩ < 0`: problem 73, `maxiter = 3`, `Float64`,
+  reports `r = 0.296` with the true ratio `5.07` and `⟨b, J d⟩ / ‖b‖² = −2.35`. With `η = 0.1` the
+  counts are 1 of 38 and 3 of 37. The step then searches under a false bound. Among the solves
+  with `η < r < 1`, which take `MeasuredSlope()`, the bound breaks in 25 of 124 (`Float64`) and 18
+  of 119 (`Float32`). `GMRES`, `DQGMRES` and `MINRESQLP` take `InexactStep` for every reported
+  ratio below `1 - 2eps` on the premise that the reported residual is at least `‖F + J d‖`. The
+  premise holds for a `GMRES` on a reduced basis at the breakdown of K149 too: each of its cycles
+  ends on the true residual, formed with one product (`src/linear/gmres.jl:687-691`).
+- **kind:** defect
+- **found:** 2026-12-02, the critic of part SK (round 1b)
+
+### K189 · A `Newton` solve whose steps reach an iterate of large norm can return `SUCCESS` by the rate test with `‖F‖` at its start value
+
+- **location:** `src/nonlinear/solver.jl:367` (`contracted`)
+- **evidence:** the rate test bounds the distance to the limit relative to `‖x‖`, and reads no
+  residual. In the frame of K149 in `Float32`, `J = u₂ (u₁ + u₂)ᵀ + δ u₁ u₁ᵀ` as a dense matrix,
+  `F(x) = J x − u₁` (`‖F(0)‖ = 1`), `m = Newton(; linsolve = GMRES(; maxiter, basis_eltype =
+  Float16, mgs))` and `solve(prob, zeros(Float32, 50), m)` with no options: the solves end at
+  `‖x‖ = 5e7`–`3e8`, and 5 of 12 solves over `δ` in `1e-4, 3e-5, 1e-5`, `maxiter` in `20, 200`
+  and both Gram–Schmidt forms return `SUCCESS` with `contracted = true` and `fnorm` from `0.79` to
+  `3.1`. `δ = 1e-4`, `maxiter = 200`, CGS2 ends after 3 iterations at `fnorm = 1.06`, rate
+  `3.3e-5`, `stepnorm = 1.46` and `‖x‖ = 7.8e7`; in `BigFloat`, `‖F(x)‖` is `0.60` with the dense
+  matrix and `0.16` with `J` formed from the `Float32` vectors `u₁` and `u₂`. The other 7 return
+  `STALLED`, and so do all 12 with `F` formed as `u₂ ⟨u₁ + u₂, x⟩ + δ u₁ ⟨u₁, x⟩ − u₁`. The
+  step-kind rule of `ratio <= η` gives the same 12 results (Julia 1.13.4, aarch64 macOS).
+- **kind:** defect
+- **found:** #175

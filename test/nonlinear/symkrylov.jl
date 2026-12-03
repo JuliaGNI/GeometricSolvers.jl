@@ -710,11 +710,13 @@ end
     end
 
     # `S(x) = ½ xᵀ A x - bᵀ x` with the symmetric indefinite `A = [1e-3 1; 1 1e-3]` and
-    # `b = (1, 0)`: one inner iteration from `x = 0` leaves the relative linear residual near 1,
-    # above the forcing term `0.5`. The line search measures the slope of the step, and the solve
-    # runs to the iteration cap at `‖F‖ ≈ 1 - 5e-5`; the bound `InexactStep(η)` stalls it at
-    # `‖F‖ = 1` after 2 iterations. The bound `1 - 2.5e-5` lies halfway between.
-    @testset "A MINRESQLP step short of the forcing term measures its slope, $T" for T in REAL_ELTYPES
+    # `b = (1, 0)`: one inner iteration from `x = 0` leaves the relative linear residual
+    # `ratio ≈ 1 - 5e-7`, above the forcing term `0.5`. The step kind `InexactStep(ratio)` asks for
+    # the small decrease the direction gives, and the solve runs to the iteration cap at
+    # `‖F‖ ≈ 1 - 5e-5`; the bound `InexactStep(η)` stalls it at `‖F‖ = 1` after 2 iterations. The
+    # bound `1 - 2.5e-5` lies halfway between. Each step takes the one product of its inner
+    # iteration; a step of `MeasuredSlope()` would take one more for its slope.
+    @testset "A MINRESQLP step far short of the forcing term takes the decrease it gives, $T" for T in REAL_ELTYPES
         A = T[1e-3 1; 1 1e-3]
         b = T[1, 0]
         prob = StationarityProblem((x, p) -> sum(x .* (A * x)) / 2 - sum(b .* x))
@@ -724,6 +726,7 @@ end
         @test st.code == MAXITERS
         @test st.iterations == 100
         @test st.fnorm < 1 - 2.5e-5
+        @test st.jvp_calls == 100
     end
 
     # `S(x) = ½ ‖x - 1‖²` from `x = 0` with `μ = 10` and the inner tolerance `1e-12`: the line
@@ -755,6 +758,30 @@ end
         @test st_s.code == st_b.code == SUCCESS
         @test st_b.iterations == st_s.iterations > 1
         @test st_b.jvp_calls == st_s.jvp_calls
+    end
+
+    # `S(x) = ½ xᵀ A x - bᵀ x` with a symmetric positive definite `A`, and one inner iteration that
+    # stops short of the forcing term `1e-6` at every step: the step kind is `InexactStep` of the
+    # attained ratio, which lies between `η` and 1. On the affine residual `F = A x - b` the full
+    # step leaves the residual norm `ratio ‖F‖`, below the bound `[1 - c₁ (1 - ratio)] ‖F‖` of the
+    # inexact test, so `Backtracking` accepts it and takes the products of `Static`, one per inner
+    # solve.
+    @testset "A MINRESQLP step short of the forcing term takes no product for its slope, $T" for T in REAL_ELTYPES
+        A = T[4.0 0.65 0.35 0.15
+              0.65 3.0 0.6 0.15
+              0.35 0.6 2.5 0.45
+              0.15 0.15 0.45 2.0]
+        b = T[1.0, -2.0, 1.5, -0.5]
+        prob = StationarityProblem((x, p) -> sum(x .* (A * x)) / 2 - sum(b .* x))
+        lin = MINRESQLP(; maxiter = 1, forcing = FixedForcing(1e-6))
+        _, st_s = solve(prob, zeros(T, 4), Newton(; linsolve = lin))
+        _, st_b = solve(prob, zeros(T, 4),
+            Newton(; linsolve = lin, globalization = Backtracking()))
+        @test st_s.code == st_b.code == SUCCESS
+        @test st_b.iterations == st_s.iterations > 1
+        # every inner solve ends at its cap short of `η`
+        @test st_b.step_failures == st_b.iterations
+        @test st_b.jvp_calls == st_s.jvp_calls == st_s.iterations
     end
 
     @testset "The radius rules of Steihaug, $T" for T in REAL_ELTYPES

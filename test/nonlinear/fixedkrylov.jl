@@ -286,12 +286,14 @@ end
 # ─── The step kind of a short or regularized step ────────────────────────────
 
 # `F(x) = A x - b` with `A = [1e-3 1; -1 1e-3]` and `b = (1, 0)`, and one inner iteration, whose
-# relative linear residual is near 1, above the forcing term `0.5`: the line search measures the
-# slope of the step, and the solve runs to the iteration cap with a lower `‖F‖` than the bound
-# `InexactStep(η)` leaves, which stalls `DQGMRES` at `‖F‖ = 1` after 2 iterations and leaves
-# `BiCGStab` at `‖F‖ ≈ 0.99985` after 100. The measured slope gives `1 - 5e-5` and `0.9998`; each
-# bound lies halfway between.
-@testset "A step short of the forcing term measures its slope, $M, $T" for M in FIXED_METHODS,
+# relative linear residual is far above the forcing term `0.5`: `1 - 5e-7` for `DQGMRES`, whose
+# step takes `InexactStep` of that ratio, and about `1000` for `BiCGStab`, whose step bounds no
+# decrease and measures its slope. The solve runs to the iteration cap with a lower `‖F‖` than the
+# bound `InexactStep(η)` leaves, which stalls `DQGMRES` at `‖F‖ = 1` after 2 iterations and leaves
+# `BiCGStab` at `‖F‖ ≈ 0.99985` after 100. The step kinds give `1 - 5e-5` and `0.9998`; each
+# bound lies halfway between. A `DQGMRES` step takes the one product of its inner iteration, a
+# `BiCGStab` step the two of its inner iteration and one more for its slope.
+@testset "A step far short of the forcing term takes the decrease it gives, $M, $T" for M in FIXED_METHODS,
     T in REAL_ELTYPES
 
     A = T[1e-3 1; -1 1e-3]
@@ -303,6 +305,7 @@ end
     @test st.code == GeometricSolvers.MAXITERS
     @test st.iterations == 100
     @test st.fnorm < (M === BiCGStab ? 0.999825 : 1 - 2.5e-5)
+    @test st.jvp_calls == (M === BiCGStab ? 300 : 100)
 end
 
 # `F(x) = x - 1` from `x = 0` with `μ = 10` and the inner tolerance `1e-12`: the line search
@@ -338,6 +341,34 @@ end
     @test st_b.jvp_calls == st_s.jvp_calls
 end
 
+# `F(x) = A x - b` with the 4 × 4 matrix of the affine system of `test/nonlinear/krylov.jl`, and an
+# inner solve of one BiCGStab or two DQGMRES iterations that stops short of the forcing term `1e-6`
+# at every step, at a ratio between `η` and 1, with two products per inner solve. A `DQGMRES` step
+# takes `InexactStep` of that ratio. On an affine residual the full step leaves the residual norm
+# `ratio ‖F‖`, below the bound `[1 - c₁ (1 - ratio)] ‖F‖` of the inexact test, so `Backtracking`
+# accepts it and takes the products of `Static`. A `BiCGStab` step, whose reported residual is
+# that of its recurrence, takes `MeasuredSlope()` above `η`, and `Backtracking` takes one product
+# more per step, for its slope.
+@testset "A step short of the forcing term takes the slope product of its method, $M, $T" for M in FIXED_METHODS,
+    T in REAL_ELTYPES
+
+    A = T[4.0 1.0 0.5 0.2
+          0.3 3.0 0.8 0.1
+          0.2 0.4 2.5 0.6
+          0.1 0.2 0.3 2.0]
+    b = T[1.0, -2.0, 1.5, -0.5]
+    prob = NonlinearProblem((r, x, q) -> (mul!(r, A, x); r .-= b; r))
+    lin = M(; maxiter = M === BiCGStab ? 1 : 2, forcing = FixedForcing(1e-6))
+    _, st_s = solve(prob, zeros(T, 4), Newton(; linsolve = lin))
+    _, st_b = solve(prob, zeros(T, 4), Newton(; linsolve = lin, globalization = Backtracking()))
+    @test st_s.code == st_b.code == SUCCESS
+    @test st_b.iterations == st_s.iterations > 1
+    # every inner solve ends at its cap short of `η`
+    @test st_b.step_failures == st_b.iterations
+    @test st_s.jvp_calls == 2 * st_s.iterations
+    @test st_b.jvp_calls == (M === BiCGStab ? 3 : 2) * st_b.iterations
+end
+
 # ─── The four guards of BiCGStab ────────────────────────────────────────────
 
 # Each system makes one scalar of the recurrence exactly zero in Float32 and in Float64: `σ = r̂ᴴv`
@@ -370,8 +401,8 @@ end
 
 # The same systems as the Newton problems `F(x) = A x - b` from zero: the step goes on with the
 # direction of the guard, as after a `GMRES` breakdown on a singular operator. On the `ω` system the
-# direction `α p̂ = e₁` leaves `‖b - A d‖ = ‖b‖`, a ratio `1` above the forcing term, so the line
-# search measures the slope of the direction; the solve then succeeds.
+# direction `α p̂ = e₁` leaves `‖b - A d‖ = ‖b‖`, a ratio of 1, which bounds no decrease, so the
+# line search measures the slope of the direction; the solve then succeeds.
 @testset "The Newton step goes on after the BiCGStab guard on $name, $T" for (name, (
         A0, b0)) in GUARD_SYSTEMS,
     T in REAL_ELTYPES

@@ -7,6 +7,33 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [Unreleased] — targeting 0.1.3
+
+### Changed
+
+- **A matrix-free `Newton` step on `GMRES`, `DQGMRES` or `MINRESQLP` with `regularization = 0`
+  hands its line search `InexactStep(resnorm / fnorm)` for every ratio below `1 − 2eps`, met the
+  forcing term `η` or not.** Before, a step passed it only for `resnorm / fnorm ≤ η`, and
+  `MeasuredSlope()` for a ratio above `η`, which costs one Jacobian–vector product more under
+  every line search but `Static`. The bound `‖F + J d‖ ≤ r ‖F‖` alone gives
+  `φ′(0) ≤ −2(1 − r) φ(0)`, so the inexact step kind holds for every `r < 1` where `resnorm` is
+  at least `‖F + J d‖`. A ratio within `2eps` of 1, where the decrease `1 − r` that the bound
+  asserts is of the size of the round-off of `r`, a ratio of 1 or more, which bounds no decrease,
+  and a step with `regularization > 0` keep `MeasuredSlope()`; `eps` is that of the real type of
+  the solve. **A `BiCGStab` step keeps the rule:** `InexactStep` for a ratio at most `η`, else
+  `MeasuredSlope()`. Its `resnorm` is the residual of its recurrence, not `‖F + J d‖`, and near a
+  breakdown the two differ by O(1), so a ratio below 1 does not bound the slope (K188 in
+  `KNOWN_ISSUES.md`).
+  - **The case of PR #165 (K144):** with `F(x) = A x − b`, `A = [1e-3 1; −1 1e-3]`,
+    `b = [1, 0]`, `x₀ = 0`, `Backtracking()`, `maxiter = 1` and `FixedForcing(0.5)`, `GMRES` and
+    `DQGMRES` take 200 Jacobian–vector products and 201 residual evaluations on 86ed672, and 100
+    and 101 on 0b63591; both end MAXITERS after 100 iterations at the same `fnorm` on both
+    commits, 0.99995 to five digits in `Float64` and `Float32`. `MINRESQLP` on the
+    `StationarityProblem` `½ xᵀAx − bᵀx` with `A = [1e-3 1; 1 1e-3]` changes the same way.
+    `BiCGStab` keeps its 300 products, 801 residual evaluations and its `fnorm`, 0.9998.
+  - **Reference table:** `test/verification/standard_reference.csv` does not change.
+
+
 ## [0.1.2] — 2026-12-02
 
 ### New Features
