@@ -5,11 +5,12 @@
 #
 # The references are independent of the path under test: the closed-form Jacobian of the residual,
 # and the solution of the own chunked ForwardDiff mode, whose state does not depend on the type of
-# the parameters. An `AutoSparse` back end that detects its sparsity pattern in the preparation is
-# the exception, and is checked to refuse other parameter types rather than to use a pattern found
-# for the placeholder.
+# the parameters. An `AutoSparse` back end that detects its sparsity pattern in the preparation, and
+# a back end other than FiniteDiff, ForwardDiff and Enzyme, are the exceptions, and are checked to
+# refuse other parameter types rather than to use a pattern or a prepared state of the placeholder.
 
-using ADTypes: AutoFiniteDiff, AutoForwardDiff, AutoSparse, KnownJacobianSparsityDetector
+using ADTypes: AutoEnzyme, AutoFiniteDiff, AutoForwardDiff, AutoMooncake, AutoReverseDiff,
+               AutoSparse, AutoZygote, KnownJacobianSparsityDetector, NoSparsityDetector
 using FiniteDiff: FiniteDiff
 using LinearAlgebra: Diagonal, norm
 using SparseArrays: sparse
@@ -19,7 +20,8 @@ using Sparspak: Sparspak
 using Test
 
 using GeometricSolvers
-using GeometricSolvers: jacobian!!, jvp!!, prepare_ad, prepare_jvp
+using GeometricSolvers: check_context, jacobian!!, jvp!!, prep_context_type, prepare_ad,
+                        prepare_jvp
 
 const N_PT = 5
 const PERM_PT = [2, 3, 4, 5, 1]
@@ -150,6 +152,9 @@ end
     J = zeros(N_PT, N_PT)
     @test_throws r"^ArgumentError: the AutoSparse back end detected its sparsity pattern with parameters of type Nothing, and that pattern need not hold for parameters of type Vector\{Float64\}\..*$"s jacobian!!(
         J, prep, prob, X_PT, P_PT)
+    # the Jacobian–vector product of the same preparation is bound to the same type
+    @test_throws r"^ArgumentError: the AutoSparse back end detected its sparsity pattern with parameters of type Nothing, and that pattern need not hold for parameters of type Vector\{Float64\}\..*$"s jvp!!(
+        zeros(N_PT), prep, prob, X_PT, V_PT, P_PT)
     # the parameters of the preparation's type still work
     jacobian!!(J, prep, prob, X_PT, nothing)
     @test J == Diagonal(3 .* X_PT .^ 2)
@@ -161,4 +166,24 @@ end
     solver = init(prob, fill(0.5, N_PT), Newton(; jacobian = backend), nothing)
     @test_throws r"^ArgumentError: the AutoSparse back end detected its sparsity pattern with parameters of type Nothing, and that pattern need not hold for parameters of type Vector\{Float64\}\..*$"s GeometricSolvers.solve!!(
         solver.state, solver.prob, fill(0.5, N_PT), solver.method, P_PT, solver.options)
+end
+
+@testset "only back ends whose preparation is free of the parameter type take another type" begin
+    known = KnownJacobianSparsityDetector(PATTERN_PT)
+    # the back ends that the testsets above and `test/enzyme` check with another parameter type
+    @testset "$(nameof(typeof(b)))" for b in (AutoFiniteDiff(), AutoForwardDiff(), AutoEnzyme(),
+        AutoSparse(AutoFiniteDiff(); sparsity_detector = known),
+        AutoSparse(AutoForwardDiff(); sparsity_detector = NoSparsityDetector()))
+        @test prep_context_type(b, nothing) === Any
+    end
+    # a back end whose prepared state may hold the parameter type: Mooncake's does
+    @testset "$(nameof(typeof(b)))" for b in (AutoMooncake(), AutoZygote(), AutoReverseDiff(),
+        AutoSparse(AutoMooncake(); sparsity_detector = known),
+        AutoSparse(AutoFiniteDiff(); sparsity_detector = TracerSparsityDetector()))
+        @test prep_context_type(b, nothing) === Nothing
+        @test prep_context_type(b, P_PT) === Vector{Float64}
+    end
+    @test_throws r"^ArgumentError: the preparation of the back end AutoMooncake holds for parameters of type Nothing only, and a call has parameters of type Vector\{Float64\}: only AutoFiniteDiff, AutoForwardDiff and AutoEnzyme prepare for every parameter type\..*$"s check_context(
+        AutoMooncake(), Nothing, P_PT)
+    @test check_context(AutoMooncake(), Vector{Float64}, P_PT) === nothing
 end

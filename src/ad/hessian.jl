@@ -576,8 +576,8 @@ finite-difference gradient, whose noise then swamps the outer difference. The He
 the whole state, so a state far longer than the unknown set costs more here than under
 `AutoForwardDiff()`, which sweeps `E × U` only.
 
-The parameters may change type between calls, as they may for a [`DIJacobian`](@ref); `C` is the
-type of the parameters that the Hessian takes, which [`prep_context_type`](@ref) gives.
+`C` is the type of the parameters that the gradient and the Hessian take, which
+[`prep_context_type`](@ref) gives; another type raises `ArgumentError`.
 """
 struct DIStationarity{B <: AbstractADType, G, GP, HP, H, C}
     backend::B
@@ -618,8 +618,9 @@ function prepare_ad(
 end
 
 function _stationarity_residual_r3!(
-        F::AbstractVector, prep::DIStationarity,
-        prob::StationarityProblem, x::AbstractVector, p, b_eff)
+        F::AbstractVector, prep::DIStationarity{<:Any, <:Any, <:Any, <:Any, <:Any, C},
+        prob::StationarityProblem, x::AbstractVector, p, b_eff) where {C}
+    check_context(prep.backend, C, p)
     DI.gradient!(prob.S, prep.grad_full, prep.gradprep, prep.backend, x, DI.Constant(p))
     e_idx = prep.e_idx
     @inbounds for a in eachindex(F, e_idx)
@@ -639,7 +640,7 @@ end
 function _stationarity_hessian_r3!(
         prep::DIStationarity{<:Any, <:Any, <:Any, <:Any, <:Any, C},
         prob::StationarityProblem, x::AbstractVector, p) where {C}
-    check_context(C, p)
+    check_context(prep.backend, C, p)
     DI.hessian!(prob.S, prep.hess_full, prep.hessprep, prep.backend, x, DI.Constant(p))
     return prep.hess_full
 end

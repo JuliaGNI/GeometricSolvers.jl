@@ -43,10 +43,13 @@ prototype where [`has_sparse_factor`](@ref) holds, and the dense factor elsewher
 
 In R3 the iterate is a vector; another shape raises `ArgumentError` where the preparation is
 built. The parameters may be replaced on every call, which is what lets one preparation serve a
-whole time-stepping loop, and by parameters of another type too, so a preparation made with a
-placeholder such as `nothing` serves the real parameters. The exception is an `AutoSparse` back end
-that detects its sparsity pattern in the preparation: [`prep_context_type`](@ref) binds it to the
-type of the parameters it was prepared with, and a call with others raises `ArgumentError`.
+whole time-stepping loop. Under `AutoForwardDiff()`, `AutoFiniteDiff()` and `AutoEnzyme()`, and an
+`AutoSparse` of them with a known pattern, they may be replaced by parameters of another type too,
+so a preparation made with a placeholder such as `nothing` serves the real parameters. Every other
+back end, and an `AutoSparse` back end that detects its sparsity pattern, is bound by
+[`prep_context_type`](@ref) to the type of the parameters it was prepared with, and a call with
+others raises `ArgumentError`. A detected pattern is the pattern at the values of the parameters of
+the preparation; parameters whose values change it give an incomplete Jacobian.
 
 `AutoEnzyme` reaches the `Array` path through DifferentiationInterface like any other back end, but
 it needs runtime activity for the parameter context —

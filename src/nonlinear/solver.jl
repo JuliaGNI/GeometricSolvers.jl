@@ -14,13 +14,18 @@ and parameters `p`: its workspace, its AD preparation and its rule state, in one
 method. In R1 (`SVector`, `MVector` or `Number`), `init_state` is allocation-free and returns an
 `isbits` state when `prob` and `method` are `isbits`.
 
-The state holds for the parameters of every later [`solve!!`](@ref), whatever their value and type,
-so `p` may be a placeholder such as `nothing` where the parameters of the solves are not at hand,
-or where they hold the solver itself. The one exception is an `AutoSparse` Jacobian back end that
-detects its sparsity pattern in the preparation: there the state holds for parameters of
-`typeof(p)` only, and a solve with others raises `ArgumentError` (see [`prepare_ad`](@ref)). The
-residual can be evaluated at `p` while the state is built, by the AD preparation among others, so
-it must accept it.
+The state holds for the parameters of every later [`solve!!`](@ref), of the type of `p` or of
+another, so `p` may be a placeholder such as `nothing` where the parameters of the solves are not
+at hand, or where they hold the solver itself. This holds for the default Jacobian, an analytic
+one, and the DifferentiationInterface back ends `AutoFiniteDiff`, `AutoForwardDiff` and
+`AutoEnzyme`. Any other back end, and an `AutoSparse` back end that detects its sparsity pattern,
+holds for parameters of `typeof(p)` only: an evaluation of its Jacobian, its Jacobian–vector
+product or, for a [`StationarityProblem`](@ref), its gradient with others raises `ArgumentError`
+(see [`prepare_ad`](@ref) and [`prep_context_type`](@ref)). A detected pattern is the pattern at
+the values of `p`, and the values of later parameters are not checked against it. Parameters that
+hold a `ForwardDiff.Dual` are refused by [`solve!!`](@ref) whatever the state. The residual can be
+evaluated at `p` while the state is built, by the AD preparation among others, so it must accept
+it.
 """
 function init_state end
 
@@ -233,7 +238,8 @@ Run the nonlinear solver loop from `x₀` using `state = init_state(method, prob
 and calls `solve!!(state₀, prob, x_i, m, p_i, opt)` in each work-item.
 
 Between `init_state` and `solve!!`, and between two calls of `solve!!`, a caller may change the
-values of `x₀` and both the values and the type of `p`, as [`init_state`](@ref) states; `prob` and
+values of `x₀` and the values of `p`, and the type of `p` within the limits that
+[`init_state`](@ref) states; `prob` and
 `method` stay those of `init_state`. A [`NonlinearSolver`](@ref) holds them in its fields `prob`,
 `method`, `options` and `state`, so `solve!!(solver.state, solver.prob, x, solver.method, p,
 solver.options)` solves with parameters `p` of a type other than those of [`init`](@ref).
@@ -448,7 +454,7 @@ workspace and AD preparation in `state`, the iterate `x` and the parameters `p`,
 `x::X` and `p::Q`. It keeps the element type `T` and the length `n` of `x` and the types `X` of `x`
 and `Q` of `p`, which [`solve!`](@ref) checks. The fields `prob`, `method`, `options` and `state`
 are public and read-only: they are the arguments of [`solve!!`](@ref), which solves with
-parameters of any type (see [`init_state`](@ref)).
+parameters of another type within the limits that [`init_state`](@ref) states.
 Build it with [`init(prob, x₀, method, p; options = nothing, kwargs...)`](@ref init) and solve
 with [`solve!(solver)`](@ref solve!) or [`solve!(solver, x, p)`](@ref solve!).
 """
@@ -482,8 +488,8 @@ not mutate `x₀`; it holds a `StaticArray` or a `Number` `x₀` and `p` themsel
 object whose type holds a `ForwardDiff.Dual`; a residual that contains a `ForwardDiff.Dual` on
 primal `x` and `p` raises an `ArgumentError` in [`solve!`](@ref), from [`solve!!`](@ref).
 [`solve!`](@ref) takes parameters of the type of `p` only; [`solve!!`](@ref) on the fields of the
-solver takes parameters of any type, so `p` may be a placeholder such as `nothing` that the
-residual accepts (see [`init_state`](@ref)).
+solver takes parameters of another type within the limits that [`init_state`](@ref) states, so `p`
+may be a placeholder such as `nothing` that the residual accepts.
 """
 function init(
         prob::AbstractNonlinearProblem, x₀, method, p = nothing;
