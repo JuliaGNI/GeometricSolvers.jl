@@ -32,7 +32,9 @@ so that a compat-only bump can be told apart from an interface change.
     `KnownHessianSparsityDetector` or `NoSparsityDetector`), whose pattern is that of the
     preparation's parameters. Each stays bound to the type of the parameters it was prepared
     with: `jacobian!!`, `jvp!!` and the stationarity gradient raise an `ArgumentError` on another
-    type, which names the reason. A detected pattern is not checked against later parameter
+    type, which names the reason. A matrix-free solve, through `prepare_jvp`, differentiates an
+    `AutoSparse` back end through its dense back end, whose limit applies there. A detected
+    pattern is not checked against later parameter
     values. The internal `prep_context_type` gives that type, and `DIJacobian` and
     `DIStationarity` gain a last type parameter `C` for it.
 
@@ -40,7 +42,8 @@ so that a compat-only bump can be told apart from an interface change.
 
 - **The docstrings of `init_state`, `solve!!` and `init` state what a caller may change between
   `init` or `init_state` and `solve!!`:** the values of `x₀`, the values of `p`, and the type of
-  `p` for the back ends above; a `p` that holds a `ForwardDiff.Dual` stays refused. `prob` and
+  `p` for the back ends above; `solve!!` still refuses a residual that contains a
+  `ForwardDiff.Dual`. `prob` and
   `method` stay. The fields `prob`, `method`, `options` and `state` of `NonlinearSolver`
   are documented as public and read-only; this is additive.
 

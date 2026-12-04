@@ -18,14 +18,16 @@ The state holds for the parameters of every later [`solve!!`](@ref), of the type
 another, so `p` may be a placeholder such as `nothing` where the parameters of the solves are not
 at hand, or where they hold the solver itself. This holds for the default Jacobian, an analytic
 one, and the DifferentiationInterface back ends `AutoFiniteDiff`, `AutoForwardDiff` and
-`AutoEnzyme`. Any other back end, and an `AutoSparse` back end that detects its sparsity pattern,
-holds for parameters of `typeof(p)` only: an evaluation of its Jacobian, its Jacobian–vector
-product or, for a [`StationarityProblem`](@ref), its gradient with others raises `ArgumentError`
-(see [`prepare_ad`](@ref) and [`prep_context_type`](@ref)). A detected pattern is the pattern at
-the values of `p`, and the values of later parameters are not checked against it. Parameters that
-hold a `ForwardDiff.Dual` are refused by [`solve!!`](@ref) whatever the state. The residual can be
-evaluated at `p` while the state is built, by the AD preparation among others, so it must accept
-it.
+`AutoEnzyme`, alone or in an `AutoSparse` with a known pattern. Any other back end, and an
+`AutoSparse` back end that detects its sparsity pattern, holds for parameters of `typeof(p)` only:
+an evaluation of its Jacobian, its Jacobian–vector product or, for a [`StationarityProblem`](@ref),
+its gradient with others raises `ArgumentError` (see [`prepare_ad`](@ref) and
+[`prep_context_type`](@ref)). A matrix-free linear method, such as [`GMRES`](@ref), differentiates
+an `AutoSparse` back end through its dense back end, so the limit of that dense back end applies
+there. A detected pattern is the pattern at the values of `p`, and the values of later parameters
+are not checked against it. [`solve!!`](@ref) raises `ArgumentError` on a residual that contains a
+`ForwardDiff.Dual`, whatever the state. The residual can be evaluated at `p` while the state is
+built, by the AD preparation among others, so it must accept it.
 """
 function init_state end
 

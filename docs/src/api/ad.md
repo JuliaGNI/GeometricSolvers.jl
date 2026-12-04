@@ -48,8 +48,10 @@ whole time-stepping loop. Under `AutoForwardDiff()`, `AutoFiniteDiff()` and `Aut
 so a preparation made with a placeholder such as `nothing` serves the real parameters. Every other
 back end, and an `AutoSparse` back end that detects its sparsity pattern, is bound by
 [`prep_context_type`](@ref) to the type of the parameters it was prepared with, and a call with
-others raises `ArgumentError`. A detected pattern is the pattern at the values of the parameters of
-the preparation; parameters whose values change it give an incomplete Jacobian.
+others raises `ArgumentError`. [`prepare_jvp`](@ref) prepares an `AutoSparse` back end through its
+dense back end, so the limit of that dense back end applies there. A detected pattern is the
+pattern at the values of the parameters of the preparation; parameters whose values change it give
+an incomplete Jacobian.
 
 `AutoEnzyme` reaches the `Array` path through DifferentiationInterface like any other back end, but
 it needs runtime activity for the parameter context —
