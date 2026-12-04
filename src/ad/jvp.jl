@@ -7,7 +7,9 @@
 # Through DifferentiationInterface that is its prepared `pushforward!`; through the chunked mode
 # one `N = 1` dual pass in its own buffers, which leaves the Jacobian buffers untouched.
 
-function jvp!!(Jv, prep::DIJacobian, prob, x, v, p)
+function jvp!!(
+        Jv, prep::DIJacobian{<:Any, <:Any, <:Any, <:Any, C}, prob, x, v, p) where {C}
+    check_context(prep.backend, C, p)
     DI.pushforward!(
         prob.F, prep.y, (Jv,), prep.jvpprep, prep.backend, x, (v,), DI.Constant(p))
     return Jv

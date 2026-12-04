@@ -4,8 +4,9 @@ solvers run on the CPU and on CUDA, ROCm and Metal devices through KernelAbstrac
 """
 module GeometricSolvers
 
-using ADTypes: AbstractADType, AutoFiniteDiff, AutoForwardDiff, AutoSparse,
-               KnownJacobianSparsityDetector, coloring_algorithm, dense_ad
+using ADTypes: AbstractADType, AutoEnzyme, AutoFiniteDiff, AutoForwardDiff, AutoSparse,
+               KnownHessianSparsityDetector, KnownJacobianSparsityDetector,
+               NoSparsityDetector, coloring_algorithm, dense_ad, sparsity_detector
 using Adapt: Adapt
 import CommonSolve: init, solve, solve!
 using DifferentiationInterface: DifferentiationInterface as DI

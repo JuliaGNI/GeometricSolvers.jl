@@ -575,8 +575,11 @@ derivative of a gradient map: a back end of finite differences would differentia
 finite-difference gradient, whose noise then swamps the outer difference. The Hessian is taken over
 the whole state, so a state far longer than the unknown set costs more here than under
 `AutoForwardDiff()`, which sweeps `E × U` only.
+
+`C` is the type of the parameters that the gradient and the Hessian take, which
+[`prep_context_type`](@ref) gives; another type raises `ArgumentError`.
 """
-struct DIStationarity{B <: AbstractADType, G, GP, HP, H}
+struct DIStationarity{B <: AbstractADType, G, GP, HP, H, C}
     backend::B
     grad_full::G
     gradprep::GP
@@ -584,6 +587,13 @@ struct DIStationarity{B <: AbstractADType, G, GP, HP, H}
     hess_full::H
     e_idx::Vector{Int}
     u_idx::Vector{Int}
+end
+
+function DIStationarity(::Type{C}, backend::B, grad_full::G, gradprep::GP, hessprep::HP,
+        hess_full::H, e_idx::Vector{Int},
+        u_idx::Vector{Int}) where {C, B <: AbstractADType, G, GP, HP, H}
+    return DIStationarity{B, G, GP, HP, H, C}(
+        backend, grad_full, gradprep, hessprep, hess_full, e_idx, u_idx)
 end
 
 function prepare_ad(
@@ -599,15 +609,18 @@ function prepare_ad(
     n = length(r)
     _, _, e_cpu, u_cpu = _build_pos_maps(prob, M, n)
     grad_full = similar(x)
-    gradprep = DI.prepare_gradient(prob.S, backend, x, DI.Constant(p))
+    gradprep = DI.prepare_gradient(prob.S, backend, x, DI.Constant(p); strict = Val(false))
     hess_full = similar(x, eltype(x), M, M)
-    hessprep = DI.prepare_hessian(prob.S, backend, x, DI.Constant(p))
-    return DIStationarity(backend, grad_full, gradprep, hessprep, hess_full, e_cpu, u_cpu)
+    hessprep = DI.prepare_hessian(prob.S, backend, x, DI.Constant(p); strict = Val(false))
+    C = prep_context_type(backend, p)
+    return DIStationarity(
+        C, backend, grad_full, gradprep, hessprep, hess_full, e_cpu, u_cpu)
 end
 
 function _stationarity_residual_r3!(
-        F::AbstractVector, prep::DIStationarity,
-        prob::StationarityProblem, x::AbstractVector, p, b_eff)
+        F::AbstractVector, prep::DIStationarity{<:Any, <:Any, <:Any, <:Any, <:Any, C},
+        prob::StationarityProblem, x::AbstractVector, p, b_eff) where {C}
+    check_context(prep.backend, C, p)
     DI.gradient!(prob.S, prep.grad_full, prep.gradprep, prep.backend, x, DI.Constant(p))
     e_idx = prep.e_idx
     @inbounds for a in eachindex(F, e_idx)
@@ -625,7 +638,9 @@ function residual!!(
 end
 
 function _stationarity_hessian_r3!(
-        prep::DIStationarity, prob::StationarityProblem, x::AbstractVector, p)
+        prep::DIStationarity{<:Any, <:Any, <:Any, <:Any, <:Any, C},
+        prob::StationarityProblem, x::AbstractVector, p) where {C}
+    check_context(prep.backend, C, p)
     DI.hessian!(prob.S, prep.hess_full, prep.hessprep, prep.backend, x, DI.Constant(p))
     return prep.hess_full
 end

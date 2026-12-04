@@ -63,5 +63,14 @@ const BACKEND = AutoEnzyme(; mode = Enzyme.set_runtime_activity(Enzyme.Forward))
         q = 3 .* p
         jacobian!!(J, sprep, scaled, x, q)
         @test J ≈ forwarddiff_jacobian(Scaled(), x, q) rtol = 8 * eps(T)
+
+        # and a preparation with parameters of another type, here integers, holds for these:
+        # the contract of `init_state` that a caller may change the type of the parameters
+        pint = collect(1:N_AD)
+        iprep = prepare_ad(BACKEND, prob, r, x, pint)
+        jacobian!!(J, iprep, prob, x, p)
+        @test J ≈ forwarddiff_jacobian(prob.F, x, p) rtol = 8 * eps(T)
+        jvp!!(Jv, iprep, prob, x, v, p)
+        @test Jv ≈ J * v rtol = 8 * eps(T)
     end
 end

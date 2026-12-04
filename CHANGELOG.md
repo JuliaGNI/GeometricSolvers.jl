@@ -7,6 +7,47 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [Unreleased] — targeting 0.1.4
+
+### Bug Fixes
+
+- **A solver state built with parameters of one type solves with parameters of another type for
+  the DifferentiationInterface back ends `AutoFiniteDiff`, `AutoForwardDiff` and `AutoEnzyme`.**
+  This covers an `AutoSparse` of them with a `jacobian_prototype` or a
+  `KnownJacobianSparsityDetector`, and the `StationarityProblem` path through DI's gradient and
+  Hessian. Before,
+  `init(prob, x₀, Newton(jacobian = AutoFiniteDiff()), nothing)` followed by
+  `solve!!(solver.state, solver.prob, x, solver.method, p, solver.options)` with a real `p`
+  threw DI's `PreparationMismatchError` at the first Jacobian, because `prepare_ad`,
+  `prepare_jvp` and the `DIStationarity` preparation prepared in DI's strict mode, which binds the
+  preparation to the type of the `Constant(p)` context. They now prepare with
+  `strict = Val(false)`. The chunked ForwardDiff path (`AutoForwardDiff()`, the default) and an
+  analytic Jacobian were not affected.
+  - **Why it matters:** a caller whose parameters hold the solver, such as a time integrator,
+    builds the state with `p = nothing` and passes the real parameters to each `solve!!`, which
+    makes the step free of runtime dispatch and allocation.
+  - **The exceptions:** every other back end, whose prepared state may hold the parameter type
+    (Mooncake's does, and refuses another type), and an `AutoSparse` back end that detects its
+    sparsity pattern during preparation (a detector other than `KnownJacobianSparsityDetector`,
+    `KnownHessianSparsityDetector` or `NoSparsityDetector`), whose pattern is that of the
+    preparation's parameters. Each stays bound to the type of the parameters it was prepared
+    with: `jacobian!!`, `jvp!!` and the stationarity gradient raise an `ArgumentError` on another
+    type, which names the reason. A matrix-free solve, through `prepare_jvp`, differentiates an
+    `AutoSparse` back end through its dense back end, whose limit applies there. A detected
+    pattern is not checked against later parameter
+    values. The internal `prep_context_type` gives that type, and `DIJacobian` and
+    `DIStationarity` gain a last type parameter `C` for it.
+
+### Changed
+
+- **The docstrings of `init_state`, `solve!!` and `init` state what a caller may change between
+  `init` or `init_state` and `solve!!`:** the values of `x₀`, the values of `p`, and the type of
+  `p` for the back ends above; `solve!!` still refuses a residual that contains a
+  `ForwardDiff.Dual`. `prob` and
+  `method` stay. The fields `prob`, `method`, `options` and `state` of `NonlinearSolver`
+  are documented as public and read-only; this is additive.
+
+
 ## [0.1.3] — 2026-12-03
 
 ### Measurement scripts
