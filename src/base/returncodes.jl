@@ -10,8 +10,9 @@ Why a solve or a step ended, stored in one byte so that a status fits a GPU regi
 - `SINGULAR`: a factorisation failed, as [`factorize!!`](@ref) states; it does not throw.
 - `NONFINITE`: a residual, a step or a norm is not finite.
 - `LINESEARCH_FAILED`: the globalisation found no acceptable step.
-- `NOBRACKET`: the two ends of the bracket of an [`IntervalNonlinearProblem`](@ref) have the
-  same sign or are equal, and neither passes the residual test.
+- `NOBRACKET`: in a solve of an [`IntervalNonlinearProblem`](@ref), both end values are
+  finite, neither end passes the residual test, and the ends have the same sign bit or
+  `a == b`.
 """
 @enum ReturnCode::UInt8 SUCCESS STALLED MAXITERS SINGULAR NONFINITE LINESEARCH_FAILED NOBRACKET
 
