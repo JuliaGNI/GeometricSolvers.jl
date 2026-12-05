@@ -194,8 +194,11 @@ function _launch!(X, out, prob, m, p, opt, state₀, order, workgroupsize)
     return out
 end
 
+# The counts of the six codes of a nonlinear solve, the fields of `ReturnCodeCounts`; no solve of
+# a batch returns `NOBRACKET`.
 function _tally_return_codes(codes_host::Vector{ReturnCode})
-    return ReturnCodeCounts(map(c -> count(==(c), codes_host), instances(ReturnCode)))
+    return ReturnCodeCounts(map(c -> count(==(c), codes_host),
+        (SUCCESS, STALLED, MAXITERS, SINGULAR, NONFINITE, LINESEARCH_FAILED)))
 end
 
 # The workgroup size of a launch, refused unless it is a positive count: a non-positive one is a

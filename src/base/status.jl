@@ -159,7 +159,8 @@ end
 
 Name the stopping test that ended a converged solve: `:stationarity` when `status.stationary`
 is set, `:contraction` when `status.contracted` is set, `:residual` when the solve converged by
-the residual test, and `:none` when the solve did not converge.
+the residual test or, in a solve of an [`IntervalNonlinearProblem`](@ref), by the width stop of
+the bracket, and `:none` when the solve did not converge.
 """
 @inline function stopping_test(status::SolverStatus)
     isconverged(status) || return :none
@@ -232,6 +233,8 @@ function record(status::SolverStatus{R}, info::StepInfo{R}) where {R}
         status.reused)
 end
 
+# The counts of a batch of nonlinear solves, one per code that such a solve returns: every code
+# but `NOBRACKET`, which only an interval solve returns.
 const ReturnCodeCounts = NamedTuple{
     (:SUCCESS, :STALLED, :MAXITERS, :SINGULAR, :NONFINITE, :LINESEARCH_FAILED),
     NTuple{6, Int}

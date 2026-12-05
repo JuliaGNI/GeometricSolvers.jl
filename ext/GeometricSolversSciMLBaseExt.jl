@@ -15,7 +15,8 @@ const SCIML_RETCODES = (
     SciMLBase.ReturnCode.MaxIters,
     SciMLBase.ReturnCode.InternalLinearSolveFailed,
     SciMLBase.ReturnCode.Unstable,
-    SciMLBase.ReturnCode.InternalLineSearchFailed
+    SciMLBase.ReturnCode.InternalLineSearchFailed,
+    SciMLBase.ReturnCode.InitialFailure
 )
 
 GeometricSolvers.sciml_retcode(code::ReturnCode) = SCIML_RETCODES[Integer(code) + 1]
