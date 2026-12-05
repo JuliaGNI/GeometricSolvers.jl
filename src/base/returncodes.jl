@@ -11,7 +11,7 @@ Why a solve or a step ended, stored in one byte so that a status fits a GPU regi
 - `NONFINITE`: a residual, a step or a norm is not finite.
 - `LINESEARCH_FAILED`: the globalisation found no acceptable step.
 - `NOBRACKET`: the two ends of the bracket of an [`IntervalNonlinearProblem`](@ref) have the
-  same sign, and neither passes the residual test.
+  same sign or are equal, and neither passes the residual test.
 """
 @enum ReturnCode::UInt8 SUCCESS STALLED MAXITERS SINGULAR NONFINITE LINESEARCH_FAILED NOBRACKET
 

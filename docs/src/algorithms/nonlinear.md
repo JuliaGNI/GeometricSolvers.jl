@@ -173,7 +173,8 @@ solves an [`IntervalNonlinearProblem`](@ref) with `solve(prob, (a, b), ITP(), p)
 `(x, status)`. Each step interpolates by regula falsi, truncates towards the midpoint and projects
 into an interval about the midpoint, so that it takes at most ``n_{1/2} + n_0`` interior
 evaluations, where bisection takes ``n_{1/2} = \lceil \log_2((b - a)/(2ε)) \rceil``. Two ends of
-the same sign return `NOBRACKET`.
+the same sign return `NOBRACKET`, as does a bracket with `a == b` where neither end passes the
+residual test.
 
 ```jldoctest nonlinear
 julia> prob = IntervalNonlinearProblem((x, p) -> x^3 - 2x - p);

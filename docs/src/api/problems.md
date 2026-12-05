@@ -106,7 +106,8 @@ make_pic_elimination_problem
 An [`IntervalNonlinearProblem`](@ref) holds a scalar function `f(x, p)`, and
 `solve(prob, (a, b), ITP(), p; options)` finds a root of it in the bracket `(a, b)` with the
 [`ITP`](@ref) method. The solve returns `(x, status)`, with the code `NOBRACKET` where the ends
-have the same sign; it has no `init` and no `solve!`. The interval problem is no
+have the same sign or are equal, and neither passes the residual test; it has no `init` and no
+`solve!`. The interval problem is no
 [`AbstractNonlinearProblem`](@ref), and `ITP` is no [`NonlinearMethod`](@ref).
 `IntervalNonlinearProblem`, `ITP` and `NOBRACKET` are exported.
 
