@@ -1302,9 +1302,9 @@
 ### K147 · With `regularization = μ > 0`, the trust-region steps model `J + μ I`, so they end far from the root where a line search makes progress
 
 - **location:** `src/nonlinear/newton.jl:2017` (the dense `DogLeg`, `dogleg_step` on the
-  regularized Jacobian), `:2564` (`dogleg_step_mf` on `GMRES`, on the Arnoldi relation of the inner
-  solve on `J + μ I`, `RegularizedJVP`, `:2390`), `:2765` (the `DogLeg` on `MINRESQLP`,
-  `SymmetricJVP` of the operator on `J + μ I`, `:2672`), `:2748` (`steihaug_step!!` on that
+  regularized Jacobian), `:2563` (`dogleg_step_mf` on `GMRES`, on the Arnoldi relation of the inner
+  solve on `J + μ I`, `RegularizedJVP`, `:2389`), `:2764` (the `DogLeg` on `MINRESQLP`,
+  `SymmetricJVP` of the operator on `J + μ I`, `:2671`), `:2747` (`steihaug_step!!` on that
   operator)
 - **evidence:** The model of each trust-region step is built on `J + μ I`, so its predicted
   reduction is that of the regularized system and not of `‖F‖`. With `F(x) = x − 1` on three
@@ -1794,8 +1794,8 @@
 ### K184 · With `regularization = μ > 0`, the trust-region steps on `GMRES` and `MINRESQLP` record the linear residual of `J + μ I` for the Choice 1 forcing term of the next step
 
 - **location:** `src/nonlinear/newton.jl:2436` (`ws.linres = info.resnorm` of the inner solve on
-  `J + μ I`, which the `DogLeg` branch of the `GMRES` step at `:2561` keeps), `:2756` (the
-  `MINRESQLP` step records `inner.resnorm` before its `DogLeg` branch at `:2762`), `:2750` (the
+  `J + μ I`, which the `DogLeg` branch of the `GMRES` step at `:2560` keeps), `:2755` (the
+  `MINRESQLP` step records `inner.resnorm` before its `DogLeg` branch at `:2761`), `:2749` (the
   `Steihaug` step records the model residual of `steihaug_step!!` on the operator of `J + μ I`)
 - **evidence:** With `F = A x + x³/4 − b` and, for `MINRESQLP`, the gradient of the action of the
   symmetric part (`regularized_case` in `test/nonlinear/fixedkrylov.jl`), `μ = 0.5`,
