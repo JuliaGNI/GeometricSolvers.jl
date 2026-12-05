@@ -53,6 +53,7 @@ const TESTS = [
         "Contraction rate, round-off stop and kept factor" => "nonlinear/stopping.jl",
         "Default method" => "nonlinear/default.jl",
         "Newton" => "nonlinear/newton.jl",
+        "Factor precision of Newton" => "nonlinear/factor_precision.jl",
         "Jacobian-initialised Broyden updates" => "nonlinear/broyden.jl",
         "Kronecker stage solver" => "nonlinear/kronecker.jl",
         "Iterative refinement" => "nonlinear/refinement.jl",

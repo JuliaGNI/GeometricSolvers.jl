@@ -7,6 +7,27 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [Unreleased] — targeting 0.1.5
+
+### Bug Fixes
+
+- **A `Newton` whose factor precision `TF` is wider than the working precision `T` no longer
+  runs the mixed-precision remedy chain.** Before, every `TF` other than `T` counted as mixed: a
+  step whose factor failed or whose refinement failed in `TF`, or two slow steps, ran the remedy
+  chain of the page *Mixed precision* and then refactorised the Jacobian in `T`, which is narrower
+  than `TF`. The status then read `promoted == true` with one step failure, and for
+  `SVDFactorization(Float32)` or `SVDFactorization(Float64)` at `T = Float16` under
+  `Backtracking()` the refactorisation raised `MethodError: no method matching
+  factorize!!(::DenseSVD{Matrix{Float16}, …}, ::SVDFactorization{Float16, Nothing},
+  ::Matrix{Float16})`. Only a `TF` narrower than `T`, `eps(real(TF)) > eps(real(T))`, is a
+  mixed-precision solve now. A wider `TF` takes the step of a solve in `T`: one factorisation in
+  `TF` and one solve per step, no refinement stage, no promotion and no factor slot in `T`
+  (`promoted_factors` is `nothing`), and a `refinement` keyword has no effect on the step there.
+  - **Who is affected:** a caller with a factor wider than its iterate, such as a `Float16`
+    integrator with `SVDFactorization(Float32)`. A `TF` equal to or narrower than `T` solves as
+    before.
+
+
 ## [0.1.4] — 2026-12-04
 
 ### Bug Fixes
