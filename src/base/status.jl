@@ -232,6 +232,8 @@ function record(status::SolverStatus{R}, info::StepInfo{R}) where {R}
         status.reused)
 end
 
+# The counts of a batch of nonlinear solves, one per code that such a solve returns: every code
+# but `NOBRACKET`, which only an interval solve returns.
 const ReturnCodeCounts = NamedTuple{
     (:SUCCESS, :STALLED, :MAXITERS, :SINGULAR, :NONFINITE, :LINESEARCH_FAILED),
     NTuple{6, Int}

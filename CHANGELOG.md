@@ -7,6 +7,26 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [Unreleased] — targeting 0.1.5
+
+### New Features
+
+- **A bracketing scalar root finder: `IntervalNonlinearProblem`, `ITP` and the return code
+  `NOBRACKET`, in `src/nonlinear/interval.jl`.** `solve(IntervalNonlinearProblem(f), (a, b),
+  ITP(), p; options)` finds a root of `f(x, p)` in the bracket `(a, b)` by the ITP method of
+  Oliveira and Takahashi (ACM Trans. Math. Softw. 47(1), 2021, doi:10.1145/3423597), and returns
+  `(x, status)` with a `SolverStatus` in the floating-point type of the bracket. It takes at most
+  `n½ + n0` interior evaluations, where bisection takes `n½`, and fewer on a smooth function: on a
+  model of the root find of a PGLRK step, 8 to 11 evaluations of `f` in all, ends included. The
+  returned `x` is always a point where `f` was evaluated, and a warm solve with an isbits `f`
+  allocates nothing.
+  - **The tolerances are those of an interval:** `f_reltol` is relative to the larger `|f|` at the
+    two ends, and `x_reltol` to the larger end in magnitude; the solve reads `f_abstol`,
+    `f_reltol`, `x_abstol`, `x_reltol` and `max_iterations` only. There is no `init` or `solve!`.
+  - **`NOBRACKET` is a new `ReturnCode`**, the last one: two ends of the same sign return it, and
+    `sciml_retcode` maps it to `SciMLBase.ReturnCode.InitialFailure`. The counts of
+    `solve_batch!` keep their six fields, since no nonlinear solve returns it.
+
 ## [0.1.4] — 2026-12-04
 
 ### Bug Fixes

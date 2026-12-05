@@ -10,8 +10,10 @@ Why a solve or a step ended, stored in one byte so that a status fits a GPU regi
 - `SINGULAR`: a factorisation failed, as [`factorize!!`](@ref) states; it does not throw.
 - `NONFINITE`: a residual, a step or a norm is not finite.
 - `LINESEARCH_FAILED`: the globalisation found no acceptable step.
+- `NOBRACKET`: the two ends of the bracket of an [`IntervalNonlinearProblem`](@ref) have the
+  same sign, and neither passes the residual test.
 """
-@enum ReturnCode::UInt8 SUCCESS STALLED MAXITERS SINGULAR NONFINITE LINESEARCH_FAILED
+@enum ReturnCode::UInt8 SUCCESS STALLED MAXITERS SINGULAR NONFINITE LINESEARCH_FAILED NOBRACKET
 
 """
     sciml_retcode(code::ReturnCode) -> SciMLBase.ReturnCode.T
@@ -25,5 +27,6 @@ reads `sciml_retcode(status.code)`:
 - `SINGULAR` → `SciMLBase.ReturnCode.InternalLinearSolveFailed`
 - `NONFINITE` → `SciMLBase.ReturnCode.Unstable`
 - `LINESEARCH_FAILED` → `SciMLBase.ReturnCode.InternalLineSearchFailed`
+- `NOBRACKET` → `SciMLBase.ReturnCode.InitialFailure`
 """
 function sciml_retcode end

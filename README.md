@@ -68,8 +68,9 @@ and [Methods by regime](https://JuliaGNI.github.io/GeometricSolvers.jl/dev/guide
   `BatchEliminated`.
 
 `solve` and `solve!` return the solution and a `SolverStatus`, whose `code` (`SUCCESS`,
-`STALLED`, `MAXITERS`, `SINGULAR`, `NONFINITE`, `LINESEARCH_FAILED`) says why the solve ended;
-`solve_batch!` writes one status per system. A solve does not throw for a failure that it
+`STALLED`, `MAXITERS`, `SINGULAR`, `NONFINITE`, `LINESEARCH_FAILED`, and `NOBRACKET` for the
+bracket of an interval solve) says why the solve ended; `solve_batch!` writes one status per
+system. A solve does not throw for a failure that it
 detects.
 
 ### Package extensions
