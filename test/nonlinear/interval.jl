@@ -45,8 +45,8 @@ end
 
 # The width that a solve ends on at its width stop: `2ε`, and up to a few spacings of the floats
 # at the ends of the first bracket above it, where the projected point rounds outside its radius
-# and the count of `n½ + n₀` interior points stops the solve. The excess over `2ε` measured at
-# most 1.88 spacings in `Float32` and 1.33 in `Float64`, in 20 000 random jumps each.
+# and the count of `n½ + n₀` interior points stops the solve. The excess over `2ε` is at most
+# 1.88 spacings in `Float32` and 1.33 in `Float64` over a sample of 20 000 random jumps each.
 width_bound(a, b; kw...) = 2 * x_eps(a, b; kw...) + 4 * eps(max(abs(a), abs(b)))
 
 @testset "exports and the types of the API" begin
@@ -198,7 +198,7 @@ end
     @test isapprox(st.stepnorm, 0.3; rtol = 8eps())
 end
 
-@testset "T10: the PGLRK model takes at most 12 evaluations" begin
+@testset "the PGLRK model takes at most 12 evaluations" begin
     for (name, f, br) in PGLRK_CASES, scale in (1.0, end_scale(f, br))
 
         _, st = itp(f, br; f_abstol = 8eps() * scale, f_reltol = 0)
@@ -207,7 +207,7 @@ end
     end
 end
 
-@testset "T1: no sign change gives NOBRACKET" begin
+@testset "no sign change gives NOBRACKET" begin
     x, st = itp((x, _) -> x^2 + 1, (-1.0, 2.0))
     @test st.code === NOBRACKET
     @test st.iterations == 0
@@ -217,14 +217,14 @@ end
     @test st.stepnorm == 3
 end
 
-@testset "T2: the sign test reads the sign bits, and a tie takes the lower end" begin
+@testset "the sign test reads the sign bits, and a tie takes the lower end" begin
     x, st = itp((x, _) -> 1e-170, (0.0, 1.0); f_abstol = 0)
     @test st.code === NOBRACKET
     @test x == 0.0
     @test st.fnorm == 1e-170
 end
 
-@testset "T3: a root at an end is found before the sign test" begin
+@testset "a root at an end is found before the sign test" begin
     x, st = itp((x, _) -> x, (0.0, 1.0))
     @test st.code === SUCCESS
     @test st.iterations == 0
@@ -236,14 +236,14 @@ end
     @test st.fnorm == 0
 end
 
-@testset "T4: an end within the residual tolerance is a root" begin
+@testset "an end within the residual tolerance is a root" begin
     x, st = itp((x, _) -> x - 1e-12, (0.0, 1.0); f_abstol = 1e-10)
     @test st.code === SUCCESS
     @test st.iterations == 0
     @test x == 0.0
 end
 
-@testset "T5: a non-finite value at an end gives NONFINITE" begin
+@testset "a non-finite value at an end gives NONFINITE" begin
     x, st = itp((x, _) -> x < 0.5 ? NaN : x - 0.7, (0.0, 1.0))
     @test st.code === NONFINITE
     @test st.iterations == 0
@@ -260,7 +260,7 @@ end
     @test x == 1.0
 end
 
-@testset "T6: a non-finite value inside gives NONFINITE at that point" begin
+@testset "a non-finite value inside gives NONFINITE at that point" begin
     x, st = itp((x, _) -> abs(x - 0.5) < 0.2 ? NaN : x - 0.55, (0.0, 1.0))
     @test st.code === NONFINITE
     @test st.iterations == 1
@@ -310,7 +310,7 @@ end
     @test hc(1.0f0, 2.0f0^-10) == 9
 end
 
-@testset "T7: a bracket of zero width" begin
+@testset "a bracket of zero width" begin
     x, st = itp((x, _) -> x - 0.3, (0.3, 0.3))
     @test st.code === SUCCESS
     @test st.f_calls == 2
@@ -349,19 +349,19 @@ end
     @test st.iterations ≤ n_half(-1e300, 1e300; x_reltol = 0) + ITP().n0
 end
 
-@testset "T8: the truncation keeps a steep function cheap" begin
+@testset "the truncation keeps a steep function cheap" begin
     _, st = itp((x, _) -> x^9 - 1e-3, (-1.0, 1.0); f_abstol = 8eps(), f_reltol = 0)
     @test st.code === SUCCESS
     @test st.iterations ≤ 20
 end
 
-@testset "T9: the projection bounds a flat function by n½ + n₀" begin
+@testset "the projection bounds a flat function by n½ + n₀" begin
     _, st = itp(flat, (-1.0, 4.0); f_abstol = 0, f_reltol = 0)
     @test st.code === SUCCESS
     @test st.iterations ≤ n_half(-1.0, 4.0) + ITP().n0
 end
 
-@testset "T11: the width stop at adjacent floats is SUCCESS" begin
+@testset "the width stop at adjacent floats is SUCCESS" begin
     step(x, _) = x < 1 / 3 ? -1.0 : 1.0
     x, st = itp(step, (0.0, 1.0); f_abstol = 0, f_reltol = 0, x_abstol = 0, x_reltol = 0)
     @test st.code === SUCCESS
@@ -372,14 +372,14 @@ end
     @test st.fnorm == 1
 end
 
-@testset "T12: the relative residual test reads the larger end value" begin
+@testset "the relative residual test reads the larger end value" begin
     x, st = itp((x, _) -> x < 0 ? 1e-3x : 1e3x, (-1.0, 1.0); f_abstol = 0, f_reltol = 1e-5)
     @test st.code === SUCCESS
     @test st.iterations == 0
     @test x == -1.0
 end
 
-@testset "T13: max_iterations" begin
+@testset "max_iterations" begin
     f(x, _) = x - 1 / 3
     x, st = itp(f, (0.0, 1.0); f_abstol = 0, f_reltol = 0, max_iterations = 2)
     @test st.code === MAXITERS
@@ -414,13 +414,13 @@ end
     @test st.code === NOBRACKET
 end
 
-@testset "T14: the parameters reach f" begin
+@testset "the parameters reach f" begin
     x, st = itp((x, p) -> x - p, (0.0, 1.0), 0.25)
     @test st.code === SUCCESS
     @test x ≈ 0.25
 end
 
-@testset "T15: a Float32 solve stays in Float32" begin
+@testset "a Float32 solve stays in Float32" begin
     f(x, _) = x^3 - 2x - 5
     x, st = itp(f, (2.0f0, 3.0f0); options = Options(
         Float32; f_abstol = 16 * 8eps(Float32),
@@ -433,7 +433,7 @@ end
         f, (2.0f0, 3.0f0); options = Options(Float64))
 end
 
-@testset "T16: the input guards" begin
+@testset "the input guards" begin
     f(x, _) = x - 0.5
     @test_throws r"^ArgumentError: the bracket \(a, b\) needs a ≤ b" itp(f, (1.0, 0.0))
     @test_throws r"^ArgumentError: the bracket \(a, b\) needs finite ends" itp(f, (
@@ -471,7 +471,7 @@ end
         f, (0.0 + 0im, 1.0))
 end
 
-@testset "T17: an exception of f propagates" begin
+@testset "an exception of f propagates" begin
     @test_throws r"^DomainError with -1\.0" itp((x, _) -> sqrt(x), (-1.0, 1.0))
 end
 
@@ -481,7 +481,7 @@ allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
 struct ShiftedCubic end
 (::ShiftedCubic)(x, p) = x^3 - 2x - p
 
-@testset "T18: a warm solve allocates nothing in $T" for T in REAL_ELTYPES
+@testset "a warm solve allocates nothing in $T" for T in REAL_ELTYPES
     prob = IntervalNonlinearProblem(ShiftedCubic())
     opt = Options(T; f_abstol = 8eps(T), f_reltol = 0)
     run(br) = solve(prob, br, ITP(), T(5); options = opt)
@@ -489,7 +489,7 @@ struct ShiftedCubic end
     @test allocations(collect, (T(2), T(3))) > 0
 end
 
-@testset "T21: the bracket is promoted to one float type" begin
+@testset "the bracket is promoted to one float type" begin
     x, _ = itp((x, _) -> x - 0.5, (0, 1))
     @test x isa Float64
     x, st = itp((x, _) -> x - 0.5f0, (0, 1.0f0))
