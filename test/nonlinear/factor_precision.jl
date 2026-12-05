@@ -43,7 +43,7 @@ end
     m = Newton(; linsolve = SVDFactorization(Float32), globalization = Backtracking())
     x, st, fac_T = solve_row(PROB, x0, m)
     @test st.code === STALLED
-    @test st.promoted == false
+    @test !st.promoted
     @test st.step_failures == 0
     @test fac_T === nothing
     @test eltype(x) === Float16
@@ -67,7 +67,7 @@ const GLOBALIZATIONS = (Static(), Backtracking())
 
     x, st, fac_T = solve_row(PROB, T[0, 1], Newton(; linsolve = L(TF), globalization = g))
     @test st.code === (L === LUFactorization ? SINGULAR : STALLED)
-    @test st.promoted == false
+    @test !st.promoted
     @test st.step_failures == 0
     @test fac_T === nothing
     @test eltype(x) === T
@@ -141,7 +141,7 @@ end
         @test GS.is_mixed(solver.method, T) == !wider
         x, st = solve!(solver)
         @test st.code === SUCCESS
-        @test st.promoted == false
+        @test !st.promoted
         @test st.step_failures == 0
         @test isapprox(x, sqrt.(p); rtol = 8 * sqrt(eps(real(T))))
     end
@@ -159,7 +159,7 @@ end
             PROB, T[0, 1], Newton(; linsolve = L(Float64), refinement = Refinement(T), reuse))
         @test fac_T === nothing
         @test st.code === st_ref.code
-        @test st.promoted == false
+        @test !st.promoted
         @test st.step_failures == 0
         @test st.iterations == st_ref.iterations
         @test isapprox(x, x_ref; atol = 8 * eps(T))
@@ -243,5 +243,5 @@ end
         m = Newton(; linsolve = LUFactorization(TF))
         @test @inferred(GS.is_mixed(m, T)) == narrower(TF, T)
     end
-    @test GS.is_mixed(Newton(), Float64) == false
+    @test !GS.is_mixed(Newton(), Float64)
 end

@@ -1737,8 +1737,8 @@ end
 # in a precision wider than `T`, whose solve already reaches the precision of `T`, and
 # `m.refinement` otherwise.
 @inline function step_refinement(m::Newton, ::Type{T}) where {T}
-    return is_mixed(m, T) || factor_eltype(m.linsolve, T) === T ? m.refinement :
-           NoRefinement()
+    return eps(real(factor_eltype(m.linsolve, T))) < eps(real(T)) ? NoRefinement() :
+           m.refinement
 end
 
 # The result of the mixed-precision half of a step: the direction, the regularised Jacobian the
