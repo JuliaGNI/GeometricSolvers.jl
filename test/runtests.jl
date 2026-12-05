@@ -61,7 +61,8 @@ const TESTS = [
         "Nonlinear method supertype" => "nonlinear/methods.jl",
         "Solver loop hooks" => "nonlinear/hooks.jl",
         "Batched R2 nonlinear" => "nonlinear/batched.jl",
-        "Verified root certificates" => "nonlinear/certify.jl"
+        "Verified root certificates" => "nonlinear/certify.jl",
+        "Bracketing scalar root finder" => "nonlinear/interval.jl"
     ],
     "leastsquares" => [
         "R3 nonlinear" => "nonlinear/r3.jl",

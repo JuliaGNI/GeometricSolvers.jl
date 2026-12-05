@@ -114,7 +114,7 @@ _r2_scalar_problem() = NonlinearProblem(_r2_scalar_res, _r2_scalar_jac)
         @test isdefined(GeometricSolvers, :solve_batch!)
         @test :PerSystem in names(GeometricSolvers)
         @test :solve_batch! in names(GeometricSolvers)
-        @test Int.(instances(ReturnCode)) === Tuple(0:5)
+        @test Int.(instances(ReturnCode)) === Tuple(0:6)
     end
 
     @testset "PerSystem wrapper and shared vector parameters" begin

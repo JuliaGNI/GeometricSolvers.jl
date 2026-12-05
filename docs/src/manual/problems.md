@@ -4,8 +4,9 @@ CurrentModule = GeometricSolvers
 
 # [Problem types](@id problems)
 
-Every problem subtypes [`AbstractNonlinearProblem`](@ref). The three base problems hold functions
-only. The wrappers take a base problem and change the system that the solver sees.
+Every problem but [`IntervalNonlinearProblem`](@ref), which [`ITP`](@ref) solves, subtypes
+[`AbstractNonlinearProblem`](@ref). The three base problems hold functions only. The wrappers take
+a base problem and change the system that the solver sees.
 
 | problem | solves | methods |
 |:--|:--|:--|
@@ -17,6 +18,7 @@ only. The wrappers take a base problem and change the system that the solver see
 | [`BlockEliminated`](@ref) | the outer equations after the inner unknowns are eliminated | [`Newton`](@ref) |
 | [`VariableProjection`](@ref) | a separable least-squares problem by variable projection | [`Newton`](@ref), [`GaussNewton`](@ref) |
 | [`BatchEliminated`](@ref) | an outer system whose residual solves a batch of inner systems | a matrix-free [`Newton`](@ref) |
+| [`IntervalNonlinearProblem`](@ref) | a scalar ``f(x, p) = 0`` in a bracket ``(a, b)`` | [`ITP`](@ref) |
 
 ## `NonlinearProblem`
 
