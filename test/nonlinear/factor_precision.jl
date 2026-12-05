@@ -167,7 +167,7 @@ end
     # A regularised step along a reused factor refines with the product of `J + μ I`: with a
     # wider factor the refinement has no effect there either, and the state holds no buffer for
     # it.
-    for (T, TF) in ((Float16, Float32), (Float16, Float64), (Float32, Float64))
+    for (T, TF) in filter(((T, TF),) -> narrower(T, TF), PAIRS)
         rows = map((NoRefinement(), Refinement(T))) do refinement
             m = Newton(; linsolve = L(TF), refinement, regularization = T(1e-3),
                 reuse = Int32(3))
