@@ -124,7 +124,7 @@ end
     _, st = itp(flat, (-1.0, 4.0); f_abstol = 0, f_reltol = 0)
     @test st.stepnorm ≤ width_bound(-1.0, 4.0)
     # brackets where rounding leaves the bracket a few ulps above `2ε` after `n½ + n₀` interior
-    # points, without the count in the width stop one point more
+    # points; a width stop without the count takes one point more there
     for (c, lo, hi, br) in ((0.5805097055341872, -1.0, 1.0e10, (-3.7, 2.2)),
         (0.4199915187762102, -0.001, 100000.0, (0.1, 0.9)))
         _, st = itp((x, _) -> x < c ? lo : hi, br; f_abstol = 0, f_reltol = 0)

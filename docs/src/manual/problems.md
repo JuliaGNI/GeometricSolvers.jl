@@ -17,6 +17,7 @@ only. The wrappers take a base problem and change the system that the solver see
 | [`BlockEliminated`](@ref) | the outer equations after the inner unknowns are eliminated | [`Newton`](@ref) |
 | [`VariableProjection`](@ref) | a separable least-squares problem by variable projection | [`Newton`](@ref), [`GaussNewton`](@ref) |
 | [`BatchEliminated`](@ref) | an outer system whose residual solves a batch of inner systems | a matrix-free [`Newton`](@ref) |
+| [`IntervalNonlinearProblem`](@ref) | a scalar ``f(x, p) = 0`` in a bracket ``(a, b)`` | [`ITP`](@ref) |
 
 ## `NonlinearProblem`
 

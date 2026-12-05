@@ -172,7 +172,8 @@ signs. It is no [`NonlinearMethod`](@ref) and does not enter the loop of [`solve
 solves an [`IntervalNonlinearProblem`](@ref) with `solve(prob, (a, b), ITP(), p)`, which returns
 `(x, status)`. Each step interpolates by regula falsi, truncates towards the midpoint and projects
 into an interval about the midpoint, so that it takes at most ``n_{1/2} + n_0`` interior
-evaluations, where bisection takes ``n_{1/2} = \lceil \log_2((b - a)/(2ε)) \rceil``. The solve
+evaluations, where bisection takes ``n_{1/2} = \lceil \log_2((b - a)/(2ε)) \rceil`` to reach
+the width ``2ε`` of the width stop that the docstring of [`solve`](@ref) states. The solve
 returns `NOBRACKET` where both end values are finite, neither end passes the residual test, and
 the ends have the same sign bit or `a == b`.
 
