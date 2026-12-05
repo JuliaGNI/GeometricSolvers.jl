@@ -25,8 +25,8 @@ so that a compat-only bump can be told apart from an interface change.
     `f_reltol`, `x_abstol`, `x_reltol` and `max_iterations` only. There is no `init` or `solve!`.
   - **`NOBRACKET` is a new `ReturnCode`**, the last one: an interval solve returns it where both
     end values are finite, neither end passes the residual test, and the ends have the same sign
-    bit or `a == b`; `sciml_retcode` maps it to `SciMLBase.ReturnCode.InitialFailure`. The counts of `solve_batch!` keep their six
-    fields, since no nonlinear solve returns it.
+    bit or `a == b`; `sciml_retcode` maps it to `SciMLBase.ReturnCode.InitialFailure`. The
+    counts of `solve_batch!` keep their six fields, since no nonlinear solve returns it.
 
 ## [0.1.4] — 2026-12-04
 
