@@ -4,8 +4,9 @@ CurrentModule = GeometricSolvers
 
 # [Problem types](@id problems)
 
-Every problem subtypes [`AbstractNonlinearProblem`](@ref). The three base problems hold functions
-only. The wrappers take a base problem and change the system that the solver sees.
+Every problem but [`IntervalNonlinearProblem`](@ref), which [`ITP`](@ref) solves, subtypes
+[`AbstractNonlinearProblem`](@ref). The three base problems hold functions only. The wrappers take
+a base problem and change the system that the solver sees.
 
 | problem | solves | methods |
 |:--|:--|:--|
