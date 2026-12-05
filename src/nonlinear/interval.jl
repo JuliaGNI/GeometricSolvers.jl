@@ -3,8 +3,8 @@
 
 The root find of a scalar function `f(x, p)` on a bracket `(a, b)`, which
 [`solve`](@ref)`(prob, (a, b), ITP(), p)` solves. It holds `f` and nothing else: the bracket and
-the parameters `p` are arguments of `solve`. It is no [`AbstractNonlinearProblem`](@ref), because no method of the nonlinear loop
-solves it.
+the parameters `p` are arguments of `solve`. It is no [`AbstractNonlinearProblem`](@ref),
+because no method of the nonlinear loop solves it.
 """
 struct IntervalNonlinearProblem{F}
     f::F
@@ -22,13 +22,17 @@ Each step takes the regula falsi point of the bracket, moves it towards the midp
 ``δ = κ_1 (b - a)^{κ_2}``, and projects it into the interval about the midpoint that keeps the
 bracket within ``2ε \\, 2^{n_{max} - j}`` after step ``j``, with ``n_{max} = n_{1/2} + n_0``. So
 the method takes at most ``n_{1/2} + n_0`` interior evaluations to reach the width ``2ε``, where
-bisection takes ``n_{1/2}``, and on a smooth function it takes fewer than bisection.
+bisection takes ``n_{1/2}``, and on a smooth function it takes fewer than bisection. Rounding can
+leave the last bracket a few ulps above ``2ε``; the solve then ends at ``n_{max}`` interior
+evaluations all the same.
 
 `κ1` is scale-free: the step uses ``κ_1 = \\hat κ_1 (b_0 - a_0)^{1 - κ_2}`` for the `κ1` given
 here as ``\\hat κ_1`` and the first bracket ``(a_0, b_0)``, so that ``δ`` scales with the bracket:
 ``δ = \\hat κ_1 (b_0 - a_0) ((b - a)/(b_0 - a_0))^{κ_2}``. The defaults are the
-package's own. `κ1 ≤ 0`, `κ2` outside ``[1, 1 + φ)`` with the golden ratio ``φ``, or `n0 < 0`
-raises an `ArgumentError`.
+package's own. A `κ1` that is not finite and positive in the floating-point type of the method,
+`κ2` outside ``[1, 1 + φ)`` with the golden ratio ``φ``, or `n0 < 0` raises an `ArgumentError`.
+The solve converts the method to the type of the bracket, so a `κ1` that is `0` or `Inf` there,
+such as `1e-50` in `Float32`, raises it at the solve, with that type named.
 
 `ITP` is no [`NonlinearMethod`](@ref): it solves an [`IntervalNonlinearProblem`](@ref) only.
 
@@ -46,7 +50,9 @@ struct ITP{R <: Real}
     κ2::R
     n0::Int32
     function ITP{R}(κ1::Real, κ2::Real, n0::Integer) where {R <: Real}
-        κ1 > 0 || throw(ArgumentError("ITP needs κ1 > 0"))
+        # the guard reads κ1 in `R`, so that a value that rounds to 0 or overflows there is refused
+        isfinite(R(κ1)) && R(κ1) > 0 ||
+            throw(ArgumentError("ITP needs a finite κ1 > 0 in $R, got κ1 = $κ1"))
         1 ≤ κ2 < 1 + Base.MathConstants.golden ||
             throw(ArgumentError("ITP needs 1 ≤ κ2 < 1 + φ, with φ the golden ratio"))
         0 ≤ n0 ≤ typemax(Int32) || throw(ArgumentError("ITP needs 0 ≤ n0 ≤ typemax(Int32)"))
@@ -78,17 +84,19 @@ The solve reads five fields of the options, with the tolerances taken relative t
   norm ``\\|F(x_0)\\|`` of a start;
 - the width stop ``b - a ≤ 2ε`` or `b ≤ nextfloat(a)` with
   ``ε = \\max(x_{abstol}, x_{reltol} \\max(|a_0|, |b_0|), \\mathrm{floatmin}(T))``, in place of
-  the step test on ``\\|x\\|_2``;
+  the step test on ``\\|x\\|_2``; it also holds after ``n_{1/2} + n_0`` interior evaluations,
+  where rounding can leave the bracket a few ulps above ``2ε``;
 - `max_iterations`, the cap on the interior evaluations.
 
 The other fields have no effect. The checks run in this order: both ends are evaluated, a value
 that is not finite returns `NONFINITE` at its end, an end that passes the residual test returns
-`SUCCESS`, two ends of the same sign (by `signbit`) return `NOBRACKET`, `max_iterations = 0`
-returns `MAXITERS`, and then the loop runs. Each pass of the loop returns `SUCCESS` at the width
-stop, else `MAXITERS` at the cap, else evaluates one interior point: a value there that is not
-finite returns `NONFINITE` at that point, and a value that passes the residual test returns
-`SUCCESS` there. The other returns, `SUCCESS` by the end test or the width stop, `NOBRACKET` and
-`MAXITERS`, take for `x` the end of the bracket with the smaller ``|f|``, the lower end on a tie. So `x` is always a point where `f` was
+`SUCCESS`, a bracket with `a == b` (also `(-0.0, 0.0)`) or two ends of the same sign (by
+`signbit`) return `NOBRACKET`, `max_iterations = 0` returns `MAXITERS`, and then the loop runs.
+Each pass of the loop returns `SUCCESS` at the width stop, else `MAXITERS` at the cap, else
+evaluates one interior point: a value there that is not finite returns `NONFINITE` at that point,
+and a value that passes the residual test returns `SUCCESS` there. The other returns, `SUCCESS` by
+the end test or the width stop, `NOBRACKET` and `MAXITERS`, take for `x` the end of the bracket
+with the smaller ``|f|``, the lower end on a tie. So `x` is always a point where `f` was
 evaluated.
 
 The status has `iterations` the interior evaluations, `f_calls = iterations + 2` (saturated),
@@ -132,20 +140,26 @@ end
 end
 
 function itp_solve(f::F, a::T, b::T, m::ITP{T}, p, opt::Options{T}) where {F, T}
-    w₀ = b - a
+    # `abs`, so that the bracket `(0.0, -0.0)` has the width `0.0`
+    w₀ = abs(b - a)
     fa = convert(T, f(a, p))
     fb = convert(T, f(b, p))
     isfinite(fa) || return a, interval_status(NONFINITE, 0, abs(fa), w₀)
     isfinite(fb) || return b, interval_status(NONFINITE, 0, abs(fb), w₀)
     ftol = max(opt.f_abstol, opt.f_reltol * max(abs(fa), abs(fb)))
     (abs(fa) ≤ ftol || abs(fb) ≤ ftol) && return end_point(SUCCESS, 0, a, fa, b, fb)
-    signbit(fa) == signbit(fb) && return end_point(NOBRACKET, 0, a, fa, b, fb)
+    # a bracket of zero width holds no root unless an end passed the residual test; `a == b`
+    # also catches `(-0.0, 0.0)`, whose ends can differ in their sign bits
+    (a == b || signbit(fa) == signbit(fb)) && return end_point(NOBRACKET, 0, a, fa, b, fb)
     opt.max_iterations == 0 && return end_point(MAXITERS, 0, a, fa, b, fb)
     ε = max(opt.x_abstol, opt.x_reltol * max(abs(a), abs(b)), floatmin(T))
     nmax = halving_count(w₀, ε) + Int(m.n0)
     n = 0
     while true
-        (b - a ≤ 2ε || b ≤ nextfloat(a)) && return end_point(SUCCESS, n, a, fa, b, fb)
+        # the width stop; after `nmax` interior points rounding can leave the bracket a few ulps
+        # above `2ε`, and the count stops it there, so that `nmax` bounds the interior points
+        (b - a ≤ 2ε || b ≤ nextfloat(a) || n ≥ nmax) &&
+            return end_point(SUCCESS, n, a, fa, b, fb)
         n ≥ opt.max_iterations && return end_point(MAXITERS, n, a, fa, b, fb)
         w = b - a
         x½ = a + w / 2
@@ -177,5 +191,5 @@ end
 # The end of the bracket `(a, b)` with the smaller `|f|`, the lower end on a tie, and its status.
 @inline function end_point(code::ReturnCode, n::Integer, a::T, fa::T, b::T, fb::T) where {T}
     x, fx = abs(fa) ≤ abs(fb) ? (a, fa) : (b, fb)
-    return x, interval_status(code, n, abs(fx), b - a)
+    return x, interval_status(code, n, abs(fx), abs(b - a))
 end

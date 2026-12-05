@@ -30,14 +30,24 @@ const PGLRK_BRACKET = (-2e-3, 2e-3)
 # `0.25` where `exp(−1/x²) = 1e-8`.
 flat(x, _) = (x == 0 ? -1e-8 : (x < 0 ? -1.0 : exp(-1 / x^2))) - 1e-8
 
-# `n½ = ⌈log₂((b₀ − a₀)/(2ε))⌉`, computed here in `BigFloat`, with `ε` as the root finder takes it
-# from the default `x_abstol = 0` and `x_reltol = 2eps`.
-function n_half(a, b; x_abstol = 0.0, x_reltol = 2eps(typeof(float(a))))
+# `ε` as the root finder takes it, by default from `x_abstol = 0` and `x_reltol = 2eps`.
+function x_eps(a, b; x_abstol = 0.0, x_reltol = 2eps(typeof(float(a))))
     T = typeof(float(a))
-    ε = max(T(x_abstol), T(x_reltol) * max(abs(a), abs(b)), floatmin(T))
+    return max(T(x_abstol), T(x_reltol) * max(abs(a), abs(b)), floatmin(T))
+end
+
+# `n½ = ⌈log₂((b₀ − a₀)/(2ε))⌉`, computed here in `BigFloat`.
+function n_half(a, b; kw...)
+    ε = x_eps(a, b; kw...)
     b - a ≤ 2ε && return 0
     return ceil(Int, log2((big(b) - big(a)) / (2 * big(ε))))
 end
+
+# The width that a solve ends on at its width stop: `2ε`, and up to a few spacings of the floats
+# at the ends of the first bracket above it, where the projected point rounds outside its radius
+# and the count of `n½ + n₀` interior points stops the solve. The excess over `2ε` measured at
+# most 1.88 spacings in `Float32` and 1.33 in `Float64`, in 20 000 random jumps each.
+width_bound(a, b; kw...) = 2 * x_eps(a, b; kw...) + 4 * eps(max(abs(a), abs(b)))
 
 @testset "exports and the types of the API" begin
     @test :IntervalNonlinearProblem in names(GeometricSolvers)
@@ -109,7 +119,83 @@ end
         _, st = itp((x, _) -> x < c ? lo : hi, br; f_abstol = 0, f_reltol = 0)
         @test st.code === SUCCESS
         @test st.iterations ≤ n_half(br...) + n0
+        @test st.stepnorm ≤ width_bound(br...)
     end
+    _, st = itp(flat, (-1.0, 4.0); f_abstol = 0, f_reltol = 0)
+    @test st.stepnorm ≤ width_bound(-1.0, 4.0)
+    # brackets where rounding leaves the bracket a few ulps above `2ε` after `n½ + n₀` interior
+    # points, without the count in the width stop one point more
+    for (c, lo, hi, br) in ((0.5805097055341872, -1.0, 1.0e10, (-3.7, 2.2)),
+        (0.4199915187762102, -0.001, 100000.0, (0.1, 0.9)))
+        _, st = itp((x, _) -> x < c ? lo : hi, br; f_abstol = 0, f_reltol = 0)
+        @test st.code === SUCCESS
+        @test st.iterations ≤ n_half(br...) + n0
+        @test st.stepnorm ≤ width_bound(br...)
+    end
+    a, b, r = 23852.07587575642, 23857.218842667648, 23855.62735661439
+    ε = 0.05142966911225814
+    _, st = itp((x, _) -> (x - r)^3, (a, b); f_abstol = 0, f_reltol = 0, x_abstol = ε,
+        x_reltol = 0, max_iterations = 1000)
+    @test st.code === SUCCESS
+    @test st.iterations ≤ n_half(a, b; x_abstol = ε, x_reltol = 0) + n0
+    @test st.stepnorm ≤ width_bound(a, b; x_abstol = ε, x_reltol = 0)
+    a32, b32, r32 = 0.03627412f0, 0.03627419f0, 0.036274165f0
+    _, st = itp(
+        (x, _) -> x < r32 ? -0.01f0 : 1.0f0, (a32, b32); f_abstol = 0, f_reltol = 0,
+        max_iterations = 1000)
+    @test st.code === SUCCESS
+    @test st.iterations ≤ n_half(a32, b32) + n0
+    @test st.stepnorm ≤ width_bound(a32, b32)
+end
+
+@testset "n0 sets the interior points above n½" begin
+    # the projection bounds the flat function by `n½ + n0` for each `n0`; at the default the
+    # bound is sharp, so a count that ignores `n0 = 0` takes one point more
+    @test itp(flat, (-1.0, 4.0); f_abstol = 0, f_reltol = 0)[2].iterations ==
+          n_half(-1.0, 4.0) + 1
+    for n0 in (0, 3)
+        _, st = solve(
+            IntervalNonlinearProblem(flat), (-1.0, 4.0), ITP(n0 = n0); f_abstol = 0,
+            f_reltol = 0)
+        @test st.code === SUCCESS
+        @test st.iterations ≤ n_half(-1.0, 4.0) + n0
+        @test st.stepnorm ≤ width_bound(-1.0, 4.0)
+    end
+end
+
+@testset "x_abstol sets the width stop" begin
+    for x_abstol in (1e-3, 0.07)
+        _, st = itp(
+            (x, _) -> x < 1 / 3 ? -1.0 : 1.0, (0.0, 1.0); f_abstol = 0, f_reltol = 0,
+            x_abstol, x_reltol = 0)
+        @test st.code === SUCCESS
+        @test st.iterations ≤ n_half(0.0, 1.0; x_abstol, x_reltol = 0) + ITP().n0
+        @test st.stepnorm ≤ 2x_abstol
+    end
+end
+
+@testset "κ2 sets the truncation, scaled by the first bracket" begin
+    # `x − 0.1s` on `[0, s]`: the first point is `0.3s` (regula falsi `0.1s`, moved by
+    # `δ = κ1 s = 0.2s` towards the midpoint), and the second, on `[0, 0.3s]`, is the regula falsi
+    # point `0.1s` moved by `δ = 0.2s (0.3)^κ2`, or the midpoint `0.15s` where `δ ≥ 0.05s`
+    second(κ2) = (δ = 0.2 * 0.3^κ2; δ < 0.05 ? 0.1 + δ : 0.15)
+    for κ2 in (1.0, 1.5, 2.0), s in (1.0, 2.0)
+
+        xs = Float64[]
+        g(x, _) = (push!(xs, x); x - 0.1s)
+        solve(
+            IntervalNonlinearProblem(g), (0.0, s), ITP(κ2 = κ2); f_abstol = 0, f_reltol = 0,
+            max_iterations = 2)
+        @test length(xs) == 4
+        @test isapprox(xs[3], 0.3s; rtol = 8eps())
+        @test isapprox(xs[4], second(κ2) * s; rtol = 8eps())
+    end
+    # an interior SUCCESS after two points reports the width of the bracket of its step
+    x, st = itp((x, _) -> x - 0.1, (0.0, 1.0); f_abstol = 0.0181, f_reltol = 0)
+    @test st.code === SUCCESS
+    @test st.iterations == 2
+    @test isapprox(x, 0.118; rtol = 8eps())
+    @test isapprox(st.stepnorm, 0.3; rtol = 8eps())
 end
 
 @testset "T10: the PGLRK model takes at most 12 evaluations" begin
@@ -237,6 +323,24 @@ end
     # zero width and zero tolerances: `ε = floatmin`, and `n½ = 0` with no `log2(0)`
     x, st = itp((x, _) -> x - 0.7, (0.0, 0.0); x_abstol = 0, x_reltol = 0)
     @test st.code === NOBRACKET
+    # the signed zeros: `a == b`, though `f` may differ in sign at the two ends; the width is
+    # `0.0`, never `-0.0`
+    sgn(x, _) = signbit(x) ? -1.0 : 1.0
+    for br in ((-0.0, 0.0), (0.0, -0.0))
+        x, st = itp(sgn, br)
+        @test st.code === NOBRACKET
+        @test st.iterations == 0
+        @test st.f_calls == 2
+        @test x === br[1]
+        @test st.fnorm == 1
+        @test st.stepnorm === 0.0
+        x, st = itp((x, _) -> x, br)
+        @test st.code === SUCCESS
+        @test st.stepnorm === 0.0
+        x, st = itp((x, _) -> inv(x), br)
+        @test st.code === NONFINITE
+        @test st.stepnorm === 0.0
+    end
     # a wide bracket with `ε = floatmin`, where `(b₀ − a₀)/(2ε)` overflows: `n½` stays finite
     x, st = itp((x, _) -> x - 3, (-1e300, 1e300); f_abstol = 0, f_reltol = 0, x_abstol = 0,
         x_reltol = 0, max_iterations = 5000)
@@ -282,6 +386,16 @@ end
     @test st.iterations == 2
     @test st.f_calls == 4
     @test st.fnorm == abs(f(x, nothing))
+    # `x − 2/3`: the points are the midpoint `0.5` and `2/3 + 0.05` (regula falsi on
+    # `[0.5, 1]`, moved by `δ = 0.2 · 0.5²`); the final bracket has the smaller `|f|` at its
+    # upper end, which the cap returns
+    g(x, _) = x - 2 / 3
+    x, st = itp(g, (0.0, 1.0); f_abstol = 0, f_reltol = 0, max_iterations = 2)
+    @test st.code === MAXITERS
+    @test st.iterations == 2
+    @test isapprox(x, 2 / 3 + 0.05; rtol = 8eps())
+    @test st.fnorm == abs(g(x, nothing))
+    @test isapprox(st.stepnorm, 2 / 3 + 0.05 - 0.5; rtol = 8eps())
     x, st = itp(f, (0.0, 1.0); f_abstol = 0, f_reltol = 0, max_iterations = 0)
     @test st.code === MAXITERS
     @test st.iterations == 0
@@ -328,8 +442,17 @@ end
         0.0, Inf))
     @test_throws r"^ArgumentError: the bracket \(a, b\) needs a finite width" itp(f, (
         -floatmax(), floatmax()))
-    @test_throws r"^ArgumentError: ITP needs κ1 > 0" ITP(κ1 = 0)
-    @test_throws r"^ArgumentError: ITP needs κ1 > 0" ITP(κ1 = NaN)
+    @test_throws r"^ArgumentError: ITP needs a finite κ1 > 0 in Float64" ITP(κ1 = 0)
+    @test_throws r"^ArgumentError: ITP needs a finite κ1 > 0 in Float64" ITP(κ1 = NaN)
+    @test_throws r"^ArgumentError: ITP needs a finite κ1 > 0 in Float64" ITP(κ1 = Inf)
+    @test ITP(κ1 = 1e-50).κ1 == 1e-50
+    # the guard reads κ1 in the working type: `1e-50` is `0` in `Float32`, `1e300` is `Inf`
+    @test_throws r"^ArgumentError: ITP needs a finite κ1 > 0 in Float32" ITP{Float32}(
+        1e-50, 2, 1)
+    @test_throws r"^ArgumentError: ITP needs a finite κ1 > 0 in Float32" ITP{Float32}(
+        1e300, 2, 1)
+    @test_throws r"^ArgumentError: ITP needs a finite κ1 > 0 in Float32" solve(
+        IntervalNonlinearProblem((x, _) -> x - 0.3f0), (0.0f0, 1.0f0), ITP(κ1 = 1e-50))
     @test_throws r"^ArgumentError: ITP needs 1 ≤ κ2 < 1 \+ φ" ITP(κ2 = 0.5)
     @test_throws r"^ArgumentError: ITP needs 1 ≤ κ2 < 1 \+ φ" ITP(κ2 = 1 +
                                                                        Base.MathConstants.golden)

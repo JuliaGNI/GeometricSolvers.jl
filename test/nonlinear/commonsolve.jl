@@ -62,7 +62,8 @@ end
     # `Reparametrized` and a `Deflated` problem and the `BlockEliminated` and `VariableProjection`
     # wrappers have their own, the last two taking one `Union` arm each, as do a
     # `NonlinearProblem` and a `LeastSquaresProblem` in the call with no method; `init` and
-    # `solve!` also take a `LinearProblem` and a `LinearSolver`
+    # `solve!` also take a `LinearProblem` and a `LinearSolver`, and `solve` an
+    # `IntervalNonlinearProblem`
     for (f, owned) in (
         (CommonSolve.init,
         (GS.AbstractNonlinearProblem, StationarityProblem, Reparametrized, Deflated,
@@ -70,7 +71,8 @@ end
             LinearProblem)),
         (CommonSolve.solve,
         (GS.AbstractNonlinearProblem, StationarityProblem, Reparametrized, Deflated,
-            BlockEliminated, VariableProjection, NonlinearProblem, LeastSquaresProblem)),
+            BlockEliminated, VariableProjection, NonlinearProblem, LeastSquaresProblem,
+            IntervalNonlinearProblem)),
         (CommonSolve.solve!, (NonlinearSolver, ReparametrizedSolver, LinearSolver)))
         ours = filter(m -> m.module === GS, collect(methods(f)))
         @test !isempty(ours)
