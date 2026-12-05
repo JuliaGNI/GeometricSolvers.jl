@@ -74,10 +74,12 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
   takes no factor in a lower precision than the element type of the iterate, because a
   Gauss–Newton step with such a factor stops off the least-squares point; a factor in the same or
   a higher precision is taken, and the stacked `LevenbergMarquardt` step, which reads no factor,
-  takes any. Each refusal raises an `ArgumentError` where the state is built. A factor in a higher
-  precision on more residuals than unknowns is not promoted to the working precision after a
-  stall: at a nonzero-residual least-squares point ``\\|F + J d\\| \\approx \\|F\\|``, which on a
-  square problem reads as a stall. It is promoted where the factorisation fails.
+  takes any. Each refusal raises an `ArgumentError` where the state is built. Only a factor in a
+  precision narrower than the working precision `T` is a mixed-precision solve, with the remedy
+  chain of the page [Mixed precision](@ref mixed). A factor in a wider precision is not, on any
+  problem: each step factorises once in that precision and solves once, as a factor in `T` does,
+  with no refinement stage and no promotion, so `status.promoted` stays `false` and
+  `status.step_failures` counts no stage.
 - `globalization::G`: the globalization method. A line search takes its merit at `α = 0` from
   the state, where [`start!!`](@ref) sets it to `norm2(F(x₀))` and each [`step!!`](@ref) to the
   merit of the residual it returns. A `step!!` with a line search therefore takes only the
@@ -100,12 +102,14 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
   [`GMRESRefinement`](@ref)). A `Refinement` refines the direction of the system that the factor
   solves, the regularised ``(J + μ I) d = -F`` when `μ > 0`; a `GMRESRefinement` runs the same
   passes and, where they fail on a factorisation below the working precision, a GMRES-IR stage
-  with the promoted factors before the step refactorises in `T`. A
-  [`LevenbergMarquardt`](@ref) globalization takes no refinement: a refinement corrects the solve
-  of ``J d = -F``, which the damped step does not take, and the constructor raises an
-  `ArgumentError`. A [`LeastSquaresProblem`](@ref) takes no refinement either: a refinement drives
-  the linear residual ``J d + F`` to zero, which a least-squares step with more residuals than
-  unknowns does not reach, and the refusal raises an `ArgumentError` where the state is built.
+  with the promoted factors before the step refactorises in `T`. With a factor in a precision
+  wider than `T` a refinement has no effect: the step takes the direction of the solve in that
+  precision as it is. A [`LevenbergMarquardt`](@ref) globalization takes no refinement: a
+  refinement corrects the solve of ``J d = -F``, which the damped step does not take, and the
+  constructor raises an `ArgumentError`. A [`LeastSquaresProblem`](@ref) takes no refinement
+  either: a refinement drives the linear residual ``J d + F`` to zero, which a least-squares step
+  with more residuals than unknowns does not reach, and the refusal raises an `ArgumentError`
+  where the state is built.
 - `regularization::R`: non-negative finite diagonal shift ``μ ≥ 0`` added as ``J + μ I`` before
   factorisation when `μ > 0`. A step with `μ > 0` evaluates its slope with one product of ``J``
   under every line search but [`Static`](@ref): a factorising step has the step kind
@@ -676,7 +680,7 @@ end
 # The working-precision factor slot of a mixed-precision solve starts zeroed, so that
 # [`promoted_factors`](@ref) reads zeros before a GMRES-IR stage or a promotion writes it, rather
 # than the storage that `similar` left. A value iterate, a factorisation in the working precision
-# and a factor that no promotion copies keep no such slot.
+# or a wider one, and a factor that no promotion copies keep no such slot.
 @inline function zero_promoted_factors!(fac::Union{DenseLU, DeviceLU})
     fill!(fac.factors, zero(eltype(fac.factors)))
     return nothing
@@ -792,7 +796,8 @@ end
 # line search (`nothing` for any other globalization), the norm `‖Fx‖` of the current residual, the
 # diagnostics of the last factorisation, the refinement buffer (`nothing` for `NoRefinement` or R1),
 # the working-precision factor slot for mixed-precision promotion (`nothing` where the factorisation
-# runs in the working precision, and for `LevenbergMarquardt`, which promotes nothing), the
+# runs in the working precision or a wider one, and for `LevenbergMarquardt`, which promotes
+# nothing), the
 # promotion flag, the count of consecutive slow steps a promotion waits for, the linear-solver
 # workspace, which only a [`GMRES`](@ref) or a [`MINRESQLP`](@ref) solve has (`nothing` for every
 # factorising method), and the slots that `solve!!` copies the start point of a step and its
@@ -1289,7 +1294,7 @@ end
     merit = init_merit(m.globalization, x)
     R = real(eltype(x))
     diag = NewtonDiagnostics(R)
-    mixed = factor_eltype(m.linsolve, eltype(x)) !== eltype(x)
+    mixed = is_mixed(m, eltype(x))
     if Fx === nothing
         if least_squares_steps(prob)
             Fx0 = primal_residual!!(nothing, prob, x, p)
@@ -1363,8 +1368,9 @@ promotes, in the element type of the iterate `T`: `T.(stored_factors(solver))` w
 GMRES-IR stage that promoted them is the one that holds them, and the refactorised factors of the
 Jacobian where the step promoted to `T` instead. The storage belongs to the state, and `init`
 leaves it zeroed, so a read before the first promotion reads zeros. It is `nothing` for a solve
-that keeps no working-precision factor slot: a factorisation already in `T`, a value iterate, and
-a matrix-free [`GMRES`](@ref) solve; and for a factorisation that is no LU factorisation.
+that keeps no working-precision factor slot: a factorisation already in `T` or in a wider type, a
+value iterate, and a matrix-free [`GMRES`](@ref) solve; and for a factorisation that is no LU
+factorisation.
 """
 @inline promoted_factors(state::NewtonState) = promoted_factors(state.fac_T)
 @inline promoted_factors(solver::NonlinearSolver) = promoted_factors(solver.state)
@@ -1605,17 +1611,19 @@ end
         m::Newton, state::NewtonState, prob, x, Fx, p, fac, Jreg)
     d₁ = newton_solve(state, fac, Fx)
     return refine!!(
-        d₁, m.refinement, fac, HeldJacobianJVP(Jreg), prob, x, Fx, nothing, p, state.refbuf)
+        d₁, step_refinement(m, eltype(x)), fac, HeldJacobianJVP(Jreg), prob, x, Fx, nothing,
+        p, state.refbuf)
 end
 
 @inline function newton_direction(
         m::Newton, state::NewtonState, prob, x, Fx, p, fac, ::Nothing)
     d₁ = newton_solve(state, fac, Fx)
     μ = m.regularization
+    ref = step_refinement(m, eltype(x))
     iszero(μ) && return refine!!(
-        d₁, m.refinement, fac, state.jvpprep, prob, x, Fx, nothing, p, state.refbuf)
+        d₁, ref, fac, state.jvpprep, prob, x, Fx, nothing, p, state.refbuf)
     return refine!!(
-        d₁, m.refinement, fac, RegularizedJVP(state.jvpprep, μ), prob, x, Fx, nothing, p,
+        d₁, ref, fac, RegularizedJVP(state.jvpprep, μ), prob, x, Fx, nothing, p,
         state.refbuf)
 end
 
@@ -1710,11 +1718,23 @@ end
     return with_mixed(state, false, Int32(0)), info
 end
 
-# `true` where the factorisation of `m` runs in a precision other than the working type `T`: the
-# step whose behaviour `state.promoted` and `slow_steps` govern. The predicate is a constant of
-# the types, so the compiler removes the half it does not take.
+# `true` where the factorisation of `m` runs in a precision narrower than the working type `T`:
+# the step whose behaviour `state.promoted` and `slow_steps` govern. A factor in `T` or in a wider
+# precision takes the step of a solve in `T`, with no refinement stage and no promotion, because
+# its solve already reaches the precision of `T`; a promotion would refactorise in a narrower
+# type. The precisions compare by the machine epsilon of their real types, as
+# `check_lsq_factor_eltype` does. For the IEEE types the predicate is a constant of the types, so
+# the compiler removes the half it does not take; for `BigFloat` it reads the run-time precision.
 @inline function is_mixed(m::Newton, ::Type{T}) where {T}
-    return factor_eltype(m.linsolve, T) !== T
+    return eps(real(factor_eltype(m.linsolve, T))) > eps(real(T))
+end
+
+# The refinement that a direction of `m` takes at the working type `T`: none where the factor is
+# in a precision wider than `T`, whose solve already reaches the precision of `T`, and
+# `m.refinement` otherwise.
+@inline function step_refinement(m::Newton, ::Type{T}) where {T}
+    return is_mixed(m, T) || factor_eltype(m.linsolve, T) === T ? m.refinement :
+           NoRefinement()
 end
 
 # The result of the mixed-precision half of a step: the direction, the regularised Jacobian the
@@ -1934,8 +1954,8 @@ end
     return x₊, F₊, with_best(state₊, take_best(state₊.best, x₊, F₊, info.fnorm)), info
 end
 
-# The step of a `Newton` whose factorisation runs in the working type `T`: one factorisation, one
-# refined direction and one globalized step, with no mixed-precision state read.
+# The step of a `Newton` whose factorisation runs in the working type `T` or a wider type: one
+# factorisation, one refined direction and one globalized step, with no mixed-precision state read.
 @inline function newton_step!!(
         state::NewtonState, m::Newton{L, G, J, RF, Reg, Nothing},
         prob::AbstractNonlinearProblem, x, Fx, p) where {L, G, J, RF, Reg}
@@ -1947,8 +1967,9 @@ end
     return x₊, F₊, with_diag(with_merit(state, merit, info.fnorm), diag), info
 end
 
-# The same step with a factorisation in `TF ≠ T`: the mixed-precision half of the step, the
-# globalized direction it returns, and the reading of the linear-model residual it measured.
+# The same step with a factorisation in a `TF` narrower than `T`: the mixed-precision half of the
+# step, the globalized direction it returns, and the reading of the linear-model residual it
+# measured.
 @inline function mixed_step!!(
         state::NewtonState, m::Newton{L, G, J, RF, Reg, Nothing},
         prob::AbstractNonlinearProblem, x, Fx, p) where {L, G, J, RF, Reg}
@@ -2011,7 +2032,7 @@ end
     return md.d, isfinite(nd) && !iszero(nd)
 end
 
-# The `DogLeg` step of a solve whose factorisation runs in `TF ≠ T`.
+# The `DogLeg` step of a solve whose factorisation runs in a `TF` narrower than `T`.
 @inline function mixed_step!!(
         state::NewtonState, m::Newton{L, G, J, RF, Reg, Nothing},
         prob::AbstractNonlinearProblem, x, Fx, p) where {L, G <: DogLeg, J, RF, Reg}
@@ -2091,8 +2112,8 @@ end
     return x₊, F₊, update_pairs!!(state, x₊, F₊, x, Fx), info
 end
 
-# The same step with a factorisation in `TF ≠ T`: the mixed-precision half of the step, and the
-# one retry of a line search along a reused factor that its own failure asks for.
+# The same step with a factorisation in a `TF` narrower than `T`: the mixed-precision half of the
+# step, and the one retry of a line search along a reused factor that its own failure asks for.
 @inline function mixed_step!!(
         state::NewtonState, m::Newton{L, G, J, RF, Reg, Int32},
         prob::AbstractNonlinearProblem, x, Fx, p) where {L, G, J, RF, Reg}

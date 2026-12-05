@@ -85,6 +85,7 @@ the types of its arguments. Both `maxiter ≥ 1` and `gmres_maxiter ≥ 1` (`Int
 
 A `Newton` step whose factorisation is already in `T` runs the LU-IR passes alone: with no
 low-precision factor there is no GMRES-IR stage, and the refinement is then a [`Refinement`](@ref).
+A step whose factorisation is in a type wider than `T` runs neither, as with any refinement.
 A value iterate (`Number` or `StaticArray`) has no Krylov basis, so it too runs the LU-IR passes
 alone, and a step that fails them refactorises in `T` as with a [`Refinement`](@ref).
 """

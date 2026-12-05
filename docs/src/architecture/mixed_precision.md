@@ -37,6 +37,13 @@ julia> GeometricSolvers.factor_eltype(LUFactorization(), Float64)
 Float64
 ```
 
+A mixed-precision solve is one whose `TF` is narrower than `T`: `eps(real(TF)) > eps(real(T))`.
+A `TF` wider than `T`, such as `SVDFactorization(Float32)` for a `Float16` iterate, is no
+mixed-precision solve. Each step factorises once in `TF` and solves once through the scaled solve
+below, as a solve with `TF = T` does: no refinement stage runs, the [remedy
+chain](@ref "The remedy chain") does not apply, nothing is promoted, and `status.promoted` stays
+`false`.
+
 The precision is a type parameter and not a field, so the method stays `isbits` and enters a
 kernel, and the factor type that [`init_linear`](@ref) builds carries both the precision and the
 backend, which selects any vendor method by dispatch.
@@ -87,7 +94,8 @@ Float32
 ## Refinement: `NoRefinement`, `Refinement`, `GMRESRefinement`
 
 The `refinement` field of [`Newton`](@ref) corrects the linear direction in `T` before the
-globalization:
+globalization. With a `TF` wider than `T` it has no effect: the direction of the solve in `TF` is
+taken as it is.
 
 - [`NoRefinement`](@ref) (the default) takes the direction of the solve in `TF` as it is. The step
   is then an inexact Newton step, and the rate slows towards linear as the error of the solve
@@ -114,9 +122,10 @@ SUCCESS true
 
 ### The remedy chain
 
-A step whose factorisation in `TF` fails, a step whose refinement stages all fail, or two
-consecutive steps whose linear model is inaccurate in `TF` and which lower the residual by less
-than half, make the solve refactorise the Jacobian in `T`. The stages of [`Refinement`](@ref) are
+In a solve whose `TF` is narrower than `T`, a step whose factorisation in `TF` fails, a step
+whose refinement stages all fail, or two consecutive steps whose linear model is inaccurate in
+`TF` and which lower the residual by less than half, make the solve refactorise the Jacobian in
+`T`. The stages of [`Refinement`](@ref) are
 the LU-IR passes; [`GMRESRefinement`](@ref) runs GMRES-IR after them, so it refactorises in `T`
 only when GMRES-IR fails too. The chain of a step is therefore
 

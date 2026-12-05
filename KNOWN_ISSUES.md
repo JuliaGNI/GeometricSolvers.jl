@@ -1871,3 +1871,18 @@
   step-kind rule of `ratio <= η` gives the same 12 results (Julia 1.13.4, aarch64 macOS).
 - **kind:** defect
 - **found:** #175
+
+### K190 · A dense `SVDFactorization(Float16)` raises a `MethodError` in `factorize!!` at every working precision
+
+- **location:** `src/linear/dense.jl:330` (`factorize!!` of `DenseSVD`)
+- **evidence:** the dense `factorize!!` of an SVD takes a `DenseSVD` of a LAPACK element type
+  (`BlasFloat`) only, and `Float16` is none. With `F!(y, x, p) = (y[1] = x[1]^2 - 1; y[2] = x[2];
+  y)` from `x₀ = T[0, 1]`, `init(NonlinearProblem(F!), x₀, Newton(; linsolve =
+  SVDFactorization(Float16), globalization = g))` and `solve!` raise
+  `MethodError: no method matching factorize!!(::DenseSVD{Matrix{Float16}, …},
+  ::SVDFactorization{Float16, Nothing}, ::Matrix{T})` for `T` in `Float16`, `Float32` and
+  `Float64` and `g` in `Static()` and `Backtracking()` (6 of 6 rows, Julia 1.13.4, aarch64
+  macOS). The workaround is `SVDFactorization(Float32)`, which solves at each of these `T`:
+  a `Float16` iterate then takes the step of a solve in its working precision, with no promotion.
+- **kind:** defect
+- **found:** 2026-12-05
