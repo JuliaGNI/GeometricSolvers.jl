@@ -274,7 +274,7 @@ cube_residual!(r, x, p) = (r .= x .^ 3 .- p; nothing)
     p = T[2, 9]
     x₀ = T[1.5, 2.5] .+ (T <: Complex ? im / 10 : 0)
     v = T[3, -2]
-    # inferred, so that the chunk size of one reaches the type of the buffers
+    # inferred only where the chunk size of one reaches the type of the buffers
     prep = @inferred prepare_jvp(AutoForwardDiff(), prob, similar(x₀), x₀, p)
     Jv = zeros(T, 2)
     Jv_ref = 3 .* x₀ .^ 2 .* v
