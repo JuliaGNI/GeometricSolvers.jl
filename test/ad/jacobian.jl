@@ -378,3 +378,28 @@ end
         end
     end
 end
+
+using GeometricSolvers: Newton, NonlinearProblem, SUCCESS, solve
+
+# `x³ = p` entry by entry: the Jacobian is `Diagonal(3x²)` and the root is `cbrt(p)`.
+cube_residual!(r, x, p) = (r .= x .^ 3 .- p; nothing)
+
+@testset "Newton solves a $T system through jacobian!!" for T in (BigFloat, Complex{BigFloat})
+    # A dual of `BigFloat` is no bits type, so an array of it from `similar` holds undefined
+    # references, and the seeding broadcast of `jacobian!!` reads each element it replaces. The
+    # complex start has an imaginary part, so that the imaginary component is seeded too.
+    prob = NonlinearProblem(cube_residual!)
+    p = T[2, 9]
+    x₀ = T[1.5, 2.5] .+ (T <: Complex ? im / 10 : 0)
+    prep = prepare_ad(AutoForwardDiff(), prob, similar(x₀), x₀, p)
+    @test prep isa ChunkedForwardDiff
+    J = zeros(T, 2, 2)
+    @test isapprox(jacobian!!(J, prep, prob, x₀, p), Diagonal(3 .* x₀ .^ 2);
+        rtol = 8 * eps(real(T)))
+
+    # the solve converges far below `eps(Float64)`, so a solve in `Float64` would fail as well
+    x, st = solve(prob, x₀, Newton(), p)
+    @test st.code == SUCCESS
+    @test x isa Vector{T}
+    @test isapprox(x, cbrt.(real.(p)); rtol = sqrt(eps(real(T))))
+end
