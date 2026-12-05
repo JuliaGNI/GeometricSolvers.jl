@@ -3,7 +3,8 @@
 
 Why a solve or a step ended, stored in one byte so that a status fits a GPU register budget:
 
-- `SUCCESS`: the residual test of [`Options`](@ref) holds.
+- `SUCCESS`: the residual test of [`Options`](@ref) holds, or, in a solve of an
+  [`IntervalNonlinearProblem`](@ref), the width stop of the bracket holds.
 - `STALLED`: the iterate or the residual stopped improving before the test held.
 - `MAXITERS`: the iteration cap was reached: the cap of the solve, or the cap of an inner
   iteration inside a step, such as a [`RAS`](@ref) local solve that did not converge.

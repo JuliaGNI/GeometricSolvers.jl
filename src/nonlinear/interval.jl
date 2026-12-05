@@ -30,7 +30,8 @@ evaluations all the same.
 here as ``\\hat κ_1`` and the first bracket ``(a_0, b_0)``, so that ``δ`` scales with the bracket:
 ``δ = \\hat κ_1 (b_0 - a_0) ((b - a)/(b_0 - a_0))^{κ_2}``. The defaults are the
 package's own. A `κ1` that is not finite and positive in the floating-point type of the method,
-`κ2` outside ``[1, 1 + φ)`` with the golden ratio ``φ``, or `n0 < 0` raises an `ArgumentError`.
+`κ2` outside ``[1, 1 + φ)`` with the golden ratio ``φ``, or `n0` outside `0:typemax(Int32)`
+raises an `ArgumentError`.
 The solve converts the method to the type of the bracket, so a `κ1` that is `0` or `Inf` there,
 such as `1e-50` in `Float32`, raises it at the solve, with that type named.
 
