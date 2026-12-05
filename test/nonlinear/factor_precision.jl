@@ -24,6 +24,9 @@ F_sing(x, p) = SVector(x[1]^2 - 1, x[2])
 const PROB = NonlinearProblem(F_sing!)
 const PROB_S = NonlinearProblem(F_sing)
 
+# x² = 2 in each component, from x₀ = (1, 1): a regular problem with the root (√2, √2).
+SQRT2(y, x, p) = (y .= x .^ 2 .- 2; y)
+
 factor_kind(::Type{<:SVDFactorization}) = "SVD"
 factor_kind(::Type{<:LUFactorization}) = "LU"
 
@@ -161,6 +164,26 @@ end
         @test st.iterations == st_ref.iterations
         @test isapprox(x, x_ref; atol = 8 * eps(T))
     end
+    # A regularised step along a reused factor refines with the product of `J + μ I`: with a
+    # wider factor the refinement has no effect there either, and the state holds no buffer for
+    # it.
+    for (T, TF) in ((Float16, Float32), (Float16, Float64), (Float32, Float64))
+        rows = map((NoRefinement(), Refinement(T))) do refinement
+            m = Newton(; linsolve = L(TF), refinement, regularization = T(1e-3),
+                reuse = Int32(3))
+            solver = init(NonlinearProblem(SQRT2), T[1, 1], m)
+            x, st = solve!(solver)
+            x, st, GS.linear_residual_buffer(solver)
+        end
+        (x_ref, st_ref, _), (x, st, r) = rows
+        @test r === nothing
+        @test st.code === st_ref.code
+        @test st.promoted == st_ref.promoted == false
+        @test st.step_failures == st_ref.step_failures == 0
+        @test st.iterations == st_ref.iterations
+        @test isapprox(x, x_ref; rtol = 8 * eps(T))
+        @test x != T[1, 1]
+    end
     # the control: the same refinement on a factor in `T` counts the failed stage
     if L === SVDFactorization
         _, st, _ = solve_row(PROB, T[0, 1],
@@ -191,7 +214,7 @@ end
     end
 end
 
-@testset "the predicate is a constant of the IEEE types" begin
+@testset "the predicate infers a Bool for the IEEE types" begin
     for T in (Float16, ELTYPES...), TF in PRECISIONS
 
         m = Newton(; linsolve = LUFactorization(TF))

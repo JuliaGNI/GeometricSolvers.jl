@@ -794,14 +794,14 @@ end
 # globalization workspace, the rule state of its reuse, its `DogLeg` or `Steihaug`, its
 # `LevenbergMarquardt` or its `PseudoTransient`, the merit `norm2(Fx)` of the current residual for a
 # line search (`nothing` for any other globalization), the norm `‖Fx‖` of the current residual, the
-# diagnostics of the last factorisation, the refinement buffer (`nothing` for `NoRefinement` or R1),
+# diagnostics of the last factorisation, the refinement buffer (`nothing` for a step that refines
+# nothing, as under `NoRefinement` or with a factor wider than the working precision, and for R1),
 # the working-precision factor slot for mixed-precision promotion (`nothing` where the factorisation
 # runs in the working precision or a wider one, and for `LevenbergMarquardt`, which promotes
-# nothing), the
-# promotion flag, the count of consecutive slow steps a promotion waits for, the linear-solver
-# workspace, which only a [`GMRES`](@ref) or a [`MINRESQLP`](@ref) solve has (`nothing` for every
-# factorising method), and the slots that `solve!!` copies the start point of a step and its
-# residual into (two buffers for an array iterate of a `LeastSquaresProblem`, `(nothing, nothing)`
+# nothing), the promotion flag, the count of consecutive slow steps a promotion waits for, the
+# linear-solver workspace, which only a [`GMRES`](@ref) or a [`MINRESQLP`](@ref) solve has
+# (`nothing` for every factorising method), and the slots that `solve!!` copies the start point of
+# a step and its residual into (two buffers for an array iterate of a `LeastSquaresProblem`, `(nothing, nothing)`
 # otherwise). For a value iterate the workspace slots are `nothing`, and so is the factor slot
 # unless the factor is reused. The factor slot is the storage that each factorisation writes into;
 # only a step with reuse stores the factor it returns, because only such a step reads it again.
@@ -1317,7 +1317,7 @@ end
             m, promote_linsolve(m.linsolve, eltype(x)), prob, x, p, jacprep) :
                 nothing
         zero_promoted_factors!(fac_T)
-        refbuf = init_refinement(m.refinement, x)
+        refbuf = init_refinement(step_refinement(m, eltype(x)), x)
         kept = least_squares_steps(prob) ? (buffer(x), buffer(Fx)) : (nothing, nothing)
         return NewtonState(
             jacprep, jvpprep, Fx, buffer(x), fac, init_newton_J(m, fac, fac_T, x, Fx),

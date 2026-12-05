@@ -1886,3 +1886,16 @@
   a `Float16` iterate then takes the step of a solve in its working precision, with no promotion.
 - **kind:** defect
 - **found:** 2026-12-05
+
+### K191 · A fresh `Newton` step with a factor wider than the iterate measures its line-search slope
+
+- **location:** `src/nonlinear/newton.jl:1510-1520` (`newton_stepkind`)
+- **evidence:** `newton_stepkind` gives `ExactStep()` only where `factor_eltype(m.linsolve, T) === T`
+  and the refinement is `NoRefinement`. For a factor wider than `T` it gives `MeasuredSlope()`:
+  `newton_stepkind(Newton(; linsolve = LUFactorization(Float64)), Float32, true)` and the same
+  call with `LUFactorization(Float32)` at `T = Float16` return `MeasuredSlope()`, and with
+  `LUFactorization(Float32)` at `T = Float32` return `ExactStep()` (Julia 1.13.4, aarch64 macOS).
+  So each line search but `Static` evaluates one product of `J` more per step than a solve with
+  `TF = T`, although the solve of a wider factor reaches the precision of `T` as that one does.
+- **kind:** defect
+- **found:** 2026-12-05

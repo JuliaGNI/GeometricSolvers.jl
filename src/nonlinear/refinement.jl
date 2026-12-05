@@ -21,6 +21,9 @@ for `R = real(T)`. If a pass fails to strictly decrease `‖F(x) + J(x) d‖` (`
 or if `maxiter` passes finish above the threshold, `refine!!` returns the best direction reached
 together with `failed = true`.
 
+A `Newton` step whose factorisation is in a type wider than `T` runs no pass: its solve already
+reaches the precision of `T`.
+
 Both `maxiter ≥ 1` (`Int32`) and `0 < η < 1` (`R <: Real`) are validated at construction.
 `Refinement{R}` is `isbits`, and [`ToReal`](@ref) adapts `η` to the real type of the iterate.
 """
