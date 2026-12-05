@@ -253,7 +253,7 @@ end
 # least-squares step measure it.
 @testset "the step kind of a fresh step against the factor precision" begin
     J_SQRT2!(J, x, p) = (J .= Diagonal(2 .* x); J)
-    lsq = LeastSquaresProblem((y, x, p) -> (y .= x .^ 2 .- 2; y), 2)
+    lsq = LeastSquaresProblem(SQRT2, 2)
     for (T, TF) in filter(((T, TF),) -> narrower(T, TF), PAIRS)
         for refinement in (NoRefinement(), Refinement(T))
             m = Newton(; linsolve = LUFactorization(TF), refinement)
