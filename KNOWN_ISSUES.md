@@ -1886,3 +1886,18 @@
   a `Float16` iterate then takes the step of a solve in its working precision, with no promotion.
 - **kind:** defect
 - **found:** 2026-12-05
+
+### K192 · No test runs a Newton solve on a rank-truncated SVD factor of a factor precision and checks that its step stays `MeasuredSlope()`
+
+- **location:** `src/nonlinear/newton.jl:1683` (`exact_solve(fac) ? newton_stepkind(…) :
+  MeasuredSlope()` in `newton_line`)
+- **evidence:** `test/nonlinear/factor_precision.jl` tests `newton_stepkind` directly, and
+  `test/linear/status.jl:400-408` tests `exact_solve` of the SVD factor of a rank-1 and a zero
+  matrix, static and dense (`src/linear/factors.jl:712-713`).
+  `test/nonlinear/rank_deficient.jl:98-108` records the step kind of a rank-1 solve with
+  `SVDFactorization()`, at the working precision only. `test/nonlinear/diagnostics.jl:124-139`
+  solves a rank-1 system with `SVDFactorization(TF)` and checks `rank` and `nullnorm`, not the
+  step kind. No test records the step kind of a solve whose `SVDFactorization(TF)` factor
+  truncates its rank, with `TF` other than the working precision.
+- **kind:** missing test
+- **found:** 2026-12-05
