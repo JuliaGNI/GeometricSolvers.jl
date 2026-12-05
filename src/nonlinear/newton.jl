@@ -1515,8 +1515,7 @@ end
         m::Newton, ::Type{T}, fresh::Bool, in_working_T::Bool = false) where {T}
     if fresh && (m.jacobian === nothing || m.jacobian isa AbstractADType) &&
        iszero(m.regularization) &&
-       (in_working_T ||
-        (factor_eltype(m.linsolve, T) === T && m.refinement isa NoRefinement))
+       (in_working_T || (!is_mixed(m, T) && step_refinement(m, T) isa NoRefinement))
         return ExactStep()
     else
         return MeasuredSlope()
