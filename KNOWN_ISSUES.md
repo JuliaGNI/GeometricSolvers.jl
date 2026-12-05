@@ -1882,7 +1882,7 @@
   `MethodError: no method matching factorize!!(::DenseSVD{Matrix{Float16}, …},
   ::SVDFactorization{Float16, Nothing}, ::Matrix{T})` for `T` in `Float16`, `Float32` and
   `Float64` and `g` in `Static()` and `Backtracking()` (6 of 6 rows, Julia 1.13.4, aarch64
-  macOS). The workaround is `SVDFactorization(Float32)`, which solves at each of these `T`:
+  macOS). The workaround is `SVDFactorization(Float32)`, which factorises at each of these `T`:
   a `Float16` iterate then takes the step of a solve in its working precision, with no promotion.
 - **kind:** defect
 - **found:** 2026-12-05

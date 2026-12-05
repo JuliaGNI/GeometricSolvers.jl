@@ -103,8 +103,8 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
   solves, the regularised ``(J + μ I) d = -F`` when `μ > 0`; a `GMRESRefinement` runs the same
   passes and, where they fail on a factorisation below the working precision, a GMRES-IR stage
   with the promoted factors before the step refactorises in `T`. With a factor in a precision
-  wider than `T` a refinement has no effect: the step takes the direction of the solve in that
-  precision as it is. A [`LevenbergMarquardt`](@ref) globalization takes no refinement: a
+  wider than `T` a refinement has no effect on the step, which takes the direction of the solve
+  in that precision as it is. A [`LevenbergMarquardt`](@ref) globalization takes no refinement: a
   refinement corrects the solve of ``J d = -F``, which the damped step does not take, and the
   constructor raises an `ArgumentError`. A [`LeastSquaresProblem`](@ref) takes no refinement
   either: a refinement drives the linear residual ``J d + F`` to zero, which a least-squares step

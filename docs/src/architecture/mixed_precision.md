@@ -94,8 +94,8 @@ Float32
 ## Refinement: `NoRefinement`, `Refinement`, `GMRESRefinement`
 
 The `refinement` field of [`Newton`](@ref) corrects the linear direction in `T` before the
-globalization. With a `TF` wider than `T` it has no effect: the direction of the solve in `TF` is
-taken as it is.
+globalization. With a `TF` wider than `T` it has no effect on the step: the direction of the solve
+in `TF` is taken as it is.
 
 - [`NoRefinement`](@ref) (the default) takes the direction of the solve in `TF` as it is. The step
   is then an inexact Newton step, and the rate slows towards linear as the error of the solve
