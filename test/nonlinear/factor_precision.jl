@@ -312,7 +312,7 @@ end
         x, st = solve!(init(NonlinearProblem(counter), T[1, 1], m))
         x, st, counter
     end
-    (x_ref, st_ref, c_ref), (x, st, c) = rows
+    (_, st_ref, c_ref), (x, st, c) = rows
     @test st_ref.code === SUCCESS
     @test st.code === SUCCESS
     @test st.iterations == st_ref.iterations
