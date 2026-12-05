@@ -109,7 +109,10 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
   constructor raises an `ArgumentError`. A [`LeastSquaresProblem`](@ref) takes no refinement
   either: a refinement drives the linear residual ``J d + F`` to zero, which a least-squares step
   with more residuals than unknowns does not reach, and the refusal raises an `ArgumentError`
-  where the state is built.
+  where the state is built. A `jacobian` whose dense back end is `AutoFiniteDiff` takes no
+  refinement at any factor precision, a wider one included: a refinement needs an exact or
+  forward-mode Jacobian-vector product, and the refusal raises an `ArgumentError` where the state
+  is built.
 - `regularization::R`: non-negative finite diagonal shift ``μ ≥ 0`` added as ``J + μ I`` before
   factorisation when `μ > 0`. A step with `μ > 0` evaluates its slope with one product of ``J``
   under every line search but [`Static`](@ref): a factorising step has the step kind
