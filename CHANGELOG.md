@@ -26,6 +26,15 @@ so that a compat-only bump can be told apart from an interface change.
   - **Who is affected:** a caller with a factor wider than its iterate, such as a `Float16`
     integrator with `SVDFactorization(Float32)`. A `TF` equal to or narrower than `T` solves as
     before.
+- **A fresh `Newton` step with a factor wider than the iterate takes `ExactStep()`, as one with
+  `TF = T` does, so a line search other than `Static` takes one product of `J` fewer per step.**
+  Before, `newton_stepkind` gave `ExactStep()` only where `TF === T`, so a fresh step with a wider
+  LU factor or a full-rank wider SVD factor took `MeasuredSlope()` and evaluated the slope `φ′(0)`
+  with a Jacobian-vector product. On `x .^ 2 .- 2` from `T[1, 1]` under `Backtracking()`, a
+  `LUFactorization(Float64)` at `T = Float32` took 6 dual residual calls in 3 steps on `98ca768`,
+  where `LUFactorization(Float32)` takes 3; it now takes 3. Fixes known issue K191.
+  - **Who is affected:** a caller with a factor wider than its iterate under a line search other
+    than `Static`.
 
 ### New Features
 

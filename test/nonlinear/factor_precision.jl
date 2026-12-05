@@ -9,13 +9,14 @@ using StaticArrays: SVector
 using Test
 
 using GeometricSolvers
-using GeometricSolvers: Backtracking, LUFactorization, Newton, NoRefinement,
-                        NonlinearProblem, Refinement, SINGULAR, STALLED, SUCCESS,
-                        SVDFactorization, Static, init, solve!
+using GeometricSolvers: Backtracking, LeastSquaresProblem, LUFactorization, Newton,
+                        NoRefinement, NonlinearProblem, Refinement, SINGULAR, STALLED,
+                        SUCCESS, SVDFactorization, Static, init, solve!
 
 const GS = GeometricSolvers
 
 include("../helpers/matrix.jl")
+include("../helpers/standard_cells.jl")
 
 # At x₀ = (0, 1) the Jacobian diag(2x₁, 1) is singular and F(x₀) = (-1, 1) has a component
 # outside its range: an LU factor is singular there, and the truncated-SVD step stalls.
@@ -244,4 +245,79 @@ end
         @test @inferred(GS.is_mixed(m, T)) == narrower(TF, T)
     end
     @test !GS.is_mixed(Newton(), Float64)
+end
+
+# The step kind of a fresh step: a factor in `T` or in a wider precision solves in the precision
+# of `T`, so the line search takes the exact slope; a refinement on a factor in `T`, a narrower
+# factor outside its promoted solve, a reused factor, a regularisation, an analytic Jacobian and a
+# least-squares step measure it.
+@testset "the step kind of a fresh step against the factor precision" begin
+    J_SQRT2!(J, x, p) = (J .= Diagonal(2 .* x); J)
+    lsq = LeastSquaresProblem((y, x, p) -> (y .= x .^ 2 .- 2; y), 2)
+    for (T, TF) in filter(((T, TF),) -> narrower(T, TF), PAIRS)
+        for refinement in (NoRefinement(), Refinement(T))
+            m = Newton(; linsolve = LUFactorization(TF), refinement)
+            # `fresh` and the regularisation are run-time values, so the step kind infers the
+            # union of both kinds, as with `TF = T`; the precision predicate is a constant
+            @test @inferred(Union{GS.ExactStep, GS.MeasuredSlope},
+                GS.newton_stepkind(m, T, true)) === GS.ExactStep()
+            @test @inferred(GS.is_mixed(m, T)) === false
+            @test @inferred(GS.step_refinement(m, T)) === NoRefinement()
+            @test GS.newton_stepkind(m, T, false) === GS.MeasuredSlope()
+        end
+        @test GS.newton_stepkind(
+            Newton(; linsolve = LUFactorization(TF), regularization = 1e-3), T, true) ===
+              GS.MeasuredSlope()
+        @test GS.newton_stepkind(
+            Newton(; linsolve = LUFactorization(TF), jacobian = J_SQRT2!), T, true) ===
+              GS.MeasuredSlope()
+        m = Newton(; linsolve = LUFactorization(TF))
+        @test GS.newton_stepkind(lsq, m, T, true) === GS.MeasuredSlope()
+        @test GS.newton_stepkind(lsq, m, T, true, true) === GS.MeasuredSlope()
+        @test GS.newton_stepkind(Newton(; linsolve = SVDFactorization(TF)), T, true) ===
+              GS.ExactStep()
+    end
+    # a complex iterate compares by its real type; a `BigFloat` factor in the precision of a
+    # `BigFloat` iterate solves in `T`
+    for T in filter(T -> T <: Complex, ELTYPES),
+        TF in filter(TF -> narrower(real(T), TF), PRECISIONS)
+
+        @test GS.newton_stepkind(Newton(; linsolve = LUFactorization(TF)), T, true) ===
+              GS.ExactStep()
+    end
+    @test GS.newton_stepkind(Newton(; linsolve = LUFactorization(BigFloat)), BigFloat, true) ===
+          GS.ExactStep()
+    for (T, TF) in filter(((T, TF),) -> TF === T, PAIRS)
+        @test GS.newton_stepkind(Newton(; linsolve = LUFactorization(TF)), T, true) ===
+              GS.ExactStep()
+        @test GS.newton_stepkind(
+            Newton(; linsolve = LUFactorization(TF), refinement = Refinement(T)), T, true) ===
+              GS.MeasuredSlope()
+    end
+    for (T, TF) in filter(((T, TF),) -> narrower(TF, T), PAIRS)
+        m = Newton(; linsolve = LUFactorization(TF))
+        @test GS.newton_stepkind(m, T, true, false) === GS.MeasuredSlope()
+        @test GS.newton_stepkind(m, T, true, true) === GS.ExactStep()
+    end
+end
+
+# x² = 2 from (1, 1) under `Backtracking`: a wider factor takes the step of a factor in `T`, with
+# the same iterations and the same residual calls, the dual calls of the Jacobian included; a
+# measured slope would add a directional derivative per step.
+@testset "a wider factor calls the residual as a factor in T does: T = $T, TF = $TF" for (T, TF) in filter(
+    ((T, TF),) -> narrower(T, TF), PAIRS)
+    rows = map((T, TF)) do TL
+        counter = CountedResidual(SQRT2)
+        m = Newton(; linsolve = LUFactorization(TL), globalization = Backtracking())
+        x, st = solve!(init(NonlinearProblem(counter), T[1, 1], m))
+        x, st, counter
+    end
+    (x_ref, st_ref, c_ref), (x, st, c) = rows
+    @test st_ref.code === SUCCESS
+    @test st.code === SUCCESS
+    @test st.iterations == st_ref.iterations
+    @test c.dual == c_ref.dual
+    @test c.primal == c_ref.primal
+    # the solve stops at the default relative residual tolerance `√eps(T)`
+    @test isapprox(x, fill(sqrt(T(2)), 2); rtol = sqrt(eps(T)))
 end
