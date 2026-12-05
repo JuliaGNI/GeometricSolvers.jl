@@ -205,7 +205,7 @@ The return codes are:
 | `SINGULAR` | a factorisation failed; the solve does not throw |
 | `NONFINITE` | a residual, a step or a norm is not finite |
 | `LINESEARCH_FAILED` | the globalization found no acceptable step |
-| `NOBRACKET` | the ends of the bracket of an interval solve with [`ITP`](@ref) have the same sign or are equal |
+| `NOBRACKET` | the ends of the bracket of an interval solve with [`ITP`](@ref) have the same sign or are equal, and neither end passes the residual test |
 
 A solve does not throw for a failure that it detects. It returns the code instead:
 

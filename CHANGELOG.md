@@ -23,8 +23,8 @@ so that a compat-only bump can be told apart from an interface change.
   - **The tolerances are those of an interval:** `f_reltol` is relative to the larger `|f|` at the
     two ends, and `x_reltol` to the larger end in magnitude; the solve reads `f_abstol`,
     `f_reltol`, `x_abstol`, `x_reltol` and `max_iterations` only. There is no `init` or `solve!`.
-  - **`NOBRACKET` is a new `ReturnCode`**, the last one: two ends of the same sign return it, as
-    does a bracket with `a == b` where neither end passes the residual test, and `sciml_retcode`
+  - **`NOBRACKET` is a new `ReturnCode`**, the last one: where neither end passes the residual
+    test, two ends of the same sign return it, as does a bracket with `a == b`, and `sciml_retcode`
     maps it to `SciMLBase.ReturnCode.InitialFailure`. The counts of `solve_batch!` keep their six
     fields, since no nonlinear solve returns it.
 

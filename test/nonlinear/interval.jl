@@ -241,6 +241,13 @@ end
     @test st.code === SUCCESS
     @test st.iterations == 0
     @test x == 0.0
+    # Both ends are positive, and the lower one passes the residual test: SUCCESS, not NOBRACKET.
+    x, st = itp((x, _) -> x, (1e-12, 1.0); f_abstol = 1e-10)
+    @test st.code === SUCCESS
+    @test st.iterations == 0
+    @test st.f_calls == 2
+    @test x == 1e-12
+    @test st.fnorm == 1e-12
 end
 
 @testset "a non-finite value at an end gives NONFINITE" begin

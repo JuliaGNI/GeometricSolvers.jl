@@ -172,9 +172,9 @@ signs. It is no [`NonlinearMethod`](@ref) and does not enter the loop of [`solve
 solves an [`IntervalNonlinearProblem`](@ref) with `solve(prob, (a, b), ITP(), p)`, which returns
 `(x, status)`. Each step interpolates by regula falsi, truncates towards the midpoint and projects
 into an interval about the midpoint, so that it takes at most ``n_{1/2} + n_0`` interior
-evaluations, where bisection takes ``n_{1/2} = \lceil \log_2((b - a)/(2ε)) \rceil``. Two ends of
-the same sign return `NOBRACKET`, as does a bracket with `a == b` where neither end passes the
-residual test.
+evaluations, where bisection takes ``n_{1/2} = \lceil \log_2((b - a)/(2ε)) \rceil``. The residual
+test runs on both ends before the sign test: where neither end passes it, two ends of the same
+sign return `NOBRACKET`, as does a bracket with `a == b`.
 
 ```jldoctest nonlinear
 julia> prob = IntervalNonlinearProblem((x, p) -> x^3 - 2x - p);
