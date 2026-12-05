@@ -27,6 +27,24 @@ so that a compat-only bump can be told apart from an interface change.
     integrator with `SVDFactorization(Float32)`. A `TF` equal to or narrower than `T` solves as
     before.
 
+- **A `Newton` solve with a `BigFloat` or `Complex{BigFloat}` iterate and the default Jacobian
+  (`AutoForwardDiff`, the own chunked forward mode) no longer throws `UndefRefError: access to
+  undefined reference` (K106 of `KNOWN_ISSUES.md`, removed with this fix).** Before,
+  `solve(NonlinearProblem(f!), BigFloat[1.5, 2.5], Newton(), BigFloat[2, 9])` with
+  `f!(r, x, p) = (r .= x .^ 3 .- p; nothing)` threw at the first Jacobian, for every dense factor
+  (`LUFactorization`, `LDLTFactorization`, `CholeskyFactorization`) through `jacobian!!`, and for
+  a matrix-free `Newton(; linsolve = GMRES())` through `jvp!!`. `prepare_ad` and `prepare_jvp` in
+  `src/ad/chunked.jl` built the dual buffers with `similar(x, Dual…)`; a `BigFloat` dual is not a
+  bits type, so the elements were undefined references, and the seeding broadcast of `jacobian!!`
+  and `jvp!!` reads every element. The buffers are now filled with zero when they are prepared.
+  The per-call path is unchanged: `jacobian!!` and `jvp!!` still allocate nothing per call on a
+  `Float64` `Array` (0 bytes before and after, for n = 7 and 28 and for the default and a chunk
+  size of 3), and a call on a `JLArray` allocates the same host bookkeeping as before.
+  - **Who is affected:** a caller with a `BigFloat` or `Complex{BigFloat}` iterate and the
+    default Jacobian, such as GeometricIntegratorsBase's GeometricSolvers extension with a
+    `BigFloat` initial condition (its K16). `Float32`, `Float64` and their complex types solve as
+    before.
+
 ### New Features
 
 - **A bracketing scalar root finder: `IntervalNonlinearProblem`, `ITP` and the return code

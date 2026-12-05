@@ -259,3 +259,30 @@ end
         @test_skip JET_WORKS  # issue #8
     end
 end
+
+using GeometricSolvers: GMRES, Newton, SUCCESS, prepare_jvp, solve
+
+# `x³ = p` entry by entry: the Jacobian is `Diagonal(3x²)` and the root is `cbrt(p)`.
+cube_residual!(r, x, p) = (r .= x .^ 3 .- p; nothing)
+
+@testset "Newton with GMRES solves a $T system through jvp!!" for T in (BigFloat, Complex{BigFloat})
+    # A dual of `BigFloat` is no bits type, so an array of it from `similar` holds undefined
+    # references, and the seeding broadcast of `jvp!!` reads each element it replaces. A `Newton`
+    # with `GMRES` prepares the product alone, through `prepare_jvp`. The complex start has an
+    # imaginary part, so that the imaginary component is seeded too.
+    prob = NonlinearProblem(cube_residual!)
+    p = T[2, 9]
+    x₀ = T[1.5, 2.5] .+ (T <: Complex ? im / 10 : 0)
+    v = T[3, -2]
+    # inferred only where the chunk size of one reaches the type of the buffers
+    prep = @inferred prepare_jvp(AutoForwardDiff(), prob, similar(x₀), x₀, p)
+    Jv = zeros(T, 2)
+    Jv_ref = 3 .* x₀ .^ 2 .* v
+    @test isapprox(jvp!!(Jv, prep, prob, x₀, v, p), Jv_ref; rtol = 8 * eps(real(T)))
+
+    # the last tolerance lies far below `eps(Float64)`, so a solve that ran in `Float64` fails it
+    x, st = solve(prob, x₀, Newton(; linsolve = GMRES()), p)
+    @test st.code == SUCCESS
+    @test x isa Vector{T}
+    @test isapprox(x, cbrt.(real.(p)); rtol = sqrt(eps(real(T))))
+end

@@ -57,15 +57,21 @@ function dual_type(::Type{Complex{T}}, ::Type{Tg}, N) where {T <: Real, Tg}
     return Complex{ForwardDiff.Dual{Tg, T, N}}
 end
 
+# A dual buffer shaped like `a`, its elements zero. `seed` reads the element it replaces, and the
+# element of a `similar` array of a dual that is no bits type, such as a `BigFloat` dual, is an
+# undefined reference. Inlined, so that a constant `N` reaches `dual_type` and the buffer type is
+# inferred.
+@inline function dual_buffer(a::AbstractArray, ::Type{Tg}, N) where {Tg}
+    D = dual_type(eltype(a), Tg, N)
+    return fill!(similar(a, D), zero(D))
+end
+
 function prepare_ad(backend::AutoForwardDiff, prob, r::AbstractArray, x::AbstractArray, p)
     check_iterate_shape(x)
     N = chunk_size(backend, length(x))
     Tg = typeof(tag_of(backend, prob, x))
     return ChunkedForwardDiff{N, Tg}(
-        similar(x, dual_type(eltype(x), Tg, N)),
-        similar(r, dual_type(eltype(r), Tg, N)),
-        similar(x, dual_type(eltype(x), Tg, 1)),
-        similar(r, dual_type(eltype(r), Tg, 1))
+        dual_buffer(x, Tg, N), dual_buffer(r, Tg, N), dual_buffer(x, Tg, 1), dual_buffer(r, Tg, 1)
     )
 end
 
@@ -98,11 +104,7 @@ end
 function prepare_jvp(backend::AutoForwardDiff, prob, r::AbstractArray, x::AbstractArray, p)
     check_iterate_shape(x)
     Tg = typeof(tag_of(backend, prob, x))
-    return ChunkedForwardDiff{1, Tg}(
-        nothing, nothing,
-        similar(x, dual_type(eltype(x), Tg, 1)),
-        similar(r, dual_type(eltype(r), Tg, 1))
-    )
+    return ChunkedForwardDiff{1, Tg}(nothing, nothing, dual_buffer(x, Tg, 1), dual_buffer(r, Tg, 1))
 end
 
 function jacobian!!(J::DenseMatrix, prep::ChunkedForwardDiff{N}, prob, x, p) where {N}
