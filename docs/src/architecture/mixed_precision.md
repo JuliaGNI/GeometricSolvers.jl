@@ -125,9 +125,9 @@ SUCCESS true
 In a solve whose `TF` is narrower than `T`, a step whose factorisation in `TF` fails, a step
 whose refinement stages all fail, or two consecutive steps whose linear model is inaccurate in
 `TF` and which lower the residual by less than half, make the solve refactorise the Jacobian in
-`T`. The stages of [`Refinement`](@ref) are
-the LU-IR passes; [`GMRESRefinement`](@ref) runs GMRES-IR after them, so it refactorises in `T`
-only when GMRES-IR fails too. The chain of a step is therefore
+`T`. The stages of [`Refinement`](@ref) are the LU-IR passes; [`GMRESRefinement`](@ref) runs
+GMRES-IR after them, so it refactorises in `T` only when GMRES-IR fails too. The chain of a step
+is therefore
 
 ```
 LU-IR  →  GMRES-IR (with GMRESRefinement)  →  refactorisation in T

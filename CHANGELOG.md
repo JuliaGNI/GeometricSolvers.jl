@@ -22,7 +22,7 @@ so that a compat-only bump can be told apart from an interface change.
   ::Matrix{Float16})`. Only a `TF` narrower than `T`, `eps(real(TF)) > eps(real(T))`, is a
   mixed-precision solve now. A wider `TF` takes the step of a solve in `T`: one factorisation in
   `TF` and one solve per step, no refinement stage, no promotion and no factor slot in `T`
-  (`promoted_factors` is `nothing`), and a `refinement` keyword has no effect there.
+  (`promoted_factors` is `nothing`), and a `refinement` keyword has no effect on the step there.
   - **Who is affected:** a caller with a factor wider than its iterate, such as a `Float16`
     integrator with `SVDFactorization(Float32)`. A `TF` equal to or narrower than `T` solves as
     before.

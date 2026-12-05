@@ -702,7 +702,7 @@
   `1.57e-7` against `1.46e-7 ‖b‖`, and `3.0e-16` against `2.4e-16 ‖b‖`. At `j = n` the vector `w₂`
   is round-off, and CGS2 orthogonalises it once more, so `H[n+1, n] = rnorm(w₂)` is the round-off
   of a round-off vector, and the recursive residual, which `H[n+1, n]` scales, falls with it.
-  `Newton` stores the reported value as `ws.linres` (`src/nonlinear/newton.jl:2436`). The true
+  `Newton` stores the reported value as `ws.linres` (`src/nonlinear/newton.jl:2437`). The true
   residual stays at the round-off of the solve; the reported value is low only where the solve
   runs to `j = n`. The `converged` flag is wrong too where `tol` lies between the two: with
   `tol = 1e-20`, `restart = 6` and `maxiter = 12`, the default path reports `converged = true`:
@@ -1145,7 +1145,7 @@
 
 ### K136 · The docstrings of `stored_factors` and `promoted_factors` and the regimes page name `GMRES` as the matrix-free solve that holds no factor, and leave out `MINRESQLP`, `BiCGStab` and `DQGMRES`
 
-- **location:** `src/nonlinear/newton.jl:1359` (`stored_factors`), `:1375` (`promoted_factors`);
+- **location:** `src/nonlinear/newton.jl:1360` (`stored_factors`), `:1376` (`promoted_factors`);
   `docs/src/manual/regimes.md:147`
 - **evidence:** each line names "a matrix-free [`GMRES`](@ref) solve" as the solve that holds no
   factor. A `Newton` with any linear method for which `matrix_free` is `true` holds no factor.
@@ -1172,7 +1172,7 @@
 - **evidence:** the default constructors fix `Float64` parameters whatever the type of the iterate.
   `globalize_merit!!` with `Static{Float64}` and a `Float32` iterate returns `StepInfo{Float64}`,
   while the early returns of the step build `StepInfo{Float32}`, so `code_typed` of `step!!` and
-  of `gmres_step!!` (`src/nonlinear/newton.jl:2551` for `GMRES`, `:2807` for `BiCGStab` and
+  of `gmres_step!!` (`src/nonlinear/newton.jl:2552` for `GMRES`, `:2808` for `BiCGStab` and
   `DQGMRES`) infers the union. With `Static(1f0)` or `Backtracking(; c₁ = 1f-4, p = 0.5f0)` each
   step infers `StepInfo{Float32}`. `solve` infers `Tuple{Vector{T}, SolverStatus{T}}` in every case,
   and the whole solve allocates 0 bytes for `BiCGStab` and `DQGMRES` × `Float32`, `Float64` ×
@@ -1301,10 +1301,10 @@
 
 ### K147 · With `regularization = μ > 0`, the trust-region steps model `J + μ I`, so they end far from the root where a line search makes progress
 
-- **location:** `src/nonlinear/newton.jl:2017` (the dense `DogLeg`, `dogleg_step` on the
-  regularized Jacobian), `:2563` (`dogleg_step_mf` on `GMRES`, on the Arnoldi relation of the inner
-  solve on `J + μ I`, `RegularizedJVP`, `:2389`), `:2764` (the `DogLeg` on `MINRESQLP`,
-  `SymmetricJVP` of the operator on `J + μ I`, `:2671`), `:2747` (`steihaug_step!!` on that
+- **location:** `src/nonlinear/newton.jl:2018` (the dense `DogLeg`, `dogleg_step` on the
+  regularized Jacobian), `:2564` (`dogleg_step_mf` on `GMRES`, on the Arnoldi relation of the inner
+  solve on `J + μ I`, `RegularizedJVP`, `:2390`), `:2765` (the `DogLeg` on `MINRESQLP`,
+  `SymmetricJVP` of the operator on `J + μ I`, `:2672`), `:2748` (`steihaug_step!!` on that
   operator)
 - **evidence:** The model of each trust-region step is built on `J + μ I`, so its predicted
   reduction is that of the regularized system and not of `‖F‖`. With `F(x) = x − 1` on three
@@ -1384,7 +1384,7 @@
 
 ### K151 · A `Newton(; reuse = k, keep_factor = true)` solve that returns `SUCCESS` at its start, with no step, drops the kept factor, so the next solve factorises at its first step
 
-- **location:** `src/nonlinear/newton.jl:1467` (`keeps_factor`)
+- **location:** `src/nonlinear/newton.jl:1468` (`keeps_factor`)
 - **evidence:** `keeps_factor` keeps the factor after `SUCCESS` only with `status.iterations == 1`
   or a last rate `θ ≤ 10⁻³`; a solve of no step has `iterations == 0` and the rate `NaN`, which
   fails both. With the midpoint residual of `test/nonlinear/stopping.jl`,
@@ -1774,7 +1774,7 @@
 
 ### K183 · The predicted reduction of `LevenbergMarquardt` underflows to zero below a residual of about `1e-162`, so every trial is rejected and a solve with zero tolerances stalls there
 
-- **location:** `src/nonlinear/newton.jl:2228-2239` (`pred` from `rdot` and `norm2`, the
+- **location:** `src/nonlinear/newton.jl:2229-2240` (`pred` from `rdot` and `norm2`, the
   fallback `(fnorm − ‖F + Jδ‖)(fnorm + ‖F + Jδ‖)`, and `ared` alike)
 - **evidence:** `F(x, p) = SVector(x[1] + x[1]^2, 2x[1] + x[1]^2)`, root `x = 0`, from
   `SVector(0.1)` with `Newton(; linsolve = QRFactorization(), globalization =
@@ -1793,9 +1793,9 @@
 
 ### K184 · With `regularization = μ > 0`, the trust-region steps on `GMRES` and `MINRESQLP` record the linear residual of `J + μ I` for the Choice 1 forcing term of the next step
 
-- **location:** `src/nonlinear/newton.jl:2436` (`ws.linres = info.resnorm` of the inner solve on
-  `J + μ I`, which the `DogLeg` branch of the `GMRES` step at `:2560` keeps), `:2755` (the
-  `MINRESQLP` step records `inner.resnorm` before its `DogLeg` branch at `:2761`), `:2749` (the
+- **location:** `src/nonlinear/newton.jl:2437` (`ws.linres = info.resnorm` of the inner solve on
+  `J + μ I`, which the `DogLeg` branch of the `GMRES` step at `:2561` keeps), `:2756` (the
+  `MINRESQLP` step records `inner.resnorm` before its `DogLeg` branch at `:2762`), `:2750` (the
   `Steihaug` step records the model residual of `steihaug_step!!` on the operator of `J + μ I`)
 - **evidence:** With `F = A x + x³/4 − b` and, for `MINRESQLP`, the gradient of the action of the
   symmetric part (`regularized_case` in `test/nonlinear/fixedkrylov.jl`), `μ = 0.5`,
@@ -1811,7 +1811,7 @@
 
 ### K185 · With `regularization = μ > 0`, a matrix-free step under `Static` records the linear residual of `J + μ I` for the Choice 1 forcing term of the next step
 
-- **location:** `src/nonlinear/newton.jl:2502` (`measures_slope(::Static) = false`, so the step
+- **location:** `src/nonlinear/newton.jl:2503` (`measures_slope(::Static) = false`, so the step
   keeps the record of its inner solve)
 - **evidence:** With the residual and the start of K184 and `Static()`, one `step!!` records
   `linres = 0.357644` on `GMRES`, `0.361746` on `BiCGStab`, `0.357644` on `DQGMRES` and
@@ -1838,7 +1838,7 @@
 
 ### K188 · A `BiCGStab` step whose reported ratio meets the forcing term takes `InexactStep` of that ratio, while the true linear residual of its direction can exceed `‖F‖`
 
-- **location:** `src/nonlinear/newton.jl:2473` (`bounds_decrease(::BiCGStab, ratio, η)`)
+- **location:** `src/nonlinear/newton.jl:2474` (`bounds_decrease(::BiCGStab, ratio, η)`)
 - **evidence:** `BiCGStab` reports the residual of its recurrence, not `‖F + J d‖`. On the 300
   seeded 4 × 4 affine problems of seed 7 (`A = randn + randn · u vᵀ`, every odd one shifted by
   its Rayleigh quotient of `b`), one solve of `J d = b` from zero with `maxiter` in 1:3 and
@@ -1878,7 +1878,7 @@
 - **evidence:** the dense `factorize!!` of an SVD takes a `DenseSVD` of a LAPACK element type
   (`BlasFloat`) only, and `Float16` is none. With `F!(y, x, p) = (y[1] = x[1]^2 - 1; y[2] = x[2];
   y)` from `x₀ = T[0, 1]`, `init(NonlinearProblem(F!), x₀, Newton(; linsolve =
-  SVDFactorization(Float16), globalization = g))` and `solve!` raise
+  SVDFactorization(Float16), globalization = g))` builds the state, and `solve!` on it raises
   `MethodError: no method matching factorize!!(::DenseSVD{Matrix{Float16}, …},
   ::SVDFactorization{Float16, Nothing}, ::Matrix{T})` for `T` in `Float16`, `Float32` and
   `Float64` and `g` in `Static()` and `Backtracking()` (6 of 6 rows, Julia 1.13.4, aarch64
@@ -1889,9 +1889,10 @@
 
 ### K191 · A fresh `Newton` step with a factor wider than the iterate measures its line-search slope
 
-- **location:** `src/nonlinear/newton.jl:1513-1523` (`newton_stepkind`)
-- **evidence:** `newton_stepkind` gives `ExactStep()` only where `factor_eltype(m.linsolve, T) === T`
-  and the refinement is `NoRefinement`. For a factor wider than `T` it gives `MeasuredSlope()`:
+- **location:** `src/nonlinear/newton.jl:1514-1524` (`newton_stepkind`)
+- **evidence:** on a fresh factor that no promotion replaced, `newton_stepkind` gives `ExactStep()`
+  only where `factor_eltype(m.linsolve, T) === T` and the refinement is `NoRefinement`. For a
+  factor wider than `T` it gives `MeasuredSlope()`:
   `newton_stepkind(Newton(; linsolve = LUFactorization(Float64)), Float32, true)` and the same
   call with `LUFactorization(Float32)` at `T = Float16` return `MeasuredSlope()`, and with
   `LUFactorization(Float32)` at `T = Float32` return `ExactStep()` (Julia 1.13.4, aarch64 macOS).

@@ -804,13 +804,14 @@ end
 # nothing), the promotion flag, the count of consecutive slow steps a promotion waits for, the
 # linear-solver workspace, which only a [`GMRES`](@ref) or a [`MINRESQLP`](@ref) solve has
 # (`nothing` for every factorising method), and the slots that `solve!!` copies the start point of
-# a step and its residual into (two buffers for an array iterate of a `LeastSquaresProblem`, `(nothing, nothing)`
-# otherwise). For a value iterate the workspace slots are `nothing`, and so is the factor slot
-# unless the factor is reused. The factor slot is the storage that each factorisation writes into;
-# only a step with reuse stores the factor it returns, because only such a step reads it again.
-# The norm is `NaN` on a state that no `start!!` saw or that `solve!!` returned. The field `best`
-# is the record of the best iterate, a `BestIterate` under `best = true` and `nothing` else, and
-# the last field holds the pairs of a `BroydenUpdate`, `BroydenPairs`, and `nothing` without one.
+# a step and its residual into (two buffers for an array iterate of a `LeastSquaresProblem`,
+# `(nothing, nothing)` otherwise). For a value iterate the workspace slots are `nothing`, and so is
+# the factor slot unless the factor is reused. The factor slot is the storage that each
+# factorisation writes into; only a step with reuse stores the factor it returns, because only such
+# a step reads it again. The norm is `NaN` on a state that no `start!!` saw or that `solve!!`
+# returned. The field `best` is the record of the best iterate, a `BestIterate` under `best = true`
+# and `nothing` else, and the last field holds the pairs of a `BroydenUpdate`, `BroydenPairs`, and
+# `nothing` without one.
 struct NewtonState{JP, VP, FX, D, FAC, JM, G, RS, PH, R, DG, RB, FT, WS, KS, BR, QP}
     jacprep::JP
     jvpprep::VP

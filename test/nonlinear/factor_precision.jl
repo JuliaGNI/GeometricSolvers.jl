@@ -73,11 +73,11 @@ const GLOBALIZATIONS = (Static(), Backtracking())
     @test eltype(x) === T
 end
 
-# The rows that are unchanged: `TF = T` and `TF` narrower than `T`, with the code, the promotion
-# flag, the iteration count and the stage count of the probe on the base of the change: an LU
-# factor is singular at the first step, the SVD step stalls after 2 steps under `Static` and 3
-# under `Backtracking`, and a narrower factor promotes once, which counts one failed stage. The
-# SVD factor in `Float16` has no factorisation method (known issue K190) and has no row.
+# The rows with `TF = T`, a solve in `T`, and with `TF` narrower than `T`, a mixed-precision
+# solve: an LU factor is singular at the first step, the SVD step stalls after 2 steps under
+# `Static` and 3 under `Backtracking`, and a narrower factor promotes once, which counts one
+# failed stage. The SVD factor in `Float16` has no factorisation method (known issue K190) and
+# has no row.
 const UNCHANGED = [(T, TF, L, g)
                    for (T, TF) in PAIRS if !narrower(T, TF)
                    for L in (SVDFactorization, LUFactorization)
