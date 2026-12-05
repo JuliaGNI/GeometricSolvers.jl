@@ -21,6 +21,9 @@ for `R = real(T)`. If a pass fails to strictly decrease `‖F(x) + J(x) d‖` (`
 or if `maxiter` passes finish above the threshold, `refine!!` returns the best direction reached
 together with `failed = true`.
 
+A `Newton` step whose factorisation is in a type wider than `T` runs no pass: its solve already
+reaches the precision of `T`.
+
 Both `maxiter ≥ 1` (`Int32`) and `0 < η < 1` (`R <: Real`) are validated at construction.
 `Refinement{R}` is `isbits`, and [`ToReal`](@ref) adapts `η` to the real type of the iterate.
 """
@@ -85,6 +88,7 @@ the types of its arguments. Both `maxiter ≥ 1` and `gmres_maxiter ≥ 1` (`Int
 
 A `Newton` step whose factorisation is already in `T` runs the LU-IR passes alone: with no
 low-precision factor there is no GMRES-IR stage, and the refinement is then a [`Refinement`](@ref).
+A step whose factorisation is in a type wider than `T` runs neither, as with any refinement.
 A value iterate (`Number` or `StaticArray`) has no Krylov basis, so it too runs the LU-IR passes
 alone, and a step that fails them refactorises in `T` as with a [`Refinement`](@ref).
 """

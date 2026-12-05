@@ -291,7 +291,8 @@ end
 
         # The factor in the working precision that a mixed-precision solve promotes to takes the
         # pattern of the factor in `TF`, so it is dense too, as is the Jacobian buffer, with and
-        # without a `Refinement`.
+        # without a `Refinement`. A factor wider than `T` is no mixed-precision solve and has no
+        # such factor.
         @testset "Mixed precision $(nameof(typeof(refinement))): LUFactorization($TF) on $T" for T in REAL_ELTYPES,
             TF in filter(!=(T), REAL_ELTYPES),
             refinement in (NoRefinement(), Refinement(T))
@@ -302,8 +303,12 @@ end
             solver = init(prob, copy(x0),
                 Newton(; linsolve, jacobian = sparse_backend(), refinement), p)
             @test solver.state.fac isa GS.DenseLU
-            @test solver.state.fac_T isa GS.DenseLU
-            @test solver.state.fac_T.factors isa Matrix{T}
+            if eps(TF) > eps(T)
+                @test solver.state.fac_T isa GS.DenseLU
+                @test solver.state.fac_T.factors isa Matrix{T}
+            else
+                @test solver.state.fac_T === nothing
+            end
             @test solver.state.J isa Matrix{T}
             x, st = solve!(solver)
             @test st.code === SUCCESS
