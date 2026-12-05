@@ -257,8 +257,9 @@ through `f_abstol`. A zero step is no progress, so it never passes the step test
 test compares `status.fnorm` with `fnorm₀` as they are given: under [`MaxNorm`](@ref), the caller
 passes both in the max norm, as [`solve!!`](@ref) does.
 
-[`solve!!`](@ref) returns `SUCCESS` through the residual test or the rate test of
-[`Options`](@ref): a step test that holds while both fail returns `STALLED`.
+[`solve!!`](@ref) returns `SUCCESS` through the residual test, the rate test or, on least-squares
+steps, the stationarity test of [`Options`](@ref): a step test that holds while all three fail
+returns `STALLED`.
 """
 function converged(options::Options{R}, status::SolverStatus{R}, fnorm₀::R, xnorm::R) where {R}
     return residual_converged(options, status, fnorm₀) ||

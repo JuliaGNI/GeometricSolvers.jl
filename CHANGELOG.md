@@ -46,6 +46,15 @@ so that a compat-only bump can be told apart from an interface change.
     bit or `a == b`; `sciml_retcode` maps it to `SciMLBase.ReturnCode.InitialFailure`. The
     counts of `solve_batch!` keep their six fields, since no nonlinear solve returns it.
 
+### Changed
+
+- **The docstrings of `ReturnCode` and `converged` name every test that returns `SUCCESS`:** the
+  `ReturnCode` docstring names the residual test, the ITP width stop, the rate test
+  (`status.contracted == true`) and the stationarity test (`status.stationary == true`). The
+  docstring of `converged` names the residual, rate and, on least-squares steps, stationarity
+  tests of `solve!!`, and says a step test that holds while all three fail returns `STALLED`.
+  Documentation only, no behaviour change.
+
 ## [0.1.4] — 2026-12-04
 
 ### Bug Fixes
