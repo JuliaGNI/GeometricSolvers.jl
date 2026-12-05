@@ -437,7 +437,7 @@ end
         jvpprep = if has_J
             if Fx === nothing
                 nothing
-            elseif is_refining(m.refinement) && m.reuse !== nothing
+            elseif is_refining(step_refinement(m, eltype(x))) && m.reuse !== nothing
                 prototype_jvp(x, Fx, prob)
             else
                 jacobian_matrix_jvp(m.globalization, x, Fx, prob)

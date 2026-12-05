@@ -214,6 +214,29 @@ end
     end
 end
 
+# With an analytic Jacobian under `Static`, the Jacobian-vector product of a refinement along a
+# reused factor is the only reader of a JVP matrix. A wider factor takes no refinement, so `init`
+# holds no such matrix; a factor in `T` or a narrower one holds it, and without `reuse` none does.
+@testset "the JVP matrix of a refinement along a reused factor" begin
+    J_SQRT2!(J, x, p) = (J .= Diagonal(2 .* x); J)
+    prob = NonlinearProblem(SQRT2, J_SQRT2!)
+    function jvpprep(T, TF, reuse)
+        m = Newton(; linsolve = LUFactorization(TF), globalization = Static(),
+            refinement = Refinement(T), reuse)
+        return init(prob, T[1, 1], m).state.jvpprep
+    end
+    for (T, TF) in filter(((T, TF),) -> narrower(T, TF), PAIRS)
+        @test jvpprep(T, TF, Int32(3)) === nothing
+    end
+    # `TF = T`, and the narrower factor of `REAL_ELTYPES`, `Float32` at `T = Float64`
+    for (T, TF) in filter(((T, TF),) -> TF === T || narrower(TF, T) && TF in REAL_ELTYPES, PAIRS)
+        @test jvpprep(T, TF, Int32(3)) isa GS.JacobianMatrixJVP
+    end
+    for T in PRECISIONS
+        @test jvpprep(T, T, nothing) === nothing
+    end
+end
+
 @testset "the predicate infers a Bool for the IEEE types" begin
     for T in (Float16, ELTYPES...), TF in PRECISIONS
 
