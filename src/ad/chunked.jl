@@ -59,8 +59,9 @@ end
 
 # A dual buffer shaped like `a`, its elements zero. `seed` reads the element it replaces, and the
 # element of a `similar` array of a dual that is no bits type, such as a `BigFloat` dual, is an
-# undefined reference.
-function dual_buffer(a::AbstractArray, ::Type{Tg}, N) where {Tg}
+# undefined reference. Inlined, so that a constant `N` reaches `dual_type` and the buffer type is
+# inferred.
+@inline function dual_buffer(a::AbstractArray, ::Type{Tg}, N) where {Tg}
     D = dual_type(eltype(a), Tg, N)
     return fill!(similar(a, D), zero(D))
 end

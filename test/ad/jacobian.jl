@@ -397,7 +397,7 @@ cube_residual!(r, x, p) = (r .= x .^ 3 .- p; nothing)
     @test isapprox(jacobian!!(J, prep, prob, x₀, p), Diagonal(3 .* x₀ .^ 2);
         rtol = 8 * eps(real(T)))
 
-    # the solve converges far below `eps(Float64)`, so a solve in `Float64` would fail as well
+    # the last tolerance lies far below `eps(Float64)`, so a solve that ran in `Float64` fails it
     x, st = solve(prob, x₀, Newton(), p)
     @test st.code == SUCCESS
     @test x isa Vector{T}
