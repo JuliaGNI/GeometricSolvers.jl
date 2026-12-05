@@ -199,12 +199,13 @@ The return codes are:
 
 | code | meaning |
 |:--|:--|
-| `SUCCESS` | the residual test, the contraction-rate test of [`Options`](@ref) (or the stationarity test of a least-squares problem) holds |
+| `SUCCESS` | the residual test, the contraction-rate test of [`Options`](@ref) (or the stationarity test of a least-squares problem) holds; in an interval solve with [`ITP`](@ref), also the width stop of the bracket |
 | `STALLED` | the iterate or the residual stopped improving before the test held |
 | `MAXITERS` | the iteration cap was reached |
 | `SINGULAR` | a factorisation failed; the solve does not throw |
 | `NONFINITE` | a residual, a step or a norm is not finite |
 | `LINESEARCH_FAILED` | the globalization found no acceptable step |
+| `NOBRACKET` | in an interval solve with [`ITP`](@ref), both end values are finite, neither end passes the residual test, and the ends have the same sign bit or `a == b` |
 
 A solve does not throw for a failure that it detects. It returns the code instead:
 

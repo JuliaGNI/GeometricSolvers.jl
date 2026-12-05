@@ -8,7 +8,7 @@ include("../helpers/matrix.jl")
     @test sizeof(ReturnCode) == 1
     @test isbits(SUCCESS)
     @test instances(ReturnCode) ==
-          (SUCCESS, STALLED, MAXITERS, SINGULAR, NONFINITE, LINESEARCH_FAILED)
+          (SUCCESS, STALLED, MAXITERS, SINGULAR, NONFINITE, LINESEARCH_FAILED, NOBRACKET)
 end
 
 @testset "SolverStatus and StepInfo are isbits" for R in REAL_ELTYPES

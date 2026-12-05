@@ -79,13 +79,14 @@ sq!(du, u, p) = (du .= u .* u .- p; nothing)
             MAXITERS => RC.MaxIters,
             SINGULAR => RC.InternalLinearSolveFailed,
             NONFINITE => RC.Unstable,
-            LINESEARCH_FAILED => RC.InternalLineSearchFailed
+            LINESEARCH_FAILED => RC.InternalLineSearchFailed,
+            NOBRACKET => RC.InitialFailure
         )
         for (code, sret) in expected
             @test GS.sciml_retcode(code) === sret
         end
         images = [GS.sciml_retcode(c) for c in instances(GS.ReturnCode)]
-        @test length(unique(images)) == 6
+        @test length(unique(images)) == 7
         @test count(SciMLBase.successful_retcode, images) == 1
         @test SciMLBase.successful_retcode(GS.sciml_retcode(SUCCESS))
 

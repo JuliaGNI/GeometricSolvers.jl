@@ -28,7 +28,8 @@ using StaticArrays: MMatrix, MVector, SMatrix, SizedMatrix, SizedVector, StaticA
 # `isgpu(backend) && synchronize(backend)` skips nothing.
 isgpu(backend) = !(backend isa CPU)
 
-export ReturnCode, SUCCESS, STALLED, MAXITERS, SINGULAR, NONFINITE, LINESEARCH_FAILED
+export ReturnCode, SUCCESS, STALLED, MAXITERS, SINGULAR, NONFINITE, LINESEARCH_FAILED,
+       NOBRACKET
 export SolverStatus, StepInfo, Options, stopping_test
 export L2Norm, MaxNorm
 export NonlinearProblem, StationarityProblem, LeastSquaresProblem, Reparametrized, Deflated,
@@ -60,6 +61,7 @@ export BlockPartition, RAS, RASState, ras_prolongate!, ras_sweep!!, ras_counts
 export LeftPreconditioned, LeftPreconditionedState, LeftPreconditionedProblem,
        raspen_jvp!, raspen_jacobian!
 export solve_batch!
+export IntervalNonlinearProblem, ITP
 export BatchParams, BatchSummary, BatchEliminated, DepositedMoments, batch_summary,
        deposited_moments, eliminated_indices, reset_batch!
 
@@ -132,6 +134,7 @@ include("nonlinear/deflation.jl")
 include("nonlinear/eliminate.jl")
 include("nonlinear/certify.jl")
 include("nonlinear/default.jl")
+include("nonlinear/interval.jl")
 
 include("composition/weights.jl")
 include("composition/additive.jl")

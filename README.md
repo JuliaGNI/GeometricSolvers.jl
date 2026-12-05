@@ -50,6 +50,7 @@ and [Methods by regime](https://JuliaGNI.github.io/GeometricSolvers.jl/dev/guide
 - **Nonlinear methods**: `Newton`, `QuasiNewton` (Jacobian reuse), `GaussNewton` and `Picard`,
   with iterative refinement in a lower factorisation precision (`Refinement`,
   `GMRESRefinement`).
+- **Bracketing scalar root finder**: `ITP` on an `IntervalNonlinearProblem`.
 - **Globalization**: the line searches `Static`, `Backtracking`, `Bisection` and `StrongWolfe`,
   the trust regions `DogLeg` and `Steihaug`, and `LevenbergMarquardt`.
 - **Linear solvers**: the LU, LDLT, Cholesky, QR and SVD factorisations (`LUFactorization`,
@@ -68,9 +69,9 @@ and [Methods by regime](https://JuliaGNI.github.io/GeometricSolvers.jl/dev/guide
   `BatchEliminated`.
 
 `solve` and `solve!` return the solution and a `SolverStatus`, whose `code` (`SUCCESS`,
-`STALLED`, `MAXITERS`, `SINGULAR`, `NONFINITE`, `LINESEARCH_FAILED`) says why the solve ended;
-`solve_batch!` writes one status per system. A solve does not throw for a failure that it
-detects.
+`STALLED`, `MAXITERS`, `SINGULAR`, `NONFINITE`, `LINESEARCH_FAILED`, and `NOBRACKET` for the
+bracket of an interval solve) says why the solve ended; `solve_batch!` writes one status per
+system. A solve does not throw for a failure that it detects.
 
 ### Package extensions
 
