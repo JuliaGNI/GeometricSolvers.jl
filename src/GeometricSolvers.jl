@@ -68,6 +68,7 @@ export BatchParams, BatchSummary, BatchEliminated, DepositedMoments, batch_summa
 public solve!!, sciml_retcode, certify, needs_jacobian
 public continuation_steps
 public matrix_free
+public fallback_member
 
 include("base/returncodes.jl")
 include("base/status.jl")

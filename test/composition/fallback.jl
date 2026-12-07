@@ -128,6 +128,7 @@ end
 @testset "Fallback construction and ToReal adaptation" begin
     @test Base.isexported(GeometricSolvers, :Fallback)
     @test !Base.isexported(GeometricSolvers, :fallback_member)
+    @test Base.ispublic(GeometricSolvers, :fallback_member)
     @test_throws r"^ArgumentError: Fallback needs at least one member" Fallback()
     @test_throws r"^ArgumentError: Fallback needs at least one member" Fallback(())
     m = Fallback(Newton(), Newton(; globalization = DogLeg()))

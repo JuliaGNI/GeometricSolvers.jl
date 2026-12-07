@@ -7,6 +7,15 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [Unreleased]
+
+### New Features
+
+- **`fallback_member` is public** (not exported). A caller that reads which member of a
+  `Fallback` gave the result of a solve, as GeometricBrackets does, now uses a declared part of
+  the API instead of an internal name.
+
+
 ## [0.1.5] — 2026-12-06
 
 ### Bug Fixes
