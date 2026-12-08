@@ -9,8 +9,13 @@
 # from a single factorisation of `J(x*, p)` and one dual residual evaluation `F(x̂, p)` with zero
 # partials on `x̂`.
 
-function _collect_dual_types!(duals::Vector{DataType}, ::Type{T}, seen::IdSet{Any}) where {T}
-    (T in seen || T === Any || T === Union{} || T isa TypeVar) && return nothing
+# The walk reads a type as a value, `T`, not as `::Type{T}`. The body of a `UnionAll` field type,
+# such as `ScaledPlan{T, P, N}`, holds free type variables, and its field types are `TypeVar`s. On
+# Julia 1.14 and 1.15, a method specialised on `::Type{T}` at such a body folds `fieldtype(T, i) isa Type`
+# to `true` for a `TypeVar` field, and the recursion then raises a `MethodError`. A free type
+# variable carries no element type of a value, so the walk skips it.
+function _collect_dual_types!(duals::Vector{DataType}, T, seen::IdSet{Any})
+    (T isa TypeVar || T in seen || T === Any || T === Union{}) && return nothing
     push!(seen, T)
     if T isa Union
         _collect_dual_types!(duals, T.a, seen)
@@ -34,10 +39,8 @@ function _collect_dual_types!(duals::Vector{DataType}, ::Type{T}, seen::IdSet{An
     elseif T <: Tuple
         if T isa DataType
             for P in T.parameters
-                U = Base.unwrap_unionall(P)
-                if U isa DataType && U.name === Core.TypeofVararg.name
-                    !isempty(U.parameters) && U.parameters[1] isa Type &&
-                        _collect_dual_types!(duals, U.parameters[1], seen)
+                if P isa Core.TypeofVararg
+                    isdefined(P, :T) && _collect_dual_types!(duals, P.T, seen)
                 elseif P isa Type
                     _collect_dual_types!(duals, P, seen)
                 end
