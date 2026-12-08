@@ -18,6 +18,7 @@ using GeometricSolvers: SINGULAR, SUCCESS, backsolve!, backsolve_shifted!, dense
                         ka_factorize_qr!, ldiv!!, returncode
 
 include("../../helpers/own_kernel.jl")
+include("../../helpers/jet.jl")
 
 println("AMDGPU ", pkgversion(AMDGPU), ", GeometricSolvers ", pkgversion(GeometricSolvers),
     ", Julia ", VERSION)
@@ -113,17 +114,19 @@ end
     Vec = ROCArray{T, 1, AMDGPU.Mem.HIPBuffer}
     DevLU = DeviceLU{Mat, VecI32, Nothing, VecI32}
     DevQR = DeviceQR{Mat, Vec, Nothing, VecI32}
-    JET.test_call(factorize!!, (DevLU, LUFactorization{Nothing}, Mat);
-        target_modules = (ext_rocm,))
-    JET.test_call(backsolve!, (DevLU, Vec); target_modules = (ext_rocm,))
-    JET.test_call(factorize!!, (DevQR, QRFactorization{Nothing}, Mat);
-        target_modules = (ext_rocm,))
-    JET.test_call(backsolve!, (DevQR, Vec); target_modules = (ext_rocm,))
-    JET.test_call(backsolve_shifted!, (DevQR, Vec, Vec); target_modules = (ext_rocm,))
     DevChol = DeviceCholesky{Mat, Nothing, VecI32}
-    JET.test_call(factorize!!, (DevChol, CholeskyFactorization{Nothing}, Mat);
-        target_modules = (ext_rocm,))
-    JET.test_call(backsolve!, (DevChol, Vec); target_modules = (ext_rocm,))
+    @jet begin
+        JET.test_call(factorize!!, (DevLU, LUFactorization{Nothing}, Mat);
+            target_modules = (ext_rocm,))
+        JET.test_call(backsolve!, (DevLU, Vec); target_modules = (ext_rocm,))
+        JET.test_call(factorize!!, (DevQR, QRFactorization{Nothing}, Mat);
+            target_modules = (ext_rocm,))
+        JET.test_call(backsolve!, (DevQR, Vec); target_modules = (ext_rocm,))
+        JET.test_call(backsolve_shifted!, (DevQR, Vec, Vec); target_modules = (ext_rocm,))
+        JET.test_call(factorize!!, (DevChol, CholeskyFactorization{Nothing}, Mat);
+            target_modules = (ext_rocm,))
+        JET.test_call(backsolve!, (DevChol, Vec); target_modules = (ext_rocm,))
+    end
 end
 
 # The data of the `m × n` least-squares QR rows, `m > n`. For complex `T` the entries have

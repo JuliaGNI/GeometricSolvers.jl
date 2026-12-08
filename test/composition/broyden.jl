@@ -19,6 +19,7 @@ using Test
 include("../helpers/matrix.jl")
 include("../helpers/r1problems.jl")
 include("../helpers/adproblems.jl")
+include("../helpers/jet.jl")
 allowscalar(false)
 
 # Inner member whose step returns a prescribed ReturnCode and candidate for edge tests.
@@ -1665,10 +1666,12 @@ end
         Fx0_r1 = prob_r1.F(x0_r1, p_r1)
         st_r1 = start!!(st_r1, m_br, prob_r1, x0_r1, Fx0_r1, p_r1, rnorm(Fx0_r1))
         opt = Options(Float64)
-        JET.@test_opt target_modules = (GeometricSolvers,) step!!(
-            st_r1, m_br, prob_r1, x0_r1, Fx0_r1, p_r1)
-        JET.@test_opt target_modules = (GeometricSolvers,) solve!!(
-            st_r1, prob_r1, x0_r1, m_br, p_r1, opt)
+        @jet begin
+            JET.@test_opt target_modules = (GeometricSolvers,) step!!(
+                st_r1, m_br, prob_r1, x0_r1, Fx0_r1, p_r1)
+            JET.@test_opt target_modules = (GeometricSolvers,) solve!!(
+                st_r1, prob_r1, x0_r1, m_br, p_r1, opt)
+        end
 
         prob_r3 = NonlinearProblem(Holomorphic())
         x0_r3 = [0.5, 0.5]
@@ -1677,7 +1680,7 @@ end
         prob_r3.F(Fx0_r3, x0_r3, p_r3)
         st_r3 = init_state(m_br, prob_r3, x0_r3, p_r3)
         st_r3 = start!!(st_r3, m_br, prob_r3, x0_r3, Fx0_r3, p_r3, rnorm(Fx0_r3))
-        JET.@test_opt target_modules = (GeometricSolvers,) step!!(
+        @jet JET.@test_opt target_modules = (GeometricSolvers,) step!!(
             st_r3, m_br, prob_r3, x0_r3, Fx0_r3, p_r3)
     end
 

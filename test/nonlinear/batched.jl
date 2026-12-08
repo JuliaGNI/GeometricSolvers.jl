@@ -14,6 +14,7 @@ using StaticArrays
 using Test
 
 include("../helpers/matrix.jl")
+include("../helpers/jet.jl")
 
 allowscalar(false)
 
@@ -702,19 +703,21 @@ _r2_scalar_problem() = NonlinearProblem(_r2_scalar_res, _r2_scalar_jac)
         @test allocations(GeometricSolvers._tally_return_codes, codes) == 0
         @test allocations(isconverged, counts) == 0
 
-        JET.@test_opt target_modules = (GeometricSolvers,) parameters(ps, 1)
-        JET.@test_opt target_modules = (GeometricSolvers,) parameters(ps_tup, 1)
-        JET.@test_opt target_modules = (GeometricSolvers,) parameters(1.0, 1)
-        JET.@test_opt target_modules = (GeometricSolvers,) GeometricSolvers._system_index(
-            nothing, 1)
-        JET.@test_opt target_modules = (GeometricSolvers,) GeometricSolvers._system_index(
-            [2, 1], 1)
-        JET.@test_opt target_modules = (GeometricSolvers,) GeometricSolvers._system_index(
-            2:-1:1, 1)
-        JET.@test_opt target_modules = (GeometricSolvers,) GeometricSolvers._prepare_batch(
-            X, prob, Newton(), opt, (;))
-        JET.@test_opt target_modules = (GeometricSolvers,) GeometricSolvers._tally_return_codes(
-            codes)
-        JET.@test_opt target_modules = (GeometricSolvers,) isconverged(counts)
+        @jet begin
+            JET.@test_opt target_modules = (GeometricSolvers,) parameters(ps, 1)
+            JET.@test_opt target_modules = (GeometricSolvers,) parameters(ps_tup, 1)
+            JET.@test_opt target_modules = (GeometricSolvers,) parameters(1.0, 1)
+            JET.@test_opt target_modules = (GeometricSolvers,) GeometricSolvers._system_index(
+                nothing, 1)
+            JET.@test_opt target_modules = (GeometricSolvers,) GeometricSolvers._system_index(
+                [2, 1], 1)
+            JET.@test_opt target_modules = (GeometricSolvers,) GeometricSolvers._system_index(
+                2:-1:1, 1)
+            JET.@test_opt target_modules = (GeometricSolvers,) GeometricSolvers._prepare_batch(
+                X, prob, Newton(), opt, (;))
+            JET.@test_opt target_modules = (GeometricSolvers,) GeometricSolvers._tally_return_codes(
+                codes)
+            JET.@test_opt target_modules = (GeometricSolvers,) isconverged(counts)
+        end
     end
 end

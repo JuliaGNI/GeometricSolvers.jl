@@ -153,9 +153,7 @@ using GeometricSolvers: NonlinearProblem
 
 include("../helpers/r1problems.jl")
 
-# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
-# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
-const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+include("../helpers/jet.jl")
 
 # The allocation assertion goes through a function barrier, as in the R3 tests above.
 function r1_jvp_allocations(ad::A, prob::P, x::X, v::V, p::Q) where {A, P, X, V, Q}
@@ -250,13 +248,11 @@ end
     x, p = r1_inputs(T, N_AD)
     prob = NonlinearProblem(R1Holomorphic(), r1_holomorphic_jacobian)
     scalar = NonlinearProblem(R1ScalarScaled(), r1_scalar_scaled_jacobian)
-    if JET_WORKS
+    @jet begin
         @test_opt jvp!!(nothing, AutoForwardDiff(), prob, x, x, p)
         @test_opt jvp!!(nothing, nothing, prob, x, x, p)
         @test_opt jvp!!(nothing, AutoForwardDiff(), scalar, T(2), T(5), T(3))
         @test_opt jvp!!(nothing, nothing, scalar, T(2), T(5), T(3))
-    else
-        @test_skip JET_WORKS  # issue #8
     end
 end
 

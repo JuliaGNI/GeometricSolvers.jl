@@ -22,6 +22,7 @@ using GeometricSolvers: Backtracking, DogLeg, LinearMethod, LUFactorization, MAX
                         solve_batch!
 
 include("../helpers/matrix.jl")
+include("../helpers/jet.jl")
 
 allowscalar(false)
 
@@ -36,6 +37,20 @@ Adapt.@adapt_structure AdaptedParam
 
 struct UnadaptedParam{A}
     a::A
+end
+
+# A field of a free type parameter: the body of the `UnionAll` `TypeVarField` has the field type
+# `P`, a `TypeVar`. `HoldsUnionAll` reaches it through its abstract field type.
+struct TypeVarField{T, P}
+    p::P
+end
+struct HoldsUnionAll
+    plan::TypeVarField
+end
+
+# A tuple field type with a `Vararg` of duals
+struct HoldsVarargDuals
+    t::Tuple{Vararg{ForwardDiff.Dual{ImplicitTestTagA, Float64, 1}}}
 end
 
 # Counting linear solver wrapper to record factorisations, their input matrices, and
@@ -1011,6 +1026,27 @@ end
     @test isapprox(x, x_base; rtol)
 end
 
+@testset "The dual-type walk skips free type variables and reads a Vararg's element type" begin
+    D = ForwardDiff.Dual{ImplicitTestTagA, Float64, 1}
+    duals = DataType[]
+    @test GeometricSolvers._collect_dual_types!(duals, TypeVar(:P), Base.IdSet{Any}()) ===
+          nothing
+    @test isempty(duals)
+
+    # the walk meets the `TypeVar` field type `P` in the body of `TypeVarField`
+    @test !GeometricSolvers._has_dual_in_type(TypeVarField)
+    @test !GeometricSolvers._has_dual_in_type(HoldsUnionAll)
+    @test GeometricSolvers.has_dual_type(HoldsUnionAll) === false
+    @test GeometricSolvers.has_dual_type(Tuple{HoldsUnionAll, D}) === true
+    d = ForwardDiff.Dual{ImplicitTestTagA}(4.0, 1.0)
+    p = (d, HoldsUnionAll(TypeVarField{Int, Float64}(1.0)))
+    @test GeometricSolvers.validate_dual_types(Float64, typeof(p)) === D
+
+    @test GeometricSolvers._has_dual_in_type(Tuple{Vararg{D}})
+    @test GeometricSolvers._has_dual_in_type(HoldsVarargDuals)
+    @test !GeometricSolvers._has_dual_in_type(Tuple{Vararg{Float64}})
+end
+
 @testset "R1 dual solve is @inferred, JET.@test_opt clean, and zero-allocating" begin
     for R in REAL_ELTYPES
         x0 = SVector{2, R}(R(1.5), R(2.5))
@@ -1028,7 +1064,7 @@ end
         @test res_sc[2].code === SUCCESS
 
         if R === Float64
-            JET.@test_opt target_modules = (GeometricSolvers,) solve(
+            @jet JET.@test_opt target_modules = (GeometricSolvers,) solve(
                 PROB_VAL, x0, Newton(), p_d)
         end
 

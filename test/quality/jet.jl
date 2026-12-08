@@ -10,10 +10,14 @@ using GeometricSolvers
 using JET
 using Test
 
+include("../helpers/jet.jl")
+
 @testset "JET report_package" begin
-    result = JET.report_package(GeometricSolvers; target_modules = (GeometricSolvers,),
-        toplevel_logger = nothing)
-    reports = JET.get_reports(result)
-    isempty(reports) || show(result)
-    @test isempty(reports)
+    @jet begin
+        result = JET.report_package(GeometricSolvers; target_modules = (GeometricSolvers,),
+            toplevel_logger = nothing)
+        reports = JET.get_reports(result)
+        isempty(reports) || show(result)
+        @test isempty(reports)
+    end
 end

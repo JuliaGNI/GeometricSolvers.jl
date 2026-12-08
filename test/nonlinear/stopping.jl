@@ -22,6 +22,7 @@ using GeometricSolvers: Additive, Anderson, Broyden, Fallback, FixedWeights, Mul
 
 include("../helpers/matrix.jl")
 include("../helpers/standard_problems.jl")
+include("../helpers/jet.jl")
 
 # The scalar linear residual `F(x) = a x` with the constant Jacobian `b`: a Newton step maps `x` to
 # `(1 - a / b) x`, a linear contraction of rate `θ = |1 - a / b|` where `θ < 1`.
@@ -1560,7 +1561,7 @@ allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
         @test allocations(run, state) == 0
     end
     @test allocations(collect, [1, 2]) > 0
-    JET.@test_opt run(state)
+    @jet JET.@test_opt run(state)
 end
 
 @testset "the R1 and R2 states with keep_factor stay isbits, $T" for T in REAL_ELTYPES

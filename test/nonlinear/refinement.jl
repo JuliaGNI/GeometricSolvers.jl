@@ -15,6 +15,7 @@ using Test
 const GS = GeometricSolvers
 
 include("../helpers/matrix.jl")
+include("../helpers/jet.jl")
 
 # The allocation probes sit behind a function barrier: `@allocated` measures the call it wraps, so
 # each probe warms its own path first and then measures the same call again. The step count beside
@@ -1071,7 +1072,7 @@ end
     x0_qn = SVector(1.5, 1.5)
     @test (@inferred solve(prob_qn, x0_qn, m_qn32)) isa Tuple
     st_qn32 = GS.init_state(m_qn32, prob_qn, x0_qn, nothing)
-    JET.@test_opt target_modules=(GS,) GS.solve!!(
+    @jet JET.@test_opt target_modules=(GS,) GS.solve!!(
         st_qn32, prob_qn, x0_qn, m_qn32, nothing, opts)
     alloc_qn32 = _measure_solve_r1_alloc(st_qn32, prob_qn, x0_qn, m_qn32, opts)
     if Base.JLOptions().check_bounds != 1
@@ -1110,10 +1111,10 @@ end
     @test b1 == 0
     @test b2 == 0
 
-    JET.@test_opt target_modules=(GeometricSolvers,) solve(
+    @jet JET.@test_opt target_modules=(GeometricSolvers,) solve(
         prob_mod_r1, x0_r1, m_ka; options = opts)
     copyto!(w_n1, x0_n1)
-    JET.@test_opt target_modules=(GeometricSolvers,) solve!(solver_n1, w_n1)
+    @jet JET.@test_opt target_modules=(GeometricSolvers,) solve!(solver_n1, w_n1)
 end
 
 # The `norm2` seam, counted: the number of reductions one step makes when its factorisation runs

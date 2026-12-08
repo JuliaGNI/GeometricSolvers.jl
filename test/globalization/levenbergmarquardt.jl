@@ -34,6 +34,7 @@ using GeometricSolvers: LinearMethod, finish!!, init_state, lm_damping_diagonal,
 
 include("../helpers/matrix.jl")
 include("../helpers/standard_cells.jl")
+include("../helpers/jet.jl")
 
 allowscalar(false)
 
@@ -925,8 +926,10 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
             @test allocations(s -> step!!(s, m, prob, x0, Fx0, nothing), st) == 0
             @test allocations(collect, x0) > 0
         end
-        @test_opt solve(prob, x0, m)
-        @test_opt solve(NonlinearProblem((x, _) -> x^2 - 2, (x, _) -> 2x), 1.5, m)
+        @jet begin
+            @test_opt solve(prob, x0, m)
+            @test_opt solve(NonlinearProblem((x, _) -> x^2 - 2, (x, _) -> 2x), 1.5, m)
+        end
 
         # A scalar iterate: the one-dimensional case of the same value-iterate path.
         prob_scalar = NonlinearProblem((x, _) -> x^2 - 2, (x, _) -> 2 * x)

@@ -6,6 +6,7 @@ using Test
 
 include("../../helpers/matrix.jl")
 include("../../helpers/staticsystems.jl")
+include("../../helpers/jet.jl")
 
 lu_method(::Type{TF}) where {TF} = LUFactorization{TF}()
 
@@ -176,8 +177,7 @@ end
     end
 
     @testset "JET: factorize!! and ldiv!! are optimisable and error-free" begin
-        JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
-        if JET_WORKS
+        @jet begin
             for (T, TF) in PRECISION_PAIRS, n in (1, 4)
 
                 m = lu_method(TF)
@@ -187,8 +187,6 @@ end
                 JET.test_opt(ldiv!!, (Nothing, StaticLU{n, F, n * n}, SVector{n, T}))
                 JET.test_call(ldiv!!, (Nothing, StaticLU{n, F, n * n}, SVector{n, T}))
             end
-        else
-            @test_skip "JET does not load on Julia $(VERSION)"  # issue #8
         end
     end
 end

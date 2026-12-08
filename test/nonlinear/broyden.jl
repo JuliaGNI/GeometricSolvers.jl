@@ -20,6 +20,7 @@ using GeometricSolvers: BroydenUpdate, GMRESRefinement, LUFactorization,
 const GS = GeometricSolvers
 
 include("../helpers/matrix.jl")
+include("../helpers/jet.jl")
 
 # The 3 × 3 linear residual `F(x) = A x - b` and a constant Jacobian `B₀ ≠ A`, in `T`; a complex
 # `T` gives `A` and `B₀` an imaginary part of their own.
@@ -707,7 +708,7 @@ allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
         @test allocations(run, state) == 0
     end
     @test allocations(collect, [1, 2]) > 0
-    JET.@test_opt run(state)
+    @jet JET.@test_opt run(state)
     # R3: a solve on the state that `init_state` built, from the same start each time
     Ad, bd = Matrix(A), Vector(b)
     prob3 = NonlinearProblem((y, x, p) -> (mul!(y, Ad, x); y .+= x .^ 3 .- bd; nothing))

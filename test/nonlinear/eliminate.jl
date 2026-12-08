@@ -24,6 +24,7 @@ using GeometricSolvers: AbstractNonlinearProblem, AutoForwardDiff, BlockEliminat
 const GS = GeometricSolvers
 
 include("../helpers/matrix.jl")
+include("../helpers/jet.jl")
 
 allowscalar(false)
 
@@ -1565,14 +1566,16 @@ end
         LeastSquaresProblem(r_ls6!, 6), [1, 2]; outer = [3], jacobian_mode = :kaufman)
     solver_r3_opt = init(elim_r3_opt, [0.2, 0.4, 0.5, 0.6], Newton(), 0.2)
     solver_vp_r3_opt = init(vp_r3_opt, [1.0, 0.5, 1.2], m_gn, :exact)
-    JET.@test_opt target_modules = (GeometricSolvers,) solve(elim_lin, x0, Newton(), 0.0)
-    JET.@test_opt target_modules = (GeometricSolvers,) solve(elim_nl, x0, Newton(), 0.2)
-    JET.@test_opt target_modules = (GeometricSolvers,) solve(vp_kf, x0_ls, m_gn, :noisy)
-    JET.@test_opt target_modules = (GeometricSolvers,) solve(vp_gp, x0_ls, m_gn, :noisy)
-    JET.@test_opt target_modules = (GeometricSolvers,) solve!(
-        solver_r3_opt, [0.2, 0.4, 0.5, 0.6], 0.2)
-    JET.@test_opt target_modules = (GeometricSolvers,) solve!(
-        solver_vp_r3_opt, [1.0, 0.5, 1.2], :exact)
+    @jet begin
+        JET.@test_opt target_modules = (GeometricSolvers,) solve(elim_lin, x0, Newton(), 0.0)
+        JET.@test_opt target_modules = (GeometricSolvers,) solve(elim_nl, x0, Newton(), 0.2)
+        JET.@test_opt target_modules = (GeometricSolvers,) solve(vp_kf, x0_ls, m_gn, :noisy)
+        JET.@test_opt target_modules = (GeometricSolvers,) solve(vp_gp, x0_ls, m_gn, :noisy)
+        JET.@test_opt target_modules = (GeometricSolvers,) solve!(
+            solver_r3_opt, [0.2, 0.4, 0.5, 0.6], 0.2)
+        JET.@test_opt target_modules = (GeometricSolvers,) solve!(
+            solver_vp_r3_opt, [1.0, 0.5, 1.2], :exact)
+    end
 
     if Base.JLOptions().check_bounds != 1
         # skipped where a run forces `--check-bounds=yes`
@@ -2570,9 +2573,12 @@ end
     @test (@inferred GS.pic_inner_jacobian(y, c, h, Δx, 8)) isa SMatrix{2, 2, Float64, 4}
     @test (@inferred batch_summary(S)) isa BatchSummary{Float64}
     @test (@inferred GS._batch_inner_tolerance(prob)) isa Float64
-    JET.@test_opt target_modules = (GeometricSolvers,) GS.pic_inner_residual(y, c, h, Δx, 8)
-    JET.@test_opt target_modules = (GeometricSolvers,) batch_summary(S)
-    JET.@test_opt target_modules = (GeometricSolvers,) GS._batch_inner_tolerance(prob)
+    @jet begin
+        JET.@test_opt target_modules = (GeometricSolvers,) GS.pic_inner_residual(
+            y, c, h, Δx, 8)
+        JET.@test_opt target_modules = (GeometricSolvers,) batch_summary(S)
+        JET.@test_opt target_modules = (GeometricSolvers,) GS._batch_inner_tolerance(prob)
+    end
     # the barrier's argument has a concrete type and the call is `SMatrix` arithmetic, so these
     # hold under `--check-bounds=yes` as well
     @test allocations(collect, y) > 0

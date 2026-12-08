@@ -27,9 +27,7 @@ function mmatrix(::Type{T}, n::Int) where {T}
     return MMatrix{n, n, T}(T[(i + 2j) / (n + 3) for i in 1:n for j in 1:n])
 end
 
-# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
-# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
-const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+include("../helpers/jet.jl")
 
 @testset "every storage function has a value method, $T" for T in ELTYPES
     x, p = r1_inputs(T, N_BANG)
@@ -160,15 +158,13 @@ end
 @testset "JET: no runtime dispatch in the value methods, $T" for T in ELTYPES
     x, p = r1_inputs(T, N_BANG)
     prob = r1_scaled_problem()
-    if JET_WORKS
+    @jet begin
         @test_opt buffer(x)
         @test_opt residual!!(nothing, prob, x, p)
         @test_opt update_iterate!!(nothing, x, T(2), x)
         @test_opt map!!(-, nothing, x)
         @test_opt factorize!!(nothing, LUFactorization(), T(2))
         @test_opt ldiv!!(nothing, factorize!!(nothing, QRFactorization(), T(2)), T(4))
-    else
-        @test_skip JET_WORKS  # issue #8
     end
 end
 

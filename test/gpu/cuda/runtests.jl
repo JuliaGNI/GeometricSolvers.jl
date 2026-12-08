@@ -24,6 +24,7 @@ using GeometricSolvers: SINGULAR, SUCCESS, backsolve!, dense_factor, factorize!!
 
 include("../../helpers/own_kernel.jl")
 include("../../helpers/sparse_problems.jl")
+include("../../helpers/jet.jl")
 
 @testset "GeometricSolversCUDAExt extension loading, dispatch, and CUDA census alignment" begin
     ext_cuda = Base.get_extension(GeometricSolvers, :GeometricSolversCUDAExt)
@@ -142,9 +143,13 @@ end
         # a `CuSparseMatrixCSR` prototype takes the default of every other prototype, `Newton()`
         @test which(default_method, (NonlinearProblem{Nothing, Nothing, Mat}, Vec)) ===
               which(default_method, (NonlinearProblem{Nothing, Nothing, Nothing}, Vec))
-        JET.test_call(init_linear, (LUFactorization{Nothing}, Mat, Vec); target_modules = (ext,))
-        JET.test_call(factorize!!, (Fac, LUFactorization{Nothing}, Mat); target_modules = (ext,))
-        JET.test_call(ldiv!!, (Vec, Fac, Vec); target_modules = (ext,))
+        @jet begin
+            JET.test_call(init_linear, (LUFactorization{Nothing}, Mat, Vec);
+                target_modules = (ext,))
+            JET.test_call(factorize!!, (Fac, LUFactorization{Nothing}, Mat);
+                target_modules = (ext,))
+            JET.test_call(ldiv!!, (Vec, Fac, Vec); target_modules = (ext,))
+        end
         # a solve with no reuse keeps the factor that `init` built in its state, so the record of
         # the analysis is a cell that every factor of one `init_linear` shares
         @test fieldtype(Fac, :analyses) === Base.RefValue{Int}

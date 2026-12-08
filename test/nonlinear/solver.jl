@@ -19,6 +19,7 @@ using GeometricSolvers: Backtracking, Bisection, JacobianFunction, LINESEARCH_FA
 
 include("../helpers/matrix.jl")
 include("../helpers/r1problems.jl")
+include("../helpers/jet.jl")
 
 const N_SOLVER = 4
 
@@ -606,7 +607,7 @@ end
 
         x₀ = SVector{2, T}(T(3), T(5))
         p = SVector{2, T}(T(4), T(9))
-        JET.@test_opt solve(prob, x₀, m, p)
+        @jet JET.@test_opt solve(prob, x₀, m, p)
     end
 end
 

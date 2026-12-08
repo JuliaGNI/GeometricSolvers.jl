@@ -470,18 +470,6 @@
 - **found:** 2026-11-12 (a property-based test of the strong Wolfe conditions, checked in
   `BigFloat`)
 
-### K87 · `JET.report_package` errors on Julia pre and nightly, so those CI jobs fail in `test/quality/jet.jl`
-
-- **location:** `test/quality/jet.jl:13`
-- **evidence:** JET 0.12.3 (`JET = "0.12"` in `test/Project.toml`, marked `⌅`, held back) warns
-  "Full JET functionality is not available on Julia 1.14.0-beta1." and `JET report_package`
-  then ends in an `Error During Test at test/quality/jet.jl:13` with the same message:
-  "0 passed, 0 failed, 1 errored". The same on 1.15.0-DEV.729 (nightly). `main` fails the same
-  way (run 43532996461, job 132255039570, 2026-11-14). The pre and nightly jobs are no required
-  checks.
-- **kind:** upstream
-- **found:** PR #84
-
 ### K88 · On Metal, a residual that broadcasts over overlapping `@views` of an `MVector` reads wrong values, and `solve_batch!` returns `SUCCESS` at a point that is no root
 
 - **location:** —
@@ -636,7 +624,7 @@
 ### K99 · The CUDA rows that assert one cuDSS analysis per solver read the extension's own counter, not a count that cuDSS reports
 
 - **location:** `ext/GeometricSolversCUDSSExt.jl:78–84` (`factorize!!` for `CUDSSLU`)
-- **evidence:** `test/gpu/cuda/runtests.jl:593`, `:606`, `:632` and `:645` assert
+- **evidence:** `test/gpu/cuda/runtests.jl:744`, `:757`, `:783` and `:796` assert
   `fac.analyses[] == 1`.
   `factorize!!` increments the `analyses` cell in the branch that calls `cudss("analysis", …)`,
   and calls `cudss("refactorization", …)` in the other branch. A change that also calls
@@ -1874,9 +1862,51 @@
   `test/linear/status.jl:400-408` tests `exact_solve` of the SVD factor of a rank-1 and a zero
   matrix, static and dense (`src/linear/factors.jl:712-713`).
   `test/nonlinear/rank_deficient.jl:98-108` records the step kind of a rank-1 solve with
-  `SVDFactorization()`, at the working precision only. `test/nonlinear/diagnostics.jl:124-139`
+  `SVDFactorization()`, at the working precision only. `test/nonlinear/diagnostics.jl:125-140`
   solves a rank-1 system with `SVDFactorization(TF)` and checks `rank` and `nullnorm`, not the
   step kind. No test records the step kind of a solve whose `SVDFactorization(TF)` factor
   truncates its rank, with `TF` other than the working precision.
 - **kind:** missing test
 - **found:** 2026-12-05
+
+### K193 · On Julia 1.14, `ldiv!!` of a singular dense QR factor raises `SingularException` instead of returning a non-finite step
+
+- **location:** `test/linear/dense.jl:297` and `:305`
+- **evidence:** On the `pre` job (Julia 1.14.0-beta2, run 47914689961, job 146961251980),
+  `!all(isfinite, ldiv!!(zeros(T, n), fac, ones(T, n)))` for a `QRFactorization` factor with an
+  exact zero on the diagonal of `R` ends in `Error During Test`: "matrix is singular;
+  factorization failed. Zero pivot found at index 2" (index 1 for the zero matrix), raised by
+  `LinearAlgebra.BLAS.trsv!` for `Matrix{Float32}`. On Julia 1.13 the same call returns a
+  non-finite vector. A step that reads the factor of a singular Jacobian therefore throws on
+  Julia 1.14 where it returns `Inf` or `NaN` on 1.13.
+- **kind:** defect
+- **found:** 2026-12-08
+
+### K194 · On Julia 1.14, `VariableProjection` and `BlockEliminated` with the default `jacobian_mode` and `linear_inner` do not infer a concrete type
+
+- **location:** `test/nonlinear/eliminate.jl:452` (`@inferred ctor(…)`, in the testset at `:434`)
+- **evidence:** On the `pre` job (run 47914689961, job 146961251980) and locally with
+  `julia +1.14` (1.14.0-beta2), `@inferred vp_default(prob_ls, idx((1, 2)), idx((3,)), m)`
+  raises "return type `VariableProjection{…, :kaufman, true, …}` does not match inferred return
+  type `VariableProjection{…, _A, _B, …} where {_A, _B}`". The keyword defaults
+  `jacobian_mode = :kaufman` and `linear_inner = true` are not constant-propagated into the type
+  parameters on this Julia. Julia 1.13 infers the concrete type.
+- **kind:** defect
+- **found:** 2026-12-08
+
+### K195 · On Julia 1.15-DEV, the test worker of `test/nonlinear/broyden.jl` dies with a segmentation fault in the testset of a Broyden update inside a KernelAbstractions kernel
+
+- **location:** `test/nonlinear/broyden.jl:671` (testset "a solve with the update inside a
+  KernelAbstractions kernel on CPU, $T")
+- **evidence:** On the `nightly` job of PR 186 (run 48085076220, job 147543466625, Julia
+  1.15.0-DEV.1187), the worker of the file "Jacobian-initialised Broyden updates" prints
+  "signal 11 (128): Segmentation fault … in expression starting at
+  …/test/nonlinear/broyden.jl:671", with "Fault at memory address: (nil)" and the frame
+  "unknown function … at (unknown file)". The run then records
+  `Malt.TerminatedWorkerException()` for that file. The `nightly` job of `main` (run
+  48072775675) records the same `TerminatedWorkerException` for the same file. In run
+  48085076220, the `pre` job (1.14.0-beta2) records no worker crash, and every `Julia 1` and
+  `Julia min` test group on Ubuntu passes. The cause is not isolated, and no local 1.15-DEV
+  run has reproduced it.
+- **kind:** defect
+- **found:** #186

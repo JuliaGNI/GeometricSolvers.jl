@@ -18,6 +18,7 @@ using GeometricSolvers: AutoForwardDiff, Backtracking, Deflated, LeastSquaresPro
 const GS = GeometricSolvers
 
 include("../helpers/matrix.jl")
+include("../helpers/jet.jl")
 
 allowscalar(false)
 
@@ -1015,11 +1016,13 @@ end
             # the control: the barrier sees an allocation
             @test allocations(collect, (x0,)) > 0
         end
-        @test_opt residual!!(nothing, def, x0, nothing)
-        @test_opt jacobian!!(nothing, AutoForwardDiff(), def, x0, nothing)
-        @test_opt jvp!!(nothing, AutoForwardDiff(), def, x0, x0, nothing)
-        @test_opt jacobian!!(nothing, nothing, def, x0, nothing)
-        @test_opt solve(def, x0, Newton())
+        @jet begin
+            @test_opt residual!!(nothing, def, x0, nothing)
+            @test_opt jacobian!!(nothing, AutoForwardDiff(), def, x0, nothing)
+            @test_opt jvp!!(nothing, AutoForwardDiff(), def, x0, x0, nothing)
+            @test_opt jacobian!!(nothing, nothing, def, x0, nothing)
+            @test_opt solve(def, x0, Newton())
+        end
     end
 end
 
@@ -1039,7 +1042,7 @@ end
 @testset "Clause 4: JET.@test_opt on the R1 path, one root and two ($T)" for T in REAL_ELTYPES
     prob = p2_problem()
     x0 = SVector{2, T}(T(0.4), T(1.3))
-    for roots in ((SVector{2, T}(1, 2),),
+    @jet for roots in ((SVector{2, T}(1, 2),),
         (SVector{2, T}(1, 2), SVector{2, T}(-1, -2)))
         def = Deflated(prob, roots)
         @test_opt residual!!(nothing, def, x0, nothing)
@@ -1050,9 +1053,11 @@ end
     end
     # and a wrapped stationarity problem, whose Jacobian is the fused `gradient_hessian!!`
     stat = Deflated(p3_problem(), (SVector{2, T}(0, 0),))
-    @test_opt residual!!(nothing, stat, x0, nothing)
-    @test_opt jacobian!!(nothing, AutoForwardDiff(), stat, x0, nothing)
-    @test_opt solve(stat, x0, Newton())
+    @jet begin
+        @test_opt residual!!(nothing, stat, x0, nothing)
+        @test_opt jacobian!!(nothing, AutoForwardDiff(), stat, x0, nothing)
+        @test_opt solve(stat, x0, Newton())
+    end
 end
 
 # ─── Clause 4: R3 zero allocations ──────────────────────────────────────────

@@ -22,6 +22,7 @@ using GeometricSolvers: Backtracking, LUFactorization, NONFINITE, Newton, Nonlin
                         solve!, solve_batch!, solve!!, start!!, step!!
 
 include("../helpers/matrix.jl")
+include("../helpers/jet.jl")
 
 allowscalar(false)
 
@@ -236,7 +237,7 @@ end
         # Skipped where a run forces `--check-bounds=yes`.
         @test r1_sw_alloc(prob_s, x₀_s, m_r) == 0
     end
-    JET.@test_opt solve(prob_s, x₀_s, m_r; max_iterations = 2)
+    @jet JET.@test_opt solve(prob_s, x₀_s, m_r; max_iterations = 2)
 
     old_threads = BLAS.get_num_threads()
     try

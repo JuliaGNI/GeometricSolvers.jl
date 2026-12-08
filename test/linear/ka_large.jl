@@ -10,6 +10,7 @@ using GeometricSolvers: LUFactorization, NonlinearProblem, QRFactorization, SVDF
 using GeometricSolvers: factorize!!, dense_factor, ldiv!!, returncode
 
 include("../helpers/matrix.jl")
+include("../helpers/jet.jl")
 
 const PRECISION_PAIRS = (map(T -> (T, Nothing), ELTYPES)...,
     map(T -> (T, Float32), filter(T -> real(T) === Float64, ELTYPES))...)
@@ -104,7 +105,7 @@ end
 end
 
 @testset "JET.@test_opt on dense_factor, factorize!!, and ldiv!! for KA factorizations on JLArray" begin
-    for (T, TF) in PRECISION_PAIRS
+    @jet for (T, TF) in PRECISION_PAIRS
         for M in (LUFactorization, QRFactorization, SVDFactorization)
             m = TF === Nothing ? M() : M(TF)
             x_dev = JLArray(zeros(T, 4))

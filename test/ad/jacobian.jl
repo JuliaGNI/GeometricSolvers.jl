@@ -19,6 +19,7 @@ using GeometricSolvers: ChunkedForwardDiff, DIJacobian, jacobian!!, jvp!!, prepa
 
 include("../helpers/matrix.jl")
 include("../helpers/adproblems.jl")
+include("../helpers/jet.jl")
 
 # The tag a preparation carries: a type parameter of the chunked mode.
 ad_tag(::ChunkedForwardDiff{N, Tg}) where {N, Tg} = Tg
@@ -356,9 +357,7 @@ end
     # `test/quality/jet.jl` runs `report_package`, which analyses every method at its declared
     # signature: `jacobian!!(J, prep, prob, x, p)` takes `J` as `Any`, so `J[:, cols]` is analysed
     # over every `AbstractArray` there is, `CartesianIndices` included, and reports follow from
-    # that alone. What a solve does is this: concrete arguments. The flag is the one of
-    # `test/base/reductions.jl`, for a Julia whose JET loads only stubs.
-    JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+    # that alone. What a solve does is this: concrete arguments.
     @testset "$T, chunk $N" for T in REAL_ELTYPES, N in (CHUNK, N_AD)
 
         prob = StubProblem(Scaled())
@@ -367,14 +366,12 @@ end
         v = similar(x)
         v .= one(T)
         Jv = similar(x)
-        if JET_WORKS
+        @jet begin
             prep = prepare_ad(AutoForwardDiff(; chunksize = N), prob, r, x, p)
             JET.test_opt(jacobian!!, typeof.((J, prep, prob, x, p)))
             JET.test_call(jacobian!!, typeof.((J, prep, prob, x, p)))
             JET.test_opt(jvp!!, typeof.((Jv, prep, prob, x, v, p)))
             JET.test_call(jvp!!, typeof.((Jv, prep, prob, x, v, p)))
-        else
-            @test_skip "JET does not load on Julia $(VERSION)"  # issue #8
         end
     end
 end

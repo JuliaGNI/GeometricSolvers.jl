@@ -9,8 +9,10 @@
 # from a single factorisation of `J(x*, p)` and one dual residual evaluation `F(x̂, p)` with zero
 # partials on `x̂`.
 
-function _collect_dual_types!(duals::Vector{DataType}, ::Type{T}, seen::IdSet{Any}) where {T}
-    (T in seen || T === Any || T === Union{} || T isa TypeVar) && return nothing
+# `T` is a value, not `::Type{T}`: on Julia 1.14 and 1.15, a method specialised at the body of a
+# `UnionAll` takes its `TypeVar` field types for types. A free type variable holds no dual.
+function _collect_dual_types!(duals::Vector{DataType}, T, seen::IdSet{Any})
+    (T isa TypeVar || T in seen || T === Any || T === Union{}) && return nothing
     push!(seen, T)
     if T isa Union
         _collect_dual_types!(duals, T.a, seen)
@@ -34,10 +36,8 @@ function _collect_dual_types!(duals::Vector{DataType}, ::Type{T}, seen::IdSet{An
     elseif T <: Tuple
         if T isa DataType
             for P in T.parameters
-                U = Base.unwrap_unionall(P)
-                if U isa DataType && U.name === Core.TypeofVararg.name
-                    !isempty(U.parameters) && U.parameters[1] isa Type &&
-                        _collect_dual_types!(duals, U.parameters[1], seen)
+                if P isa Core.TypeofVararg
+                    isdefined(P, :T) && _collect_dual_types!(duals, P.T, seen)
                 elseif P isa Type
                     _collect_dual_types!(duals, P, seen)
                 end

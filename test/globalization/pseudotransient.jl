@@ -229,9 +229,7 @@ end
     end
 end
 
-# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
-# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
-const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+include("../helpers/jet.jl")
 
 @kernel function pt_kernel!(codes, xs, prob, method, state₀, opt, @Const(x₀s))
     i = @index(Global, Linear)
@@ -275,11 +273,7 @@ allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
     end
     # the control: the barrier sees an allocation where there is one
     @test allocations(collect, x₀s[1]) > 0
-    if JET_WORKS
-        @test_opt solve!!(state₀, prob, x₀s[1], m, nothing, opt)
-    else
-        @test_skip JET_WORKS  # issue #8
-    end
+    @jet @test_opt solve!!(state₀, prob, x₀s[1], m, nothing, opt)
 
     # a device array, with an action that broadcasts: `S(x) = ‖x − 1‖²/2`, minimum at `(1, 1)`
     S(x, p) = sum(abs2, x .- 1) / 2

@@ -18,6 +18,7 @@ using GeometricSolvers: Backtracking, DogLeg, LUFactorization, MAXITERS, NONFINI
                         solve!!
 
 include("../helpers/matrix.jl")
+include("../helpers/jet.jl")
 
 allowscalar(false)
 
@@ -387,8 +388,8 @@ end
             @test (@allocated solve(QSPROB_PURE, x0_s, m)) == 0
             @test (@allocated solve(QNPROB_PURE, x0_n, m)) == 0
         end
-        JET.@test_opt solve(QSPROB_PURE, x0_s, m)
-        JET.@test_opt solve(QNPROB_PURE, x0_n, m)
+        @jet JET.@test_opt solve(QSPROB_PURE, x0_s, m)
+        @jet JET.@test_opt solve(QNPROB_PURE, x0_n, m)
     end
 end
 
@@ -447,7 +448,7 @@ end
         # Skipped where a run forces `--check-bounds=yes`.
         @test (@allocated solve(SPROB, x3, DOGLEG_SVD, p3; max_iterations = 5)) == 0
     end
-    JET.@test_opt solve(SPROB, x3, DOGLEG_SVD, p3)
+    @jet JET.@test_opt solve(SPROB, x3, DOGLEG_SVD, p3)
 
     A1, b1 = first(rank_one_cases(T, 2; count = 1))
     p1 = (A = A1, b = b1)
@@ -463,6 +464,6 @@ end
             # Skipped where a run forces `--check-bounds=yes`.
             @test (@allocated solve(SPROB, x1, m, p1; max_iterations = 5)) == 0
         end
-        JET.@test_opt solve(SPROB, x1, m, p1)
+        @jet JET.@test_opt solve(SPROB, x1, m, p1)
     end
 end

@@ -12,9 +12,7 @@ using Test
 
 include("../helpers/matrix.jl")
 
-# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
-# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
-const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+include("../helpers/jet.jl")
 
 # The element types of the factorisation: the BLAS types of `ELTYPES`, which take LAPACK `potrf`
 # on the host, and `BigFloat` and `Complex{BigFloat}`, which take the generic loop on every path.
@@ -617,11 +615,9 @@ end
         fac = @inferred factorize!!(fac0, method, JLArray(A))
         @test typeof(fac) === typeof(fac0)
         @test (@inferred ldiv!!(similar(b), fac, b)) isa JLArray{T, 1}
-        if JET_WORKS
+        @jet begin
             @test_opt target_modules = (GeometricSolvers,) factorize!!(fac0, method, JLArray(A))
             @test_opt target_modules = (GeometricSolvers,) ldiv!!(similar(b), fac, b)
-        else
-            @test_skip JET_WORKS  # issue #8
         end
     end
 end
@@ -712,11 +708,9 @@ end
     end
     # the control: the barrier sees an allocation where there is one
     @test allocations(collect, b) > 0
-    if JET_WORKS
+    @jet begin
         @test_opt factorize!!(nothing, CholeskyFactorization(), A)
         @test_opt ldiv!!(nothing, fac, b)
-    else
-        @test_skip JET_WORKS  # issue #8
     end
 end
 

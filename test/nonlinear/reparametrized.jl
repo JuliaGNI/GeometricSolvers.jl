@@ -22,6 +22,7 @@ using GeometricSolvers: AbstractNonlinearProblem, AutoForwardDiff, Backtracking,
 const GS = GeometricSolvers
 
 include("../helpers/matrix.jl")
+include("../helpers/jet.jl")
 
 allowscalar(false)
 
@@ -1115,7 +1116,7 @@ end
     y0 = SVector{2, T}(T(3 // 2), T(1 // 2))
     prob_nl = NonlinearProblem(f_polar_target)
     prob_stat = StationarityProblem(action_polar)
-    for dg in (dg_polar, nothing)
+    @jet for dg in (dg_polar, nothing)
         rep = Reparametrized(prob_nl, g_polar, dg)
         @test_opt residual!!(nothing, rep, y0, nothing)
         @test_opt jacobian!!(nothing, AutoForwardDiff(), rep, y0, nothing)
@@ -1124,7 +1125,7 @@ end
         rep_nc = Reparametrized(prob_nl, g_polar, dg; covariant = true, curvature = false)
         @test_opt jacobian!!(nothing, AutoForwardDiff(), rep_nc, y0, nothing)
     end
-    for dg in (dg_polar, nothing)
+    @jet for dg in (dg_polar, nothing)
         rep = Reparametrized(prob_stat, g_polar, dg)
         @test_opt residual!!(nothing, rep, y0, nothing)
         @test_opt jacobian!!(nothing, AutoForwardDiff(), rep, y0, nothing)

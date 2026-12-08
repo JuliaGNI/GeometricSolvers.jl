@@ -13,6 +13,7 @@ using StaticArrays
 using Test
 
 include("../helpers/matrix.jl")
+include("../helpers/jet.jl")
 GPUArraysCore.allowscalar(false)
 
 @kernel function _anderson_ka_residual_kernel!(F, @Const(x))
@@ -1026,7 +1027,7 @@ end
             @test _r1_solve_alloc_probe(
                 st_sv0, prob_par_r1, SVector{4, Float64}(x0_vec), a_par, opts_r1) == 0
         end
-        JET.@test_opt step!!(
+        @jet JET.@test_opt step!!(
             st_sv_started, a_par, prob_par_r1, SVector{4, Float64}(x0_vec),
             prob_par_r1.F(SVector{4, Float64}(x0_vec), nothing), nothing)
 
