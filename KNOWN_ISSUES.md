@@ -1893,3 +1893,20 @@
   parameters on this Julia. Julia 1.13 infers the concrete type.
 - **kind:** defect
 - **found:** 2026-12-08
+
+### K195 · On Julia 1.15-DEV, the test worker of `test/nonlinear/broyden.jl` dies with a segmentation fault in the testset of a Broyden update inside a KernelAbstractions kernel
+
+- **location:** `test/nonlinear/broyden.jl:671` (testset "a solve with the update inside a
+  KernelAbstractions kernel on CPU, $T")
+- **evidence:** On the `nightly` job of PR 186 (run 48085076220, job 147543466625, Julia
+  1.15.0-DEV.1187), the worker of the file "Jacobian-initialised Broyden updates" prints
+  "signal 11 (128): Segmentation fault … in expression starting at
+  …/test/nonlinear/broyden.jl:671", with "Fault at memory address: (nil)" and the frame
+  "unknown function … at (unknown file)". The run then records
+  `Malt.TerminatedWorkerException()` for that file. The `nightly` job of `main` (run
+  48072775675) records the same `TerminatedWorkerException` for the same file. In run
+  48085076220, the `pre` job (1.14.0-beta2) records no worker crash, and every `Julia 1` and
+  `Julia min` test group on Ubuntu passes. The cause is not isolated, and no local 1.15-DEV
+  run has reproduced it.
+- **kind:** defect
+- **found:** #186
