@@ -18,11 +18,11 @@ using GeometricSolvers: Backtracking, Bisection, JacobianFunction, LINESEARCH_FA
                         init_state, rnorm, solve, solve!!
 
 include("../helpers/matrix.jl")
+include("../helpers/r1problems.jl")
 
 # On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
 # `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
 const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
-include("../helpers/r1problems.jl")
 
 const N_SOLVER = 4
 

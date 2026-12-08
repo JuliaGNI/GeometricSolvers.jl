@@ -1884,7 +1884,7 @@
 
 ### K194 · On Julia 1.14, `VariableProjection` and `BlockEliminated` with the default `jacobian_mode` and `linear_inner` do not infer a concrete type
 
-- **location:** `test/nonlinear/eliminate.jl:437`
+- **location:** `test/nonlinear/eliminate.jl:455` (`@inferred ctor(…)`, in the testset at `:437`)
 - **evidence:** On the `pre` job (run 47914689961, job 146961251980) and locally with
   `julia +1.14` (1.14.0-beta2), `@inferred vp_default(prob_ls, idx((1, 2)), idx((3,)), m)`
   raises "return type `VariableProjection{…, :kaufman, true, …}` does not match inferred return

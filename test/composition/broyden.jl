@@ -17,12 +17,13 @@ using StaticArrays: @SMatrix, MVector, SMatrix, StaticVector, SVector, setindex
 using Test
 
 include("../helpers/matrix.jl")
+include("../helpers/r1problems.jl")
+include("../helpers/adproblems.jl")
 
 # On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
 # `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
 const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
-include("../helpers/r1problems.jl")
-include("../helpers/adproblems.jl")
+
 allowscalar(false)
 
 # Inner member whose step returns a prescribed ReturnCode and candidate for edge tests.

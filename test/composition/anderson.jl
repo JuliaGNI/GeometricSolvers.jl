@@ -17,6 +17,7 @@ include("../helpers/matrix.jl")
 # On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
 # `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
 const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+
 GPUArraysCore.allowscalar(false)
 
 @kernel function _anderson_ka_residual_kernel!(F, @Const(x))

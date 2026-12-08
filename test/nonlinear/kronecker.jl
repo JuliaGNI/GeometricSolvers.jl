@@ -560,6 +560,10 @@ end
         # the control: the barrier sees an allocation
         @test allocations(collect, x) > 0
         @test (@inferred solve!(solver, x, p))[2].code == SUCCESS
-        JET_WORKS && @test_opt target_modules = (GeometricSolvers,) solve!(solver, x, p)
+        if JET_WORKS
+            @test_opt target_modules = (GeometricSolvers,) solve!(solver, x, p)
+        else
+            @test_skip JET_WORKS  # issue #8
+        end
     end
 end
