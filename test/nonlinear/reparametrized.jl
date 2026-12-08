@@ -22,10 +22,7 @@ using GeometricSolvers: AbstractNonlinearProblem, AutoForwardDiff, Backtracking,
 const GS = GeometricSolvers
 
 include("../helpers/matrix.jl")
-
-# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
-# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
-const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+include("../helpers/jet.jl")
 
 allowscalar(false)
 
@@ -1119,24 +1116,19 @@ end
     y0 = SVector{2, T}(T(3 // 2), T(1 // 2))
     prob_nl = NonlinearProblem(f_polar_target)
     prob_stat = StationarityProblem(action_polar)
-    if JET_WORKS
-        for dg in (dg_polar, nothing)
-            rep = Reparametrized(prob_nl, g_polar, dg)
-            @test_opt residual!!(nothing, rep, y0, nothing)
-            @test_opt jacobian!!(nothing, AutoForwardDiff(), rep, y0, nothing)
-            @test_opt jvp!!(nothing, AutoForwardDiff(), rep, y0, y0, nothing)
-            @test_opt solve(rep, y0, Newton())
-            rep_nc = Reparametrized(
-                prob_nl, g_polar, dg; covariant = true, curvature = false)
-            @test_opt jacobian!!(nothing, AutoForwardDiff(), rep_nc, y0, nothing)
-        end
-        for dg in (dg_polar, nothing)
-            rep = Reparametrized(prob_stat, g_polar, dg)
-            @test_opt residual!!(nothing, rep, y0, nothing)
-            @test_opt jacobian!!(nothing, AutoForwardDiff(), rep, y0, nothing)
-            @test_opt solve(rep, y0, Newton())
-        end
-    else
-        @test_skip JET_WORKS  # issue #8
+    @jet for dg in (dg_polar, nothing)
+        rep = Reparametrized(prob_nl, g_polar, dg)
+        @test_opt residual!!(nothing, rep, y0, nothing)
+        @test_opt jacobian!!(nothing, AutoForwardDiff(), rep, y0, nothing)
+        @test_opt jvp!!(nothing, AutoForwardDiff(), rep, y0, y0, nothing)
+        @test_opt solve(rep, y0, Newton())
+        rep_nc = Reparametrized(prob_nl, g_polar, dg; covariant = true, curvature = false)
+        @test_opt jacobian!!(nothing, AutoForwardDiff(), rep_nc, y0, nothing)
+    end
+    @jet for dg in (dg_polar, nothing)
+        rep = Reparametrized(prob_stat, g_polar, dg)
+        @test_opt residual!!(nothing, rep, y0, nothing)
+        @test_opt jacobian!!(nothing, AutoForwardDiff(), rep, y0, nothing)
+        @test_opt solve(rep, y0, Newton())
     end
 end

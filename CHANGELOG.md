@@ -31,9 +31,9 @@ so that a compat-only bump can be told apart from an interface change.
 - **The JET assertions of the test suite are skipped on a Julia where JET does not load.** JET
   0.12 loads empty stubs on Julia 1.14 and 1.15, and each JET call there raised "Full JET
   functionality is not available", so about twenty test files errored on the `pre` and
-  `nightly` jobs. Each JET block now runs under `JET.JET_AVAILABLE` and reports a skipped test
-  otherwise, as the other test files of the suite already did (issue #8). This closes K87 of
-  `KNOWN_ISSUES.md`.
+  `nightly` jobs. The test helper `test/helpers/jet.jl` defines the macro `@jet`, which runs its
+  JET assertions where `JET.JET_AVAILABLE` holds and records one skipped test otherwise (issue
+  #8). This closes K87 of `KNOWN_ISSUES.md`.
 
 
 ## [0.1.6] — 2026-12-07

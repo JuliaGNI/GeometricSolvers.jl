@@ -22,10 +22,7 @@ using GeometricSolvers: Additive, Anderson, Broyden, Fallback, FixedWeights, Mul
 
 include("../helpers/matrix.jl")
 include("../helpers/standard_problems.jl")
-
-# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
-# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
-const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+include("../helpers/jet.jl")
 
 # The scalar linear residual `F(x) = a x` with the constant Jacobian `b`: a Newton step maps `x` to
 # `(1 - a / b) x`, a linear contraction of rate `θ = |1 - a / b|` where `θ < 1`.
@@ -1564,11 +1561,7 @@ allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
         @test allocations(run, state) == 0
     end
     @test allocations(collect, [1, 2]) > 0
-    if JET_WORKS
-        JET.@test_opt run(state)
-    else
-        @test_skip JET_WORKS  # issue #8
-    end
+    @jet JET.@test_opt run(state)
 end
 
 @testset "the R1 and R2 states with keep_factor stay isbits, $T" for T in REAL_ELTYPES

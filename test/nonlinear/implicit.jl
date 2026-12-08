@@ -22,10 +22,7 @@ using GeometricSolvers: Backtracking, DogLeg, LinearMethod, LUFactorization, MAX
                         solve_batch!
 
 include("../helpers/matrix.jl")
-
-# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
-# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
-const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+include("../helpers/jet.jl")
 
 allowscalar(false)
 
@@ -1067,12 +1064,8 @@ end
         @test res_sc[2].code === SUCCESS
 
         if R === Float64
-            if JET_WORKS
-                JET.@test_opt target_modules = (GeometricSolvers,) solve(
-                    PROB_VAL, x0, Newton(), p_d)
-            else
-                @test_skip JET_WORKS  # issue #8
-            end
+            @jet JET.@test_opt target_modules = (GeometricSolvers,) solve(
+                PROB_VAL, x0, Newton(), p_d)
         end
 
         # Skipped where a run forces `--check-bounds=yes`

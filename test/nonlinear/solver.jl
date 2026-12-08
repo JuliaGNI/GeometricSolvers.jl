@@ -19,10 +19,7 @@ using GeometricSolvers: Backtracking, Bisection, JacobianFunction, LINESEARCH_FA
 
 include("../helpers/matrix.jl")
 include("../helpers/r1problems.jl")
-
-# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
-# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
-const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+include("../helpers/jet.jl")
 
 const N_SOLVER = 4
 
@@ -610,11 +607,7 @@ end
 
         x₀ = SVector{2, T}(T(3), T(5))
         p = SVector{2, T}(T(4), T(9))
-        if JET_WORKS
-            JET.@test_opt solve(prob, x₀, m, p)
-        else
-            @test_skip JET_WORKS  # issue #8
-        end
+        @jet JET.@test_opt solve(prob, x₀, m, p)
     end
 end
 

@@ -18,10 +18,7 @@ using GeometricSolvers: SINGULAR, SUCCESS, backsolve!, backsolve_shifted!, dense
                         ka_factorize_qr!, ldiv!!, returncode
 
 include("../../helpers/own_kernel.jl")
-
-# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
-# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
-const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+include("../../helpers/jet.jl")
 
 println("AMDGPU ", pkgversion(AMDGPU), ", GeometricSolvers ", pkgversion(GeometricSolvers),
     ", Julia ", VERSION)
@@ -118,7 +115,7 @@ end
     DevLU = DeviceLU{Mat, VecI32, Nothing, VecI32}
     DevQR = DeviceQR{Mat, Vec, Nothing, VecI32}
     DevChol = DeviceCholesky{Mat, Nothing, VecI32}
-    if JET_WORKS
+    @jet begin
         JET.test_call(factorize!!, (DevLU, LUFactorization{Nothing}, Mat);
             target_modules = (ext_rocm,))
         JET.test_call(backsolve!, (DevLU, Vec); target_modules = (ext_rocm,))
@@ -129,8 +126,6 @@ end
         JET.test_call(factorize!!, (DevChol, CholeskyFactorization{Nothing}, Mat);
             target_modules = (ext_rocm,))
         JET.test_call(backsolve!, (DevChol, Vec); target_modules = (ext_rocm,))
-    else
-        @test_skip JET_WORKS  # issue #8
     end
 end
 

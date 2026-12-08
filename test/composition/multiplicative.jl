@@ -25,10 +25,7 @@ using GeometricSolvers: Additive, Backtracking, LUFactorization, Multiplicative,
                         solve_batch!, solve!!, start!!, step!!, sync_merit
 
 include("../helpers/matrix.jl")
-
-# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
-# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
-const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+include("../helpers/jet.jl")
 
 allowscalar(false)
 
@@ -401,11 +398,7 @@ end
         # Skipped where a run forces `--check-bounds=yes`.
         @test r1_mult_alloc(prob_s, x₀_s, m_r) == 0
     end
-    if JET_WORKS
-        JET.@test_opt solve(prob_s, x₀_s, m_r; max_iterations = 2)
-    else
-        @test_skip JET_WORKS  # issue #8
-    end
+    @jet JET.@test_opt solve(prob_s, x₀_s, m_r; max_iterations = 2)
 
     old_threads = BLAS.get_num_threads()
     try

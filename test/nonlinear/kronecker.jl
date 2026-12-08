@@ -14,8 +14,7 @@ using Test
 
 include("../helpers/matrix.jl")
 include("../helpers/stage_problems.jl")
-
-const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+include("../helpers/jet.jl")
 
 # The tolerances of every solve here: the absolute residual test `‖G(Z)‖ ≤ f_abstol`, which ends a
 # solve with `SUCCESS`, and the step test `‖ΔZ‖ ≤ x_abstol`, both at `eps^(3/4)`, above the
@@ -560,10 +559,6 @@ end
         # the control: the barrier sees an allocation
         @test allocations(collect, x) > 0
         @test (@inferred solve!(solver, x, p))[2].code == SUCCESS
-        if JET_WORKS
-            @test_opt target_modules = (GeometricSolvers,) solve!(solver, x, p)
-        else
-            @test_skip JET_WORKS  # issue #8
-        end
+        @jet @test_opt target_modules = (GeometricSolvers,) solve!(solver, x, p)
     end
 end

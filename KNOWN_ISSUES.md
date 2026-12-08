@@ -616,7 +616,7 @@
   mechanism of K91), so the solution is wrong for complex `T` at every shape. The call sites of
   `ldiv!!` in `src/` (`grep -rn "ldiv!!(" src/`) pass no view to a `DeviceQR` solve; the implicit
   tangent, for example, passes a right-hand side that `similar` allocates
-  (`src/nonlinear/implicit.jl:344`). So no solver path reaches it; a caller that calls `ldiv!!`
+  (`src/nonlinear/implicit.jl:341`). So no solver path reaches it; a caller that calls `ldiv!!`
   or `backsolve!` with a `SubArray` does.
 - **kind:** found late
 - **found:** #96
@@ -624,7 +624,7 @@
 ### K99 · The CUDA rows that assert one cuDSS analysis per solver read the extension's own counter, not a count that cuDSS reports
 
 - **location:** `ext/GeometricSolversCUDSSExt.jl:78–84` (`factorize!!` for `CUDSSLU`)
-- **evidence:** `test/gpu/cuda/runtests.jl:749`, `:762`, `:788` and `:801` assert
+- **evidence:** `test/gpu/cuda/runtests.jl:744`, `:757`, `:783` and `:796` assert
   `fac.analyses[] == 1`.
   `factorize!!` increments the `analyses` cell in the branch that calls `cudss("analysis", …)`,
   and calls `cudss("refactorization", …)` in the other branch. A change that also calls
@@ -1862,7 +1862,7 @@
   `test/linear/status.jl:400-408` tests `exact_solve` of the SVD factor of a rank-1 and a zero
   matrix, static and dense (`src/linear/factors.jl:712-713`).
   `test/nonlinear/rank_deficient.jl:98-108` records the step kind of a rank-1 solve with
-  `SVDFactorization()`, at the working precision only. `test/nonlinear/diagnostics.jl:128-143`
+  `SVDFactorization()`, at the working precision only. `test/nonlinear/diagnostics.jl:125-140`
   solves a rank-1 system with `SVDFactorization(TF)` and checks `rank` and `nullnorm`, not the
   step kind. No test records the step kind of a solve whose `SVDFactorization(TF)` factor
   truncates its rank, with `TF` other than the working precision.
@@ -1884,7 +1884,7 @@
 
 ### K194 · On Julia 1.14, `VariableProjection` and `BlockEliminated` with the default `jacobian_mode` and `linear_inner` do not infer a concrete type
 
-- **location:** `test/nonlinear/eliminate.jl:455` (`@inferred ctor(…)`, in the testset at `:437`)
+- **location:** `test/nonlinear/eliminate.jl:452` (`@inferred ctor(…)`, in the testset at `:434`)
 - **evidence:** On the `pre` job (run 47914689961, job 146961251980) and locally with
   `julia +1.14` (1.14.0-beta2), `@inferred vp_default(prob_ls, idx((1, 2)), idx((3,)), m)`
   raises "return type `VariableProjection{…, :kaufman, true, …}` does not match inferred return
