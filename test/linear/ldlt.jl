@@ -13,9 +13,7 @@ using Test
 
 include("../helpers/matrix.jl")
 
-# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
-# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
-const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+include("../helpers/jet.jl")
 
 # The bytes of a call, after one warm call of the same function through the barrier.
 allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
@@ -536,10 +534,8 @@ end
     end
     # the control: the barrier sees an allocation where there is one
     @test allocations(collect, b) > 0
-    if JET_WORKS
+    @jet begin
         @test_opt factorize!!(nothing, LDLTFactorization(), A)
         @test_opt ldiv!!(nothing, fac, b)
-    else
-        @test_skip JET_WORKS  # issue #8
     end
 end

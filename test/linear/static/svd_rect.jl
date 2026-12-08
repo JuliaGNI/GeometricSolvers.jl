@@ -8,6 +8,7 @@ using StaticArrays: MMatrix, SMatrix, SVector
 using Test
 
 include("../../helpers/matrix.jl")
+include("../../helpers/jet.jl")
 
 const RECT_SIZES = ((4, 2), (6, 3), (10, 4), (32, 8))
 
@@ -161,8 +162,7 @@ end
     end
 
     @testset "JET: factorize!! and ldiv!! are optimisable and error-free" begin
-        JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
-        if JET_WORKS
+        @jet begin
             for T in REAL_ELTYPES
                 m = SVDFactorization()
                 JET.test_opt(factorize!!, (typeof(m), Nothing, SMatrix{4, 2, T, 8}))
@@ -172,8 +172,6 @@ end
                 JET.test_call(ldiv!!, (
                     SVector{2, T}, StaticRectSVD{4, 2, T, 8, 4, T}, SVector{4, T}))
             end
-        else
-            @test_skip "JET does not load on Julia $(VERSION)"  # issue #8
         end
     end
 end

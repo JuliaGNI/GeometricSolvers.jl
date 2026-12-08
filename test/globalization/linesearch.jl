@@ -11,6 +11,7 @@ using Test
 
 include("../helpers/matrix.jl")
 include("../helpers/linefunctions.jl")
+include("../helpers/jet.jl")
 
 const adapt = GeometricSolvers.Adapt.adapt
 inR(R, m) = adapt(ToReal{R}(), m)
@@ -1061,15 +1062,11 @@ end
 end
 
 @testset "JET: the searches are optimisable and error-free" begin
-    # the flag of test/base/reductions.jl, which also covers the stub JET of an unsupported Julia
-    JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
-    if JET_WORKS
+    @jet begin
         for R in REAL_ELTYPES, m in METHODS, step in STEPS
             types = (typeof(inR(R, m)), MoreThuente{R}, typeof(inR(R, step)), R, R, R)
             JET.test_opt(linesearch, types)
             JET.test_call(linesearch, types)
         end
-    else
-        @test_skip "JET does not load on Julia $(VERSION)"  # issue #8
     end
 end

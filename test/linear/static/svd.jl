@@ -16,6 +16,7 @@ using Test
 
 include("../../helpers/matrix.jl")
 include("../../helpers/staticsystems.jl")
+include("../../helpers/jet.jl")
 
 svd_method(::Type{TF}) where {TF} = SVDFactorization{TF}()
 
@@ -298,8 +299,7 @@ end
     end
 
     @testset "JET: factorize!! and ldiv!! are optimisable and error-free" begin
-        JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
-        if JET_WORKS
+        @jet begin
             for (T, TF) in PRECISION_PAIRS, n in (1, 4)
 
                 m = svd_method(TF)
@@ -310,8 +310,6 @@ end
                 JET.@test_opt ldiv!!(nothing, fac, b)
                 JET.@test_call ldiv!!(nothing, fac, b)
             end
-        else
-            @test_skip "JET does not load on Julia $(VERSION)"  # issue #8
         end
     end
 end

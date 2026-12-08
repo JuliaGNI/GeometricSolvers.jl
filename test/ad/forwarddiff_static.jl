@@ -38,9 +38,7 @@ function r1_coupled_problem(::Type{T}) where {T}
     return NonlinearProblem(R1Coupled(perm), (z, q) -> r1_coupled_jacobian(z, q, perm))
 end
 
-# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
-# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
-const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+include("../helpers/jet.jl")
 
 @testset "the R1 Jacobian is the problem's own, exactly, $T" for T in ELTYPES
     x, p = r1_inputs(T, N_STATIC)
@@ -297,14 +295,12 @@ end
     x, p = r1_inputs(T, N_STATIC)
     prob = r1_coupled_problem(T)
     scalar = NonlinearProblem(R1ScalarScaled(), r1_scalar_scaled_jacobian)
-    if JET_WORKS
+    @jet begin
         @test_opt jacobian!!(nothing, AutoForwardDiff(), prob, x, p)
         @test_opt jacobian!!(nothing, nothing, prob, x, p)
         @test_opt jacobian!!(nothing, JacobianFunction(r1_member_operator), prob, x, p)
         @test_opt jacobian!!(nothing, AutoForwardDiff(), scalar, T(2), T(3))
         @test_opt jacobian!!(nothing, nothing, scalar, T(2), T(3))
-    else
-        @test_skip JET_WORKS  # issue #8
     end
 end
 

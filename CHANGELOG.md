@@ -33,7 +33,8 @@ so that a compat-only bump can be told apart from an interface change.
   functionality is not available", so about twenty test files errored on the `pre` and
   `nightly` jobs. The test helper `test/helpers/jet.jl` defines the macro `@jet`, which runs its
   JET assertions where `JET.JET_AVAILABLE` holds and records one skipped test otherwise (issue
-  #8). This closes K87 of `KNOWN_ISSUES.md`.
+  #8). The 19 guards that test files wrote by hand, as `if … else @test_skip … end`, also go
+  through `@jet` now. This closes K87 of `KNOWN_ISSUES.md`.
 
 
 ## [0.1.6] — 2026-12-07

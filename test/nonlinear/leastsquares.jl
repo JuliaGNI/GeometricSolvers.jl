@@ -15,6 +15,7 @@ using StaticArrays: @SMatrix, SMatrix, SVector
 using Test
 
 include("../helpers/matrix.jl")
+include("../helpers/jet.jl")
 
 allowscalar(false)
 
@@ -1431,8 +1432,7 @@ end
     end
 
     @testset "JET: solve on R1 LeastSquaresProblem is optimisable" begin
-        JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
-        if JET_WORKS
+        @jet begin
             for T in REAL_ELTYPES
                 f_jet = (x, p) -> SVector{4}(x[1] - one(T), x[2] - T(2), x[1] + x[2] - T(3), T(0.5))
                 prob = LeastSquaresProblem(f_jet)
@@ -1440,8 +1440,6 @@ end
                 gn = GaussNewton()
                 JET.test_opt(solve, (typeof(prob), typeof(x0), typeof(gn)))
             end
-        else
-            @test_skip "JET does not load on Julia $(VERSION)"  # issue #8
         end
     end
 end

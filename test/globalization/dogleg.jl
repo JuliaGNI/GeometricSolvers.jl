@@ -25,9 +25,7 @@ using GeometricSolvers: DogLeg, LINESEARCH_FAILED, LUFactorization, LineSearch, 
 
 include("../helpers/matrix.jl")
 
-# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
-# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
-const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+include("../helpers/jet.jl")
 
 # The Rosenbrock system, scaled by `s`: root `(1, 1)`.
 rosen_F(x, s) = s * SVector(10 * (x[2] - x[1]^2), 1 - x[1])
@@ -697,10 +695,8 @@ allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
     end
     # the control: the barrier sees an allocation where there is one
     @test allocations(collect, x₀s[1]) > 0
-    if JET_WORKS
+    @jet begin
         @test_opt solve(prob, x₀s[1], m, s)
         @test_opt solve(NonlinearProblem(cubic_F), zero(R), m, s)
-    else
-        @test_skip JET_WORKS  # issue #8
     end
 end
