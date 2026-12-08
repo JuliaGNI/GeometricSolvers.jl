@@ -19,6 +19,10 @@ const GS = GeometricSolvers
 
 include("../helpers/matrix.jl")
 
+# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
+# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
+const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+
 allowscalar(false)
 
 const BT = Newton(; globalization = Backtracking())
@@ -1015,11 +1019,15 @@ end
             # the control: the barrier sees an allocation
             @test allocations(collect, (x0,)) > 0
         end
-        @test_opt residual!!(nothing, def, x0, nothing)
-        @test_opt jacobian!!(nothing, AutoForwardDiff(), def, x0, nothing)
-        @test_opt jvp!!(nothing, AutoForwardDiff(), def, x0, x0, nothing)
-        @test_opt jacobian!!(nothing, nothing, def, x0, nothing)
-        @test_opt solve(def, x0, Newton())
+        if JET_WORKS
+            @test_opt residual!!(nothing, def, x0, nothing)
+            @test_opt jacobian!!(nothing, AutoForwardDiff(), def, x0, nothing)
+            @test_opt jvp!!(nothing, AutoForwardDiff(), def, x0, x0, nothing)
+            @test_opt jacobian!!(nothing, nothing, def, x0, nothing)
+            @test_opt solve(def, x0, Newton())
+        else
+            @test_skip JET_WORKS  # issue #8
+        end
     end
 end
 
@@ -1039,20 +1047,24 @@ end
 @testset "Clause 4: JET.@test_opt on the R1 path, one root and two ($T)" for T in REAL_ELTYPES
     prob = p2_problem()
     x0 = SVector{2, T}(T(0.4), T(1.3))
-    for roots in ((SVector{2, T}(1, 2),),
-        (SVector{2, T}(1, 2), SVector{2, T}(-1, -2)))
-        def = Deflated(prob, roots)
-        @test_opt residual!!(nothing, def, x0, nothing)
-        @test_opt jacobian!!(nothing, AutoForwardDiff(), def, x0, nothing)
-        @test_opt jvp!!(nothing, AutoForwardDiff(), def, x0, x0, nothing)
-        @test_opt jacobian!!(nothing, nothing, def, x0, nothing)
-        @test_opt solve(def, x0, Newton())
+    if JET_WORKS
+        for roots in ((SVector{2, T}(1, 2),),
+            (SVector{2, T}(1, 2), SVector{2, T}(-1, -2)))
+            def = Deflated(prob, roots)
+            @test_opt residual!!(nothing, def, x0, nothing)
+            @test_opt jacobian!!(nothing, AutoForwardDiff(), def, x0, nothing)
+            @test_opt jvp!!(nothing, AutoForwardDiff(), def, x0, x0, nothing)
+            @test_opt jacobian!!(nothing, nothing, def, x0, nothing)
+            @test_opt solve(def, x0, Newton())
+        end
+        # and a wrapped stationarity problem, whose Jacobian is the fused `gradient_hessian!!`
+        stat = Deflated(p3_problem(), (SVector{2, T}(0, 0),))
+        @test_opt residual!!(nothing, stat, x0, nothing)
+        @test_opt jacobian!!(nothing, AutoForwardDiff(), stat, x0, nothing)
+        @test_opt solve(stat, x0, Newton())
+    else
+        @test_skip JET_WORKS  # issue #8
     end
-    # and a wrapped stationarity problem, whose Jacobian is the fused `gradient_hessian!!`
-    stat = Deflated(p3_problem(), (SVector{2, T}(0, 0),))
-    @test_opt residual!!(nothing, stat, x0, nothing)
-    @test_opt jacobian!!(nothing, AutoForwardDiff(), stat, x0, nothing)
-    @test_opt solve(stat, x0, Newton())
 end
 
 # ─── Clause 4: R3 zero allocations ──────────────────────────────────────────

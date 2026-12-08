@@ -13,6 +13,10 @@ using StaticArrays
 using Test
 
 include("../helpers/matrix.jl")
+
+# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
+# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
+const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
 GPUArraysCore.allowscalar(false)
 
 @kernel function _anderson_ka_residual_kernel!(F, @Const(x))
@@ -1026,9 +1030,13 @@ end
             @test _r1_solve_alloc_probe(
                 st_sv0, prob_par_r1, SVector{4, Float64}(x0_vec), a_par, opts_r1) == 0
         end
-        JET.@test_opt step!!(
-            st_sv_started, a_par, prob_par_r1, SVector{4, Float64}(x0_vec),
-            prob_par_r1.F(SVector{4, Float64}(x0_vec), nothing), nothing)
+        if JET_WORKS
+            JET.@test_opt step!!(
+                st_sv_started, a_par, prob_par_r1, SVector{4, Float64}(x0_vec),
+                prob_par_r1.F(SVector{4, Float64}(x0_vec), nothing), nothing)
+        else
+            @test_skip JET_WORKS  # issue #8
+        end
 
         # Scalar Number R1
         prob_num = NonlinearProblem((x, p) -> x - cos(0.5 * x))

@@ -11,6 +11,10 @@ using GeometricSolvers: factorize!!, dense_factor, ldiv!!, returncode
 
 include("../helpers/matrix.jl")
 
+# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
+# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
+const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+
 const PRECISION_PAIRS = (map(T -> (T, Nothing), ELTYPES)...,
     map(T -> (T, Float32), filter(T -> real(T) === Float64, ELTYPES))...)
 
@@ -104,19 +108,23 @@ end
 end
 
 @testset "JET.@test_opt on dense_factor, factorize!!, and ldiv!! for KA factorizations on JLArray" begin
-    for (T, TF) in PRECISION_PAIRS
-        for M in (LUFactorization, QRFactorization, SVDFactorization)
-            m = TF === Nothing ? M() : M(TF)
-            x_dev = JLArray(zeros(T, 4))
-            b_dev = JLArray(ones(T, 4))
-            prob_dev = NonlinearProblem(x_dev, ka_noop)
-            JET.@test_opt target_modules = (GeometricSolvers,) dense_factor(
-                m, prob_dev, x_dev, nothing)
-            fac = dense_factor(m, prob_dev, x_dev, nothing)
-            JET.@test_opt target_modules = (GeometricSolvers,) factorize!!(
-                fac, m, fac.factors)
-            JET.@test_opt target_modules = (GeometricSolvers,) ldiv!!(
-                similar(x_dev), fac, b_dev)
+    if JET_WORKS
+        for (T, TF) in PRECISION_PAIRS
+            for M in (LUFactorization, QRFactorization, SVDFactorization)
+                m = TF === Nothing ? M() : M(TF)
+                x_dev = JLArray(zeros(T, 4))
+                b_dev = JLArray(ones(T, 4))
+                prob_dev = NonlinearProblem(x_dev, ka_noop)
+                JET.@test_opt target_modules = (GeometricSolvers,) dense_factor(
+                    m, prob_dev, x_dev, nothing)
+                fac = dense_factor(m, prob_dev, x_dev, nothing)
+                JET.@test_opt target_modules = (GeometricSolvers,) factorize!!(
+                    fac, m, fac.factors)
+                JET.@test_opt target_modules = (GeometricSolvers,) ldiv!!(
+                    similar(x_dev), fac, b_dev)
+            end
         end
+    else
+        @test_skip JET_WORKS  # issue #8
     end
 end

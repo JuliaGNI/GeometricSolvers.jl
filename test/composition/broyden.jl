@@ -17,6 +17,10 @@ using StaticArrays: @SMatrix, MVector, SMatrix, StaticVector, SVector, setindex
 using Test
 
 include("../helpers/matrix.jl")
+
+# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
+# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
+const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
 include("../helpers/r1problems.jl")
 include("../helpers/adproblems.jl")
 allowscalar(false)
@@ -1665,10 +1669,6 @@ end
         Fx0_r1 = prob_r1.F(x0_r1, p_r1)
         st_r1 = start!!(st_r1, m_br, prob_r1, x0_r1, Fx0_r1, p_r1, rnorm(Fx0_r1))
         opt = Options(Float64)
-        JET.@test_opt target_modules = (GeometricSolvers,) step!!(
-            st_r1, m_br, prob_r1, x0_r1, Fx0_r1, p_r1)
-        JET.@test_opt target_modules = (GeometricSolvers,) solve!!(
-            st_r1, prob_r1, x0_r1, m_br, p_r1, opt)
 
         prob_r3 = NonlinearProblem(Holomorphic())
         x0_r3 = [0.5, 0.5]
@@ -1677,8 +1677,16 @@ end
         prob_r3.F(Fx0_r3, x0_r3, p_r3)
         st_r3 = init_state(m_br, prob_r3, x0_r3, p_r3)
         st_r3 = start!!(st_r3, m_br, prob_r3, x0_r3, Fx0_r3, p_r3, rnorm(Fx0_r3))
-        JET.@test_opt target_modules = (GeometricSolvers,) step!!(
-            st_r3, m_br, prob_r3, x0_r3, Fx0_r3, p_r3)
+        if JET_WORKS
+            JET.@test_opt target_modules = (GeometricSolvers,) step!!(
+                st_r1, m_br, prob_r1, x0_r1, Fx0_r1, p_r1)
+            JET.@test_opt target_modules = (GeometricSolvers,) solve!!(
+                st_r1, prob_r1, x0_r1, m_br, p_r1, opt)
+            JET.@test_opt target_modules = (GeometricSolvers,) step!!(
+                st_r3, m_br, prob_r3, x0_r3, Fx0_r3, p_r3)
+        else
+            @test_skip JET_WORKS  # issue #8
+        end
     end
 
     @testset "Composition with Multiplicative, Repeat, Switch" begin

@@ -19,6 +19,10 @@ using GeometricSolvers: Backtracking, DogLeg, LUFactorization, MAXITERS, NONFINI
 
 include("../helpers/matrix.jl")
 
+# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
+# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
+const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+
 allowscalar(false)
 
 # Linear systems F(x) = A x - b in the value form (SVector) and array form (Array, JLArray).
@@ -387,8 +391,12 @@ end
             @test (@allocated solve(QSPROB_PURE, x0_s, m)) == 0
             @test (@allocated solve(QNPROB_PURE, x0_n, m)) == 0
         end
-        JET.@test_opt solve(QSPROB_PURE, x0_s, m)
-        JET.@test_opt solve(QNPROB_PURE, x0_n, m)
+        if JET_WORKS
+            JET.@test_opt solve(QSPROB_PURE, x0_s, m)
+            JET.@test_opt solve(QNPROB_PURE, x0_n, m)
+        else
+            @test_skip JET_WORKS  # issue #8
+        end
     end
 end
 
@@ -447,7 +455,11 @@ end
         # Skipped where a run forces `--check-bounds=yes`.
         @test (@allocated solve(SPROB, x3, DOGLEG_SVD, p3; max_iterations = 5)) == 0
     end
-    JET.@test_opt solve(SPROB, x3, DOGLEG_SVD, p3)
+    if JET_WORKS
+        JET.@test_opt solve(SPROB, x3, DOGLEG_SVD, p3)
+    else
+        @test_skip JET_WORKS  # issue #8
+    end
 
     A1, b1 = first(rank_one_cases(T, 2; count = 1))
     p1 = (A = A1, b = b1)
@@ -463,6 +475,10 @@ end
             # Skipped where a run forces `--check-bounds=yes`.
             @test (@allocated solve(SPROB, x1, m, p1; max_iterations = 5)) == 0
         end
-        JET.@test_opt solve(SPROB, x1, m, p1)
+        if JET_WORKS
+            JET.@test_opt solve(SPROB, x1, m, p1)
+        else
+            @test_skip JET_WORKS  # issue #8
+        end
     end
 end

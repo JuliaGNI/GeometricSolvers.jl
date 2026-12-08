@@ -10,10 +10,18 @@ using GeometricSolvers
 using JET
 using Test
 
+# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
+# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
+const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+
 @testset "JET report_package" begin
-    result = JET.report_package(GeometricSolvers; target_modules = (GeometricSolvers,),
-        toplevel_logger = nothing)
-    reports = JET.get_reports(result)
-    isempty(reports) || show(result)
-    @test isempty(reports)
+    if JET_WORKS
+        result = JET.report_package(GeometricSolvers; target_modules = (GeometricSolvers,),
+            toplevel_logger = nothing)
+        reports = JET.get_reports(result)
+        isempty(reports) || show(result)
+        @test isempty(reports)
+    else
+        @test_skip JET_WORKS  # issue #8
+    end
 end

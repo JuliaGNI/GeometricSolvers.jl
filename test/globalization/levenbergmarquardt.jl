@@ -33,6 +33,10 @@ using GeometricSolvers: LinearMethod, finish!!, init_state, lm_damping_diagonal,
                         lm_svd_coord, norm2, rdot, rnorm, start!!, step!!
 
 include("../helpers/matrix.jl")
+
+# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
+# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
+const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
 include("../helpers/standard_cells.jl")
 
 allowscalar(false)
@@ -925,8 +929,12 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
             @test allocations(s -> step!!(s, m, prob, x0, Fx0, nothing), st) == 0
             @test allocations(collect, x0) > 0
         end
-        @test_opt solve(prob, x0, m)
-        @test_opt solve(NonlinearProblem((x, _) -> x^2 - 2, (x, _) -> 2x), 1.5, m)
+        if JET_WORKS
+            @test_opt solve(prob, x0, m)
+            @test_opt solve(NonlinearProblem((x, _) -> x^2 - 2, (x, _) -> 2x), 1.5, m)
+        else
+            @test_skip JET_WORKS  # issue #8
+        end
 
         # A scalar iterate: the one-dimensional case of the same value-iterate path.
         prob_scalar = NonlinearProblem((x, _) -> x^2 - 2, (x, _) -> 2 * x)

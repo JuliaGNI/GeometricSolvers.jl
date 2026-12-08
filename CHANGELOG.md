@@ -7,6 +7,35 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## Unreleased
+
+### Bug Fixes
+
+- **On Julia 1.14 and 1.15, `init` and `solve` no longer raise `MethodError: no method matching
+  _collect_dual_types!(::Vector{DataType}, ::TypeVar, ::IdSet{Any})` for an iterate or a
+  parameter whose type holds a field of an abstract `UnionAll` type**, such as the
+  `AbstractFFTs.ScaledPlan` field of an FFTW plan. The walk that looks for `ForwardDiff.Dual`
+  types took each type as `::Type{T}`. On these Julia versions, a method specialised that way at
+  the body of a `UnionAll`, such as `ScaledPlan{T, P, N}`, evaluates `fieldtype(T, i) isa Type`
+  as `true` for the field type `P`, a `TypeVar`, and the walk then called itself with the
+  `TypeVar`. The walk now takes the type as a value and skips a free type variable.
+  - **Who is affected:** a caller whose parameters hold such a field, as the parameters of the
+    implicit midpoint step of Magnetohydrodynamics do. Every solve of such a caller failed on
+    Julia 1.14, a primal solve too, because `init` checks the parameter type for duals.
+- **The same walk reads the element type of a `Vararg` in a tuple type**, so a field of type
+  `Tuple{Vararg{<:ForwardDiff.Dual}}` counts as a dual input. Before, the `Vararg` branch never
+  matched, and the walk skipped the element type.
+
+### Changed
+
+- **The JET assertions of the test suite are skipped on a Julia where JET does not load.** JET
+  0.12 loads empty stubs on Julia 1.14 and 1.15, and each JET call there raised "Full JET
+  functionality is not available", so about twenty test files errored on the `pre` and
+  `nightly` jobs. Each JET block now runs under `JET.JET_AVAILABLE` and reports a skipped test
+  otherwise, as the other test files of the suite already did (issue #8). This closes K87 of
+  `KNOWN_ISSUES.md`.
+
+
 ## [0.1.6] — 2026-12-07
 
 ### New Features

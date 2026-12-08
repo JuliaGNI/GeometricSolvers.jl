@@ -21,6 +21,10 @@ const GS = GeometricSolvers
 
 include("../helpers/matrix.jl")
 
+# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
+# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
+const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+
 # The 3 × 3 linear residual `F(x) = A x - b` and a constant Jacobian `B₀ ≠ A`, in `T`; a complex
 # `T` gives `A` and `B₀` an imaginary part of their own.
 function linear_system(::Type{T}) where {T}
@@ -707,7 +711,11 @@ allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
         @test allocations(run, state) == 0
     end
     @test allocations(collect, [1, 2]) > 0
-    JET.@test_opt run(state)
+    if JET_WORKS
+        JET.@test_opt run(state)
+    else
+        @test_skip JET_WORKS  # issue #8
+    end
     # R3: a solve on the state that `init_state` built, from the same start each time
     Ad, bd = Matrix(A), Vector(b)
     prob3 = NonlinearProblem((y, x, p) -> (mul!(y, Ad, x); y .+= x .^ 3 .- bd; nothing))

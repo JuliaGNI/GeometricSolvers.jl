@@ -19,6 +19,10 @@ using GeometricSolvers: SINGULAR, SUCCESS, backsolve!, backsolve_shifted!, dense
 
 include("../../helpers/own_kernel.jl")
 
+# On a Julia it does not support, JET loads empty stubs that throw. JET 0.12 exports
+# `JET_AVAILABLE` to say so; JET 0.9 and 0.10 name the same flag `JET_LOADABLE`.
+const JET_WORKS = isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+
 println("AMDGPU ", pkgversion(AMDGPU), ", GeometricSolvers ", pkgversion(GeometricSolvers),
     ", Julia ", VERSION)
 println("AMDGPU.functional() = ", AMDGPU.functional())
@@ -113,17 +117,21 @@ end
     Vec = ROCArray{T, 1, AMDGPU.Mem.HIPBuffer}
     DevLU = DeviceLU{Mat, VecI32, Nothing, VecI32}
     DevQR = DeviceQR{Mat, Vec, Nothing, VecI32}
-    JET.test_call(factorize!!, (DevLU, LUFactorization{Nothing}, Mat);
-        target_modules = (ext_rocm,))
-    JET.test_call(backsolve!, (DevLU, Vec); target_modules = (ext_rocm,))
-    JET.test_call(factorize!!, (DevQR, QRFactorization{Nothing}, Mat);
-        target_modules = (ext_rocm,))
-    JET.test_call(backsolve!, (DevQR, Vec); target_modules = (ext_rocm,))
-    JET.test_call(backsolve_shifted!, (DevQR, Vec, Vec); target_modules = (ext_rocm,))
     DevChol = DeviceCholesky{Mat, Nothing, VecI32}
-    JET.test_call(factorize!!, (DevChol, CholeskyFactorization{Nothing}, Mat);
-        target_modules = (ext_rocm,))
-    JET.test_call(backsolve!, (DevChol, Vec); target_modules = (ext_rocm,))
+    if JET_WORKS
+        JET.test_call(factorize!!, (DevLU, LUFactorization{Nothing}, Mat);
+            target_modules = (ext_rocm,))
+        JET.test_call(backsolve!, (DevLU, Vec); target_modules = (ext_rocm,))
+        JET.test_call(factorize!!, (DevQR, QRFactorization{Nothing}, Mat);
+            target_modules = (ext_rocm,))
+        JET.test_call(backsolve!, (DevQR, Vec); target_modules = (ext_rocm,))
+        JET.test_call(backsolve_shifted!, (DevQR, Vec, Vec); target_modules = (ext_rocm,))
+        JET.test_call(factorize!!, (DevChol, CholeskyFactorization{Nothing}, Mat);
+            target_modules = (ext_rocm,))
+        JET.test_call(backsolve!, (DevChol, Vec); target_modules = (ext_rocm,))
+    else
+        @test_skip JET_WORKS  # issue #8
+    end
 end
 
 # The data of the `m × n` least-squares QR rows, `m > n`. For complex `T` the entries have
