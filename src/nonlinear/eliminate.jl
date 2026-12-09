@@ -123,7 +123,8 @@ against the 2-norm, so their `norm` has no effect. The outer solver steps on the
   is an ``O(\\lambda)`` approximation and `:golub_pereyra` gives the exact reduced gradient.
 - `jacobian_mode = :golub_pereyra`: the full Golub–Pereyra reduced Jacobian
   ``J_{\\text{red}}(z) = (I - \\Phi(z)\\Phi_\\lambda(z)^+) D(z) - (\\Phi_\\lambda(z)^+)^H (\\partial\\Phi/\\partial z)^H r_{\\text{red}}(z)``,
-  which is the exact derivative ``\\mathrm{d}r(y^*(z), z)/\\mathrm{d}z`` for any ``\\lambda \\ge 0``.
+  which is the exact derivative ``\\mathrm{d}r(y^*(z), z)/\\mathrm{d}z`` for any ``\\lambda \\ge 0``
+  when `z` is real.
 
 When `inner_regularization` is a positive real number, `linear_inner = true` and
 `linsolve isa SVDFactorization` are required; rank-deficient ``\\Phi`` is regularised smoothly
@@ -386,7 +387,13 @@ function Adapt.adapt_structure(
     ls = Adapt.adapt(to, getfield(vp, :linsolve))
     m = Adapt.adapt(to, getfield(vp, :inner_method))
     iopt = _adapt_inner_options(to, getfield(vp, :inner_options))
-    ireg = Adapt.adapt(to, getfield(vp, :inner_regularization))
+    raw_reg = getfield(vp, :inner_regularization)
+    ireg = Adapt.adapt(to, raw_reg)
+    if raw_reg isa Real && !iszero(raw_reg) && ireg isa Real &&
+       (!isfinite(ireg) || iszero(ireg))
+        throw(ArgumentError(
+            "inner_regularization $(raw_reg) cannot be represented as a positive finite $(typeof(ireg))"))
+    end
     return VariableProjection{
         typeof(prob), YI, ZI, typeof(ls), JM, LI, typeof(m), typeof(iopt), typeof(ireg)}(
         prob, getfield(vp, :inner), getfield(vp, :outer), ls, m, iopt, ireg)
@@ -639,23 +646,46 @@ end
 # Tikhonov-regularised inner solve `Φ_λ⁺ r = V diag(σ_k / (σ_k² + λ)) Uᴴ r` and adjoint apply
 # `(Φ_λ⁺)ᴴ w = U diag(σ_k / (σ_k² + λ)) Vᴴ w` in R1 for static SVD factors.
 @inline _vp_reg(::Nothing, ::Type{R}) where {R <: Real} = nothing
-@inline _vp_reg(λ::Real, ::Type{R}) where {R <: Real} = R(λ)
+@inline function _vp_reg(λ::Real, ::Type{R}) where {R <: Real}
+    iszero(λ) && return zero(R)
+    λ_r = R(λ)
+    (isfinite(λ_r) && λ_r > zero(R)) || throw(ArgumentError(
+        "inner_regularization $(λ) cannot be represented as a positive finite $R"))
+    return λ_r
+end
 @inline _has_vp_reg(::Nothing) = false
 @inline _has_vp_reg(λ::Real) = !iszero(λ)
+@inline function _zero_rtol_svd(::SVDFactorization{TF}, ::Type{R}) where {TF, R}
+    return SVDFactorization{TF}(; rtol = zero(R))
+end
 
-# Scaled Tikhonov filter `y · σ / (σ² + λ)` with `σ = 2^e σ̂`, evaluated without forming
-# `σ̂² + 2^{-2e} λ` so neither a tiny `σ̂` at large `e` nor a large `2^{-e} √λ` at negative `e`
-# overflows, divides by zero, or loses normal precision to subnormal intermediates.
+# Scaled Tikhonov filter `2^{e_rhs} y · σ / (σ² + λ)` with `σ = 2^e σ̂`, evaluated via exact
+# significand/exponent splitting (`frexp` + `ldexp2`) in `promote_type(R, RL)` so neither extreme
+# `e`, large `λ`, nor large/tiny `y` overflows or underflows before final rounding to `T`.
 @inline function _tikhonov_svd_coord(
-        σ̂::R, e::Int, y::T, λ::R) where {R <: AbstractFloat, T <: Number}
+        σ̂::R, e::Int, y::T, λ::RL,
+        e_rhs::Int = 0) where {
+        R <: AbstractFloat, RL <: AbstractFloat, T <: Number}
     iszero(σ̂) && return zero(T)
-    sqrt_λ = ldexp2(sqrt(λ), -e)
-    isfinite(sqrt_λ) || return zero(T)
-    s = max(σ̂, sqrt_λ)
-    σ_s = σ̂ / s
-    μ_s = sqrt_λ / s
-    f = σ_s / (σ_s * σ_s + μ_s * μ_s)
-    return (e >= 0) != (s >= one(R)) ? y * (f / ldexp2(s, e)) : ldexp2(y * (f / s), -e)
+    RW = promote_type(R, RL)
+    TW = promote_type(T, RW)
+    σ_m, d_σ = frexp(RW(σ̂))
+    e_σ = e + d_σ
+    λ_w = RW(λ)
+    λ_m, e_λ = frexp(λ_w)
+    μ_m, e_μ = frexp(sqrt(λ_w))
+    asym_gap = -(Base.significand_bits(RW) ÷ 2 + 4)
+    if e_σ - e_μ < asym_gap
+        coeff_m = σ_m / λ_m
+        coeff_e = e_σ - e_λ
+    else
+        e_max = max(e_σ, e_μ)
+        a = ldexp2(σ_m, e_σ - e_max)
+        b = ldexp2(μ_m, e_μ - e_max)
+        coeff_m = a / (a * a + b * b)
+        coeff_e = -e_max
+    end
+    return T(ldexp2(TW(y) * coeff_m, coeff_e + e_rhs))
 end
 
 @inline function _tikhonov_apply_r1(
@@ -983,7 +1013,11 @@ end
     r0 = prob_in.F(x_zero, p)
     J0 = _inner_jac_r1(backend, prob_in, x_zero, p)
     Φ = J0[:, Y]
-    fac_phi = factorize!!(nothing, ls_y, Φ)
+    fac_phi = if use_reg && ls_y isa SVDFactorization
+        factorize!!(nothing, _zero_rtol_svd(ls_y, R), Φ)
+    else
+        factorize!!(nothing, ls_y, Φ)
+    end
     dy = use_reg ? _tikhonov_solve_r1(fac_phi, r0, λ) : ldiv!!(nothing, fac_phi, r0)
     y_star = -dy
     x_star = _scatter_yz_r1(y_star, z, Y, Z, Val(N))
@@ -992,8 +1026,9 @@ end
     grad_y = use_reg ? (adjoint(Φ_star) * r_star + T(λ) * y_star) :
              (adjoint(Φ_star) * r_star)
     scale_g = use_reg ? max(one(R), R(rnorm(Φ_star)) + λ) : max(one(R), R(rnorm(Φ_star)))
-    inner_miss = !(R(rnorm(grad_y)) <=
-                   _linear_inner_floor(R, R(rnorm(r0)), fac_phi) * scale_g)
+    floor_r0 = use_reg ? _linear_inner_floor(R, R(rnorm(r0)), fac_phi) :
+               _linear_inner_floor(R, R(rnorm(r0)))
+    inner_miss = !(R(rnorm(grad_y)) <= floor_r0 * scale_g)
     rank_fail = use_reg ? false : _is_rank_deficient(fac_phi, Ny)
     failed = (returncode(fac_phi) != SUCCESS) || rank_fail ||
              !all(isfinite, y_star) || inner_miss
@@ -1108,7 +1143,11 @@ struct VarProOuterTag{F, R} end
     J_full = _inner_jac_r1(AutoForwardDiff(), getfield(vp, :prob), x_star, p)
     Φ = J_full[:, Y]
     D = J_full[:, Z]
-    fac_phi = factorize!!(nothing, ls_y, Φ)
+    fac_phi = if use_reg && ls_y isa SVDFactorization
+        factorize!!(nothing, _zero_rtol_svd(ls_y, R), Φ)
+    else
+        factorize!!(nothing, ls_y, Φ)
+    end
     P_D = local_array(zero(SMatrix{M, Nz, T, M * Nz}))
     @inbounds for j in 1:Nz
         d_j = SVector{M, T}(ntuple(k -> D[k, j], Val(M)))
@@ -1365,10 +1404,10 @@ end
 end
 
 @kernel function _svd_tikhonov_scale_kernel!(
-        tmp, @Const(s_hat), ny::Int, e::Int, λ)
+        tmp, @Const(s_hat), ny::Int, e::Int, λ, e_rhs::Int)
     i = @index(Global, Linear)
     @inbounds if i <= ny
-        tmp[i] = _tikhonov_svd_coord(s_hat[i], e, tmp[i], λ)
+        tmp[i] = _tikhonov_svd_coord(s_hat[i], e, tmp[i], λ, e_rhs)
     end
 end
 
@@ -1522,28 +1561,34 @@ end
 
 # R3 Tikhonov-regularised SVD solve `Φ_λ⁺ r` and adjoint apply `(Φ_λ⁺)ᴴ w` for host (`DenseSVD`)
 # and device (`DeviceSVD`) factors, supporting both same-precision and mixed-precision factor types.
+# Keeps `λ` in working precision (never narrowing it to the factor type) and prescales `r` / `w`
+# by `2^{-e_rhs}` before narrowing to `TF` in mixed-precision solves.
+@inline function _rhs_scale_exponent(v::AbstractVector)
+    m = maximum(abs, v)
+    return (iszero(m) || !isfinite(m)) ? 0 : exponent(m)
+end
+
 @inline function _tikhonov_scale_host!(
-        tmp::AbstractVector, rwork::AbstractVector, n::Int, e::Int, λ::Real)
-    RF = eltype(rwork)
-    λ_f = RF(λ)
+        tmp::AbstractVector, rwork::AbstractVector, n::Int, e::Int,
+        λ::AbstractFloat, e_rhs::Int = 0)
     @inbounds for i in 1:n
-        tmp[i] = _tikhonov_svd_coord(rwork[i], e, tmp[i], λ_f)
+        tmp[i] = _tikhonov_svd_coord(rwork[i], e, tmp[i], λ, e_rhs)
     end
     return tmp
 end
 
 @inline function _tikhonov_scale_device!(
-        tmp::AbstractVector, s_hat::AbstractVector, n::Int, e::Int, λ::Real)
-    RF = eltype(s_hat)
+        tmp::AbstractVector, s_hat::AbstractVector, n::Int, e::Int,
+        λ::AbstractFloat, e_rhs::Int = 0)
     backend = get_backend(tmp)
-    _svd_tikhonov_scale_kernel!(backend)(tmp, s_hat, n, e, RF(λ); ndrange = n)
+    _svd_tikhonov_scale_kernel!(backend)(tmp, s_hat, n, e, λ, e_rhs; ndrange = n)
     isgpu(backend) && synchronize(backend)
     return tmp
 end
 
 @inline function _tikhonov_solve_r3!(
         out::AbstractVector{T}, fac::DenseSVD, r::AbstractVector{T},
-        λ::Real) where {T}
+        λ::AbstractFloat) where {T}
     if returncode(fac) != SUCCESS
         fill!(out, T(NaN))
         return out
@@ -1557,9 +1602,10 @@ end
         mul!(out, adjoint(fac.VT), fac.tmp)
     else
         rhs_f = fac.rhs::AbstractVector{TF}
-        rhs_f .= TF.(r)
+        e_rhs = _rhs_scale_exponent(r)
+        rhs_f .= TF.(ldexp2.(r, -e_rhs))
         mul!(fac.tmp, adjoint(fac.U), rhs_f)
-        _tikhonov_scale_host!(fac.tmp, fac.rwork, n, e, λ)
+        _tikhonov_scale_host!(fac.tmp, fac.rwork, n, e, λ, e_rhs)
         out_f = view(rhs_f, 1:length(out))
         mul!(out_f, adjoint(fac.VT), fac.tmp)
         out .= T.(out_f)
@@ -1569,7 +1615,7 @@ end
 
 @inline function _tikhonov_solve_r3!(
         out::AbstractVector{T}, fac::DeviceSVD, r::AbstractVector{T},
-        λ::Real) where {T}
+        λ::AbstractFloat) where {T}
     if returncode(fac) != SUCCESS
         fill!(out, T(NaN))
         return out
@@ -1583,9 +1629,10 @@ end
         mul!(out, adjoint(fac.VT), fac.tmp)
     else
         rhs_f = fac.rhs::AbstractVector{TF}
-        rhs_f .= TF.(r)
+        e_rhs = _rhs_scale_exponent(r)
+        rhs_f .= TF.(ldexp2.(r, -e_rhs))
         mul!(fac.tmp, adjoint(fac.U), rhs_f)
-        _tikhonov_scale_device!(fac.tmp, fac.σ̂, n, e, λ)
+        _tikhonov_scale_device!(fac.tmp, fac.σ̂, n, e, λ, e_rhs)
         out_f = view(rhs_f, 1:length(out))
         mul!(out_f, adjoint(fac.VT), fac.tmp)
         out .= T.(out_f)
@@ -1595,7 +1642,7 @@ end
 
 @inline function _tikhonov_pinv_adj_mul_r3!(
         out::AbstractVector{T}, fac::DenseSVD, w::AbstractVector{T},
-        λ::Real) where {T}
+        λ::AbstractFloat) where {T}
     if returncode(fac) != SUCCESS
         fill!(out, T(NaN))
         return out
@@ -1610,9 +1657,10 @@ end
     else
         rhs_f = fac.rhs::AbstractVector{TF}
         w_f = view(rhs_f, 1:length(w))
-        w_f .= TF.(w)
+        e_rhs = _rhs_scale_exponent(w)
+        w_f .= TF.(ldexp2.(w, -e_rhs))
         mul!(fac.tmp, fac.VT, w_f)
-        _tikhonov_scale_host!(fac.tmp, fac.rwork, n, e, λ)
+        _tikhonov_scale_host!(fac.tmp, fac.rwork, n, e, λ, e_rhs)
         mul!(rhs_f, fac.U, fac.tmp)
         out .= T.(rhs_f)
     end
@@ -1621,7 +1669,7 @@ end
 
 @inline function _tikhonov_pinv_adj_mul_r3!(
         out::AbstractVector{T}, fac::DeviceSVD, w::AbstractVector{T},
-        λ::Real) where {T}
+        λ::AbstractFloat) where {T}
     if returncode(fac) != SUCCESS
         fill!(out, T(NaN))
         return out
@@ -1636,9 +1684,10 @@ end
     else
         rhs_f = fac.rhs::AbstractVector{TF}
         w_f = view(rhs_f, 1:length(w))
-        w_f .= TF.(w)
+        e_rhs = _rhs_scale_exponent(w)
+        w_f .= TF.(ldexp2.(w, -e_rhs))
         mul!(fac.tmp, fac.VT, w_f)
-        _tikhonov_scale_device!(fac.tmp, fac.σ̂, n, e, λ)
+        _tikhonov_scale_device!(fac.tmp, fac.σ̂, n, e, λ, e_rhs)
         mul!(rhs_f, fac.U, fac.tmp)
         out .= T.(rhs_f)
     end
@@ -2190,8 +2239,13 @@ function _eliminate_vp_r3!(
     prob_in.F(ws.r_buf, ws.x_buf, p)
     _inner_jac_r3!(ws.J_buf, ws.inner_prep, prob_in, ws.x_buf, p)
     _extract_submat!(ws.Φ_mat, ws.J_buf, ws.M_h, ws.Y_h, ws.M_d, ws.Y_d)
-    fac_phi = factorize!!(ws.fac_phi, ls_y, ws.Φ_mat)
-    floor_r0 = _linear_inner_floor(R, R(rnorm(ws.r_buf)), fac_phi)
+    fac_phi = if use_reg && ls_y isa SVDFactorization
+        factorize!!(ws.fac_phi, _zero_rtol_svd(ls_y, R), ws.Φ_mat)
+    else
+        factorize!!(ws.fac_phi, ls_y, ws.Φ_mat)
+    end
+    floor_r0 = use_reg ? _linear_inner_floor(R, R(rnorm(ws.r_buf)), fac_phi) :
+               _linear_inner_floor(R, R(rnorm(ws.r_buf)))
     if use_reg
         _tikhonov_solve_r3!(ws.dy_buf, fac_phi, ws.r_buf, λ)
     else
@@ -2328,7 +2382,11 @@ function _varpro_kaufman_r3!(
     _inner_jac_r3!(ws.J_buf, ws.inner_prep, getfield(vp, :prob), ws.x_buf, p)
     _extract_submat!(ws.Φ_mat, ws.J_buf, ws.M_h, ws.Y_h, ws.M_d, ws.Y_d)
     _extract_submat!(ws.D_mat, ws.J_buf, ws.M_h, ws.Z_h, ws.M_d, ws.Z_d)
-    fac_phi = factorize!!(ws.fac_phi, ls_y, ws.Φ_mat)
+    fac_phi = if use_reg && ls_y isa SVDFactorization
+        factorize!!(ws.fac_phi, _zero_rtol_svd(ls_y, R), ws.Φ_mat)
+    else
+        factorize!!(ws.fac_phi, ls_y, ws.Φ_mat)
+    end
     rank_fail = use_reg ? false : _is_rank_deficient(fac_phi, ny)
     if returncode(fac_phi) != SUCCESS || rank_fail
         ws.inner_failures += one(Int32)

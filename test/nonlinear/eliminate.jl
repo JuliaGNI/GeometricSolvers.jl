@@ -3118,6 +3118,52 @@ end
         GS._tikhonov_pinv_adj_mul_r3!(out_a, fac_d_wide, Vector(w_small), 1.0f-5)
         @test all(isfinite, out_y) && isapprox(out_y, ref_wide_y; rtol = 8 * eps(Float32))
         @test all(isfinite, out_a) && isapprox(out_a, ref_wide_a; rtol = 8 * eps(Float32))
+
+        # Extreme exponent combination: σ̂ = 1, e = -100, y = 2^100, λ ∈ (2^52, 2^60) in Float32
+        # Both scaled √λ overflow and intermediate filter underflow are avoided.
+        @test isapprox(
+            GS._tikhonov_svd_coord(1.0f0, -100, ldexp(1.0f0, 100), ldexp(1.0f0, 60)),
+            ldexp(1.0f0, -60); rtol = 8 * eps(Float32))
+        @test isapprox(
+            GS._tikhonov_svd_coord(1.0f0, -100, ldexp(1.0f0, 100), ldexp(1.0f0, 52)),
+            ldexp(1.0f0, -52); rtol = 8 * eps(Float32))
+
+        # Mixed-precision R3 (Float64 iterate, Float32 factor) with tiny λ = 2^-160 and large RHS 2^140
+        A_tiny = Float64[ldexp(1.0, -80); 0.0;;]
+        r_tiny = Float64[-ldexp(1.0, -80), 0.0]
+        fac_d_tiny = GS.factorize!!(
+            GS.init_linear(SVDFactorization(Float32), nothing, zeros(Float64, 1), 2),
+            SVDFactorization(Float32), A_tiny)
+        y_tiny = zeros(Float64, 1)
+        GS._tikhonov_solve_r3!(y_tiny, fac_d_tiny, r_tiny, ldexp(1.0, -160))
+        @test isapprox(y_tiny[1], -0.5; rtol = 8 * eps(Float32))
+
+        A_big = Float64[ldexp(1.0, 140); 0.0;;]
+        r_big = Float64[-ldexp(1.0, 140), 0.0]
+        fac_d_big = GS.factorize!!(
+            GS.init_linear(SVDFactorization(Float32), nothing, zeros(Float64, 1), 2),
+            SVDFactorization(Float32), A_big)
+        y_big = zeros(Float64, 1)
+        GS._tikhonov_solve_r3!(y_big, fac_d_big, r_big, 1.0)
+        @test isapprox(y_big[1], -1.0; rtol = 8 * eps(Float32))
+
+        # SVDFactorization with large rtol still retains nonzero singular directions when λ > 0
+        prob_rtol_r1 = LeastSquaresProblem((x, p) -> SVector(x[1], x[2] / 4 - 1, x[3]), 3)
+        vp_rtol_r1 = VariableProjection(
+            prob_rtol_r1, (1, 2); outer = (3,), linsolve = SVDFactorization(; rtol = 0.5),
+            inner_regularization = 1 / 16)
+        y_rt1, _, _, f_rt1, _ = GS._eliminate_vp_r1(
+            vp_rtol_r1, SVector(0.0, 0.0), SVector(0.0), nothing, 1.0, SVector(1, 2), SVector(3))
+        @test !f_rt1
+        @test isapprox(y_rt1[2], 2.0; rtol = 8 * eps(Float64))
+
+        # Positive inner_regularization that underflows to zero in a narrower real type is refused
+        vp_under = VariableProjection(
+            prob_rtol_r1, (1, 2); outer = (3,), inner_regularization = ldexp(1.0, -160))
+        @test_throws r"^ArgumentError: inner_regularization .* cannot be represented as a positive finite Float32$" Adapt.adapt(
+            ToReal{Float32}(), vp_under)
+        @test_throws r"^ArgumentError: inner_regularization .* cannot be represented as a positive finite Float32$" GS._vp_reg(
+            ldexp(1.0, -160), Float32)
     end
 
     @testset "Ill-conditioned separable ridge fit: Tikhonov bounds linear weights" begin

@@ -14,7 +14,8 @@ so that a compat-only bump can be told apart from an interface change.
 - **Tikhonov regularisation (`inner_regularization`) on `VariableProjection(linear_inner = true)`.**
   Passing a non-negative real `inner_regularization = λ` solves the regularised linear inner
   problem `min_y ½‖r(y, z)‖₂² + ½λ‖y‖₂²` via the SVD filter `σᵢ / (σᵢ² + λ)` across R1 (`StaticSVD`,
-  `StaticRectSVD`) and R3 (`DenseSVD`, `DeviceSVD`), together with the exact regularised Kaufman
+  `StaticRectSVD`) and R3 (`DenseSVD`, `DeviceSVD`), together with the regularised Kaufman
+  (first-term approximation, which differs from the true reduced gradient by `O(λ)` when `λ > 0`)
   and Golub–Pereyra reduced Jacobians. When `inner_regularization = nothing` (the default), the
   unregularised path is unchanged with zero overhead.
 
