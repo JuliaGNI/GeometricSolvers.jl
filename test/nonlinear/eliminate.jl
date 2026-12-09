@@ -2780,7 +2780,7 @@ end
             inner_regularization = 0.0)
         @test vp_z2.inner_regularization == 0.0
 
-        for bad in (-1e-4, -1, NaN, Inf, -Inf, "bad", 1.0 + 0.0im)
+        for bad in (-1e-4, -1, NaN, Inf, -Inf, "bad", 1.0 + 0.0im, true, false)
             @test_throws r"^ArgumentError: inner_regularization must be" VariableProjection(
                 prob_t, (1, 2); outer = (3, 4), inner_regularization = bad)
         end
@@ -3043,7 +3043,80 @@ end
             J3 = Matrix{T}(undef, 5, 2)
             GS._varpro_jacobian_r3!(J3, st3.ws, vp3, :full)
             @test isapprox(J3, Jgp_ref; rtol = tol_mp, atol = tol_mp)
+
+            # R3 DeviceSVD (JLArray) mixed precision
+            t_d = JLArray(T.(const_t_host))
+            yt_d = JLArray(T.(const_yt_host))
+            ey1 = JLArray(T[1, 0, 0, 0])
+            ey2 = JLArray(T[0, 1, 0, 0])
+            ez1 = JLArray(T[0, 0, 1, 0])
+            ez2 = JLArray(T[0, 0, 0, 1])
+            p_dev = (t_d, yt_d, false, ey1, ey2, ez1, ez2)
+            x0_d = JLArray(vcat(zeros(T, 2), Vector(z0_s)))
+            z0_d = JLArray(Vector(z0_s))
+            st3_d = init_state(m_out, vp3, copy(x0_d), p_dev)
+            GS._eliminate_vp_r3!(st3_d.ws, vp3, z0_d, p_dev)
+            @test st3_d.ws.inner_failures == 0
+            @test isapprox(Array(st3_d.ws.y_warm), y_ref; rtol = tol_mp, atol = tol_mp)
+            J3_d = JLArray(zeros(T, 5, 2))
+            GS._varpro_jacobian_r3!(J3_d, st3_d.ws, vp3, p_dev)
+            @test isapprox(Array(J3_d), Jgp_ref; rtol = tol_mp, atol = tol_mp)
         end
+    end
+
+    @testset "Extreme-scale Tikhonov SVD filter avoids overflow and underflow" begin
+        # Small-scale Φ (e ≈ -70 in Float32) with λ = 1: 2^{-2e} λ overflows Float32,
+        # while the true filter σ / (σ² + λ) ≈ σ is normal and nonzero.
+        A_small = SMatrix{3, 2, Float32}(1.0f-21, 0.0f0, 0.0f0, 0.0f0, 2.0f-21, 0.0f0)
+        r_small = SVector{3, Float32}(1.0f0, 1.0f0, 0.0f0)
+        w_small = SVector{2, Float32}(1.0f0, 1.0f0)
+        ref_small_y = Float32[1.0f-21, 2.0f-21]
+        ref_small_a = Float32[1.0f-21, 2.0f-21, 0.0f0]
+        fac_r1_small = GS.factorize!!(nothing, SVDFactorization(), A_small)
+        @test isapprox(Vector(GS._tikhonov_solve_r1(fac_r1_small, r_small, 1.0f0)),
+            ref_small_y; rtol = 8 * eps(Float32))
+        @test isapprox(Vector(GS._tikhonov_pinv_adj_mul_r1(fac_r1_small, w_small, 1.0f0)),
+            ref_small_a; rtol = 8 * eps(Float32))
+
+        A_sq_small = SMatrix{2, 2, Float32}(1.0f-21, 0.0f0, 0.0f0, 2.0f-21)
+        fac_sq_small = GS.factorize!!(nothing, SVDFactorization(), A_sq_small)
+        @test isapprox(Vector(GS._tikhonov_solve_r1(fac_sq_small, w_small, 1.0f0)),
+            ref_small_y; rtol = 8 * eps(Float32))
+        @test isapprox(Vector(GS._tikhonov_pinv_adj_mul_r1(fac_sq_small, w_small, 1.0f0)),
+            ref_small_y; rtol = 8 * eps(Float32))
+
+        fac_d_small = GS.factorize!!(
+            GS.init_linear(SVDFactorization(), nothing, zeros(Float32, 2), 3),
+            SVDFactorization(), Matrix(A_small))
+        out_y = zeros(Float32, 2)
+        out_a = zeros(Float32, 3)
+        GS._tikhonov_solve_r3!(out_y, fac_d_small, Vector(r_small), 1.0f0)
+        GS._tikhonov_pinv_adj_mul_r3!(out_a, fac_d_small, Vector(w_small), 1.0f0)
+        @test isapprox(out_y, ref_small_y; rtol = 8 * eps(Float32))
+        @test isapprox(out_a, ref_small_a; rtol = 8 * eps(Float32))
+
+        fac_dev_small = GS.factorize!!(
+            GS.init_linear(SVDFactorization(), nothing, JLArray(zeros(Float32, 2)), 3),
+            SVDFactorization(), JLArray(Matrix(A_small)))
+        out_y_d = JLArray(zeros(Float32, 2))
+        out_a_d = JLArray(zeros(Float32, 3))
+        GS._tikhonov_solve_r3!(out_y_d, fac_dev_small, JLArray(Vector(r_small)), 1.0f0)
+        GS._tikhonov_pinv_adj_mul_r3!(out_a_d, fac_dev_small, JLArray(Vector(w_small)), 1.0f0)
+        @test isapprox(Array(out_y_d), ref_small_y; rtol = 8 * eps(Float32))
+        @test isapprox(Array(out_a_d), ref_small_a; rtol = 8 * eps(Float32))
+
+        # Wide-range Φ (σ₁ = 1f25, σ₂ = 1f2, e = 83) with λ = 1f-5: both σ̂₂² and 2^{-2e} λ
+        # underflow Float32 to zero, while the true filter σ₂ / (σ₂² + λ) = 0.01 is normal.
+        A_wide = Float32[1.0f25 0.0f0; 0.0f0 1.0f2; 0.0f0 0.0f0]
+        ref_wide_y = Float32[1.0f-25, 0.01f0]
+        ref_wide_a = Float32[1.0f-25, 0.01f0, 0.0f0]
+        fac_d_wide = GS.factorize!!(
+            GS.init_linear(SVDFactorization(), nothing, zeros(Float32, 2), 3),
+            SVDFactorization(), A_wide)
+        GS._tikhonov_solve_r3!(out_y, fac_d_wide, Vector(r_small), 1.0f-5)
+        GS._tikhonov_pinv_adj_mul_r3!(out_a, fac_d_wide, Vector(w_small), 1.0f-5)
+        @test all(isfinite, out_y) && isapprox(out_y, ref_wide_y; rtol = 8 * eps(Float32))
+        @test all(isfinite, out_a) && isapprox(out_a, ref_wide_a; rtol = 8 * eps(Float32))
     end
 
     @testset "Ill-conditioned separable ridge fit: Tikhonov bounds linear weights" begin
@@ -3109,7 +3182,7 @@ end
         Y = SVector(1, 2)
         Z = SVector(3, 4)
 
-        y1, r1, x1, _, _ = @inferred GS._eliminate_vp_r1(vp_r1, y0, z0, :full, 1.0, Y, Z)
+        _, r1, x1, _, _ = @inferred GS._eliminate_vp_r1(vp_r1, y0, z0, :full, 1.0, Y, Z)
         @test (@inferred GS._varpro_kaufman_r1(vp_r1, x1, :full, Y, Z, Val(5)))[1] isa
               SMatrix{5, 2, Float64, 10}
         @test (@inferred GS._varpro_jacobian_r1(vp_r1, x1, r1, :full, Y, Z))[1] isa

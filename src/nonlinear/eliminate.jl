@@ -269,8 +269,8 @@ function _validate_varpro_ctor(
         throw(ArgumentError(
             "inner_options must be `nothing` or an `Options`, got $(typeof(inner_options))"))
     if inner_regularization !== nothing
-        (inner_regularization isa Real && isfinite(inner_regularization) &&
-         inner_regularization >= 0) ||
+        (inner_regularization isa Real && !(inner_regularization isa Bool) &&
+         isfinite(inner_regularization) && inner_regularization >= 0) ||
             throw(ArgumentError(
                 "inner_regularization must be `nothing` or a finite non-negative Real, got $(repr(inner_regularization))"))
         if !iszero(inner_regularization)
@@ -643,112 +643,76 @@ end
 @inline _has_vp_reg(::Nothing) = false
 @inline _has_vp_reg(λ::Real) = !iszero(λ)
 
-@inline function _tikhonov_solve_r1(
-        fac::StaticRectSVD{M, Ny, TF, L, LN, RF}, r::SVector{M, T},
-        λ::R) where {M, Ny, TF, L, LN, RF, T, R <: Real}
-    returncode(fac) == SUCCESS || return SVector{Ny, T}(ntuple(_ -> T(NaN), Val(Ny)))
-    U = getfield(fac, :U)
-    V = getfield(fac, :V)
-    σ̂ = getfield(fac, :σ̂)
-    e = Int(getfield(fac, :scale_exponent))
+# Scaled Tikhonov filter `y · σ / (σ² + λ)` with `σ = 2^e σ̂`, evaluated without forming
+# `σ̂² + 2^{-2e} λ` so neither a tiny `σ̂` at large `e` nor a large `2^{-e} √λ` at negative `e`
+# overflows, divides by zero, or loses normal precision to subnormal intermediates.
+@inline function _tikhonov_svd_coord(
+        σ̂::R, e::Int, y::T, λ::R) where {R <: AbstractFloat, T <: Number}
+    iszero(σ̂) && return zero(T)
+    sqrt_λ = ldexp2(sqrt(λ), -e)
+    isfinite(sqrt_λ) || return zero(T)
+    s = max(σ̂, sqrt_λ)
+    σ_s = σ̂ / s
+    μ_s = sqrt_λ / s
+    f = σ_s / (σ_s * σ_s + μ_s * μ_s)
+    return (e >= 0) != (s >= one(R)) ? y * (f / ldexp2(s, e)) : ldexp2(y * (f / s), -e)
+end
+
+@inline function _tikhonov_apply_r1(
+        L_mat::SMatrix{OutLen, Ny, TF}, R_mat::SMatrix{InLen, Ny, TF},
+        σ̂::SVector{Ny, RF}, e::Int, v::SVector{InLen, T},
+        λ::R) where {OutLen, InLen, Ny, TF, RF, T, R <: Real}
     TW = promote_type(T, TF)
     RW = real(TW)
-    λ_hat = ldexp2(RW(λ), -2 * e)
-    out = local_array(zero(SVector{Ny, T}))
+    λ_w = RW(λ)
+    out = local_array(zero(SVector{OutLen, T}))
     @inbounds for k in 1:Ny
         sk = RW(σ̂[k])
         iszero(sk) && continue
         ck = zero(TW)
-        for row in 1:M
-            ck += conj(TW(U[row, k])) * TW(r[row])
+        for row in 1:InLen
+            ck += conj(TW(R_mat[row, k])) * TW(v[row])
         end
-        coeff = ldexp2(ck, -e) * (sk / (sk * sk + λ_hat))
-        for i in 1:Ny
-            out[i] += T(TW(V[i, k]) * coeff)
+        coeff = _tikhonov_svd_coord(sk, e, ck, λ_w)
+        for i in 1:OutLen
+            out[i] += T(TW(L_mat[i, k]) * coeff)
         end
     end
-    return SVector{Ny, T}(out)
+    return SVector{OutLen, T}(out)
+end
+
+@inline function _tikhonov_solve_r1(
+        fac::StaticRectSVD{M, Ny, TF, L, LN, RF}, r::SVector{M, T},
+        λ::R) where {M, Ny, TF, L, LN, RF, T, R <: Real}
+    returncode(fac) == SUCCESS || return SVector{Ny, T}(ntuple(_ -> T(NaN), Val(Ny)))
+    return _tikhonov_apply_r1(
+        getfield(fac, :V), getfield(fac, :U), getfield(fac, :σ̂),
+        Int(getfield(fac, :scale_exponent)), r, λ)
 end
 
 @inline function _tikhonov_solve_r1(
         fac::StaticSVD{Ny, TF, RF, L}, r::SVector{Ny, T},
         λ::R) where {Ny, TF, RF, L, T, R <: Real}
     returncode(fac) == SUCCESS || return SVector{Ny, T}(ntuple(_ -> T(NaN), Val(Ny)))
-    U = fac.factors
-    V = fac.V
-    σ̂ = fac.σ̂
-    e = Int(fac.scale_exponent)
-    TW = promote_type(T, TF)
-    RW = real(TW)
-    λ_hat = ldexp2(RW(λ), -2 * e)
-    out = local_array(zero(SVector{Ny, T}))
-    @inbounds for k in 1:Ny
-        sk = RW(σ̂[k])
-        iszero(sk) && continue
-        ck = zero(TW)
-        for row in 1:Ny
-            ck += conj(TW(U[row, k])) * TW(r[row])
-        end
-        coeff = ldexp2(ck, -e) * (sk / (sk * sk + λ_hat))
-        for i in 1:Ny
-            out[i] += T(TW(V[i, k]) * coeff)
-        end
-    end
-    return SVector{Ny, T}(out)
+    return _tikhonov_apply_r1(
+        fac.V, fac.factors, fac.σ̂, Int(fac.scale_exponent), r, λ)
 end
 
 @inline function _tikhonov_pinv_adj_mul_r1(
         fac::StaticRectSVD{M, Ny, TF, L, LN, RF}, w::SVector{Ny, T},
         λ::R) where {M, Ny, TF, L, LN, RF, T, R <: Real}
     returncode(fac) == SUCCESS || return SVector{M, T}(ntuple(_ -> T(NaN), Val(M)))
-    U = getfield(fac, :U)
-    V = getfield(fac, :V)
-    σ̂ = getfield(fac, :σ̂)
-    e = Int(getfield(fac, :scale_exponent))
-    TW = promote_type(T, TF)
-    RW = real(TW)
-    λ_hat = ldexp2(RW(λ), -2 * e)
-    out = local_array(zero(SVector{M, T}))
-    @inbounds for k in 1:Ny
-        sk = RW(σ̂[k])
-        iszero(sk) && continue
-        ck = zero(TW)
-        for i in 1:Ny
-            ck += conj(TW(V[i, k])) * TW(w[i])
-        end
-        coeff = ldexp2(ck, -e) * (sk / (sk * sk + λ_hat))
-        for row in 1:M
-            out[row] += T(TW(U[row, k]) * coeff)
-        end
-    end
-    return SVector{M, T}(out)
+    return _tikhonov_apply_r1(
+        getfield(fac, :U), getfield(fac, :V), getfield(fac, :σ̂),
+        Int(getfield(fac, :scale_exponent)), w, λ)
 end
 
 @inline function _tikhonov_pinv_adj_mul_r1(
         fac::StaticSVD{Ny, TF, RF, L}, w::SVector{Ny, T},
         λ::R) where {Ny, TF, RF, L, T, R <: Real}
     returncode(fac) == SUCCESS || return SVector{Ny, T}(ntuple(_ -> T(NaN), Val(Ny)))
-    U = fac.factors
-    V = fac.V
-    σ̂ = fac.σ̂
-    e = Int(fac.scale_exponent)
-    TW = promote_type(T, TF)
-    RW = real(TW)
-    λ_hat = ldexp2(RW(λ), -2 * e)
-    out = local_array(zero(SVector{Ny, T}))
-    @inbounds for k in 1:Ny
-        sk = RW(σ̂[k])
-        iszero(sk) && continue
-        ck = zero(TW)
-        for i in 1:Ny
-            ck += conj(TW(V[i, k])) * TW(w[i])
-        end
-        coeff = ldexp2(ck, -e) * (sk / (sk * sk + λ_hat))
-        for row in 1:Ny
-            out[row] += T(TW(U[row, k]) * coeff)
-        end
-    end
-    return SVector{Ny, T}(out)
+    return _tikhonov_apply_r1(
+        fac.factors, fac.V, fac.σ̂, Int(fac.scale_exponent), w, λ)
 end
 
 # --- R1 Inner Elimination & Reduced Operators ---
@@ -814,8 +778,9 @@ end
 
 # `linear_inner = true` takes one linear solve from `y = 0`, which solves the inner block only when
 # it is affine in `y`. The inner residual at `y*` (for variable projection, the inner gradient
-# `Φ(y*)ᴴ r(y*)`) is measured against this floor, set by the inner residual at `y = 0`; above it the
-# elimination counts as an inner failure, and the solve goes on.
+# `Φ(y*)ᴴ r(y*)`, or `Φ(y*)ᴴ r(y*) + λ y*` with Tikhonov regularisation) is measured against this
+# floor, set by the inner residual at `y = 0` and the coarser of the working and factor precisions;
+# above it the elimination counts as an inner failure, and the solve goes on.
 @inline _factor_real_type(
     ::StaticRectSVD{M, Ny, TF, L, LN, RF}, ::Type{R}) where {M, Ny, TF, L, LN, RF, R} = RF
 @inline _factor_real_type(::StaticSVD{Ny, TF, RF, L}, ::Type{R}) where {
@@ -1400,11 +1365,10 @@ end
 end
 
 @kernel function _svd_tikhonov_scale_kernel!(
-        tmp, @Const(s_hat), ny::Int, scale, λ_hat)
+        tmp, @Const(s_hat), ny::Int, e::Int, λ)
     i = @index(Global, Linear)
     @inbounds if i <= ny
-        s = s_hat[i]
-        tmp[i] = iszero(s) ? zero(eltype(tmp)) : (tmp[i] * scale) * (s / (s * s + λ_hat))
+        tmp[i] = _tikhonov_svd_coord(s_hat[i], e, tmp[i], λ)
     end
 end
 
@@ -1558,6 +1522,25 @@ end
 
 # R3 Tikhonov-regularised SVD solve `Φ_λ⁺ r` and adjoint apply `(Φ_λ⁺)ᴴ w` for host (`DenseSVD`)
 # and device (`DeviceSVD`) factors, supporting both same-precision and mixed-precision factor types.
+@inline function _tikhonov_scale_host!(
+        tmp::AbstractVector, rwork::AbstractVector, n::Int, e::Int, λ::Real)
+    RF = eltype(rwork)
+    λ_f = RF(λ)
+    @inbounds for i in 1:n
+        tmp[i] = _tikhonov_svd_coord(rwork[i], e, tmp[i], λ_f)
+    end
+    return tmp
+end
+
+@inline function _tikhonov_scale_device!(
+        tmp::AbstractVector, s_hat::AbstractVector, n::Int, e::Int, λ::Real)
+    RF = eltype(s_hat)
+    backend = get_backend(tmp)
+    _svd_tikhonov_scale_kernel!(backend)(tmp, s_hat, n, e, RF(λ); ndrange = n)
+    isgpu(backend) && synchronize(backend)
+    return tmp
+end
+
 @inline function _tikhonov_solve_r3!(
         out::AbstractVector{T}, fac::DenseSVD, r::AbstractVector{T},
         λ::Real) where {T}
@@ -1566,24 +1549,17 @@ end
         return out
     end
     TF = eltype(fac.tmp)
-    RF = real(TF)
-    scale = ldexp(one(RF), -fac.scale_exponent)
-    λ_hat = ldexp2(RF(λ), -2 * fac.scale_exponent)
+    n = length(fac.S)
+    e = Int(fac.scale_exponent)
     if TF === T
         mul!(fac.tmp, adjoint(fac.U), r)
-        @inbounds for i in 1:length(fac.S)
-            s = fac.rwork[i]
-            fac.tmp[i] = iszero(s) ? zero(TF) : (fac.tmp[i] * scale) * (s / (s * s + λ_hat))
-        end
+        _tikhonov_scale_host!(fac.tmp, fac.rwork, n, e, λ)
         mul!(out, adjoint(fac.VT), fac.tmp)
     else
         rhs_f = fac.rhs::AbstractVector{TF}
         rhs_f .= TF.(r)
         mul!(fac.tmp, adjoint(fac.U), rhs_f)
-        @inbounds for i in 1:length(fac.S)
-            s = fac.rwork[i]
-            fac.tmp[i] = iszero(s) ? zero(TF) : (fac.tmp[i] * scale) * (s / (s * s + λ_hat))
-        end
+        _tikhonov_scale_host!(fac.tmp, fac.rwork, n, e, λ)
         out_f = view(rhs_f, 1:length(out))
         mul!(out_f, adjoint(fac.VT), fac.tmp)
         out .= T.(out_f)
@@ -1599,22 +1575,17 @@ end
         return out
     end
     TF = eltype(fac.tmp)
-    RF = real(TF)
-    scale = ldexp(one(RF), -fac.scale_exponent)
-    λ_hat = ldexp2(RF(λ), -2 * fac.scale_exponent)
-    ny = length(fac.S)
-    backend = get_backend(fac.tmp)
+    n = length(fac.S)
+    e = Int(fac.scale_exponent)
     if TF === T
         mul!(fac.tmp, adjoint(fac.U), r)
-        _svd_tikhonov_scale_kernel!(backend)(fac.tmp, fac.σ̂, ny, scale, λ_hat; ndrange = ny)
-        isgpu(backend) && synchronize(backend)
+        _tikhonov_scale_device!(fac.tmp, fac.σ̂, n, e, λ)
         mul!(out, adjoint(fac.VT), fac.tmp)
     else
         rhs_f = fac.rhs::AbstractVector{TF}
         rhs_f .= TF.(r)
         mul!(fac.tmp, adjoint(fac.U), rhs_f)
-        _svd_tikhonov_scale_kernel!(backend)(fac.tmp, fac.σ̂, ny, scale, λ_hat; ndrange = ny)
-        isgpu(backend) && synchronize(backend)
+        _tikhonov_scale_device!(fac.tmp, fac.σ̂, n, e, λ)
         out_f = view(rhs_f, 1:length(out))
         mul!(out_f, adjoint(fac.VT), fac.tmp)
         out .= T.(out_f)
@@ -1630,25 +1601,18 @@ end
         return out
     end
     TF = eltype(fac.tmp)
-    RF = real(TF)
-    scale = ldexp(one(RF), -fac.scale_exponent)
-    λ_hat = ldexp2(RF(λ), -2 * fac.scale_exponent)
+    n = length(fac.S)
+    e = Int(fac.scale_exponent)
     if TF === T
         mul!(fac.tmp, fac.VT, w)
-        @inbounds for i in 1:length(fac.S)
-            s = fac.rwork[i]
-            fac.tmp[i] = iszero(s) ? zero(TF) : (fac.tmp[i] * scale) * (s / (s * s + λ_hat))
-        end
+        _tikhonov_scale_host!(fac.tmp, fac.rwork, n, e, λ)
         mul!(out, fac.U, fac.tmp)
     else
         rhs_f = fac.rhs::AbstractVector{TF}
         w_f = view(rhs_f, 1:length(w))
         w_f .= TF.(w)
         mul!(fac.tmp, fac.VT, w_f)
-        @inbounds for i in 1:length(fac.S)
-            s = fac.rwork[i]
-            fac.tmp[i] = iszero(s) ? zero(TF) : (fac.tmp[i] * scale) * (s / (s * s + λ_hat))
-        end
+        _tikhonov_scale_host!(fac.tmp, fac.rwork, n, e, λ)
         mul!(rhs_f, fac.U, fac.tmp)
         out .= T.(rhs_f)
     end
@@ -1663,23 +1627,18 @@ end
         return out
     end
     TF = eltype(fac.tmp)
-    RF = real(TF)
-    scale = ldexp(one(RF), -fac.scale_exponent)
-    λ_hat = ldexp2(RF(λ), -2 * fac.scale_exponent)
-    ny = length(fac.S)
-    backend = get_backend(fac.tmp)
+    n = length(fac.S)
+    e = Int(fac.scale_exponent)
     if TF === T
         mul!(fac.tmp, fac.VT, w)
-        _svd_tikhonov_scale_kernel!(backend)(fac.tmp, fac.σ̂, ny, scale, λ_hat; ndrange = ny)
-        isgpu(backend) && synchronize(backend)
+        _tikhonov_scale_device!(fac.tmp, fac.σ̂, n, e, λ)
         mul!(out, fac.U, fac.tmp)
     else
         rhs_f = fac.rhs::AbstractVector{TF}
         w_f = view(rhs_f, 1:length(w))
         w_f .= TF.(w)
         mul!(fac.tmp, fac.VT, w_f)
-        _svd_tikhonov_scale_kernel!(backend)(fac.tmp, fac.σ̂, ny, scale, λ_hat; ndrange = ny)
-        isgpu(backend) && synchronize(backend)
+        _tikhonov_scale_device!(fac.tmp, fac.σ̂, n, e, λ)
         mul!(rhs_f, fac.U, fac.tmp)
         out .= T.(rhs_f)
     end
