@@ -2800,8 +2800,7 @@ end
         @test vp_f32.inner_regularization === 0.25f0
     end
 
-    @testset "R1 inner solve, Kaufman and Golub-Pereyra Jacobians, $T" for T in (
-        Float64, Float32, ComplexF64)
+    @testset "R1 inner solve, Kaufman and Golub-Pereyra Jacobians, $T" for T in ELTYPES
         R = real(T)
         prob_t = LeastSquaresProblem(r_tikh_r1, 5)
         z0 = T <: Complex ? SVector{2, T}(T(0.6 + 0.15im), T(0.9 - 0.1im)) :
@@ -2823,7 +2822,7 @@ end
             y_got, r_got, x_got, failed, _ = GS._eliminate_vp_r1(
                 vp_k, y_init, z0, tag, R(1), Y, Z)
             @test !failed
-            tol_v = T === Float32 ? R(5e-5) : R(1e-12)
+            tol_v = R === Float32 ? R(5e-5) : R(1e-12)
             @test isapprox(Vector(y_got), y_ref; rtol = tol_v, atol = tol_v)
             @test isapprox(Vector(r_got), r_ref; rtol = tol_v, atol = tol_v)
 
@@ -2841,9 +2840,9 @@ end
                         r_z
                     end,
                     Vector(z0))
-                tol_j = T === Float32 ? R(1e-4) : R(1e-11)
+                tol_j = R === Float32 ? R(1e-4) : R(1e-11)
             else
-                δ = R(1e-6)
+                δ = R === Float32 ? R(1e-3) : R(1e-6)
                 Jgp_ref = Matrix{T}(undef, 5, 2)
                 for j in 1:2
                     dz = SVector{2, T}(j == 1 ? T(δ) : zero(T), j == 2 ? T(δ) : zero(T))
@@ -2851,7 +2850,7 @@ end
                     _, rm, _ = ref_tikh(z0 - dz, tag, λ)
                     Jgp_ref[:, j] = (rp - rm) / (2 * δ)
                 end
-                tol_j = R(1e-8)
+                tol_j = R === Float32 ? R(5e-3) : R(1e-8)
             end
             @test isapprox(Matrix(Jgp_got), Jgp_ref; rtol = tol_j, atol = tol_j)
             # Nonzero residual: Golub-Pereyra second term must be active (not collapsed to Kaufman)
@@ -2905,7 +2904,7 @@ end
     @testset "R3 CPU and JLArray (GPU, allowscalar=false) inner solve and Jacobians" begin
         prob_r3 = LeastSquaresProblem(r_tikh_r3!, 5)
 
-        for T in (Float64, Float32, ComplexF64)
+        for T in ELTYPES
             R = real(T)
             z0 = T <: Complex ? T[0.6 + 0.15im, 0.9 - 0.1im] : T[0.6, 0.9]
             x0 = vcat(zeros(T, 2), z0)
@@ -2924,7 +2923,7 @@ end
                 st_k = init_state(m_out, vp_k, copy(x0), tag)
                 GS._eliminate_vp_r3!(st_k.ws, vp_k, z0, tag)
                 @test st_k.ws.inner_failures == 0
-                tol_v = T === Float32 ? R(5e-5) : R(1e-12)
+                tol_v = R === Float32 ? R(5e-5) : R(1e-12)
                 @test isapprox(st_k.ws.y_warm, y_ref; rtol = tol_v, atol = tol_v)
                 @test isapprox(st_k.ws.Fz_buf, r_ref; rtol = tol_v, atol = tol_v)
 
@@ -2940,9 +2939,9 @@ end
                 if T <: Real
                     Jgp_ref = ForwardDiff.jacobian(
                         z -> ref_tikh(z, tag, λ)[2], z0)
-                    tol_j = T === Float32 ? R(1e-4) : R(1e-11)
+                    tol_j = R === Float32 ? R(1e-4) : R(1e-11)
                 else
-                    δ = R(1e-6)
+                    δ = R === Float32 ? R(1e-3) : R(1e-6)
                     Jgp_ref = Matrix{T}(undef, 5, 2)
                     for j in 1:2
                         dz = zeros(T, 2)
@@ -2950,7 +2949,7 @@ end
                         Jgp_ref[:, j] = (ref_tikh(z0 + dz, tag, λ)[2] -
                                          ref_tikh(z0 - dz, tag, λ)[2]) / (2 * δ)
                     end
-                    tol_j = R(1e-8)
+                    tol_j = R === Float32 ? R(5e-3) : R(1e-8)
                 end
                 @test isapprox(Jgp_r3, Jgp_ref; rtol = tol_j, atol = tol_j)
                 @test norm(Jgp_r3 - Jk_r3) > R(1e-3)
@@ -2958,7 +2957,7 @@ end
         end
 
         # JLArray GPU path (DeviceSVD + KernelAbstractions _svd_tikhonov_scale_kernel!)
-        for T in (Float64, Float32)
+        for T in REAL_ELTYPES
             z0_h = T[0.6, 0.9]
             x0_d = JLArray(T[0, 0, 0.6, 0.9])
             z0_d = JLArray(z0_h)
@@ -3013,7 +3012,9 @@ end
         Z = SVector(3, 4)
         λ = 0.35
 
-        for (T, TF) in ((Float64, Float32), (Float32, Float64))
+        for T in REAL_ELTYPES, TF in REAL_ELTYPES
+
+            T === TF && continue
             z0_s = SVector{2, T}(T(0.6), T(0.9))
             y_ref, r_ref, _ = ref_tikh(Vector(z0_s), :full, λ)
             Jgp_ref = ForwardDiff.jacobian(z -> ref_tikh(z, :full, λ)[2], Vector(z0_s))
