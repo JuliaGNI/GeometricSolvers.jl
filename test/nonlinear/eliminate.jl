@@ -3157,6 +3157,28 @@ end
         @test !f_rt1
         @test isapprox(y_rt1[2], 2.0; rtol = 8 * eps(Float64))
 
+        # The same in R3, on the host and the device factor: Φ = diag(1, 1/4) with rows padded,
+        # λ = 1/16, r = (0, -1, 0) gives Φ_λ⁺ r = (0, -2) with rtol = 0.5 in `linsolve`.
+        prob_rtol_r3 = LeastSquaresProblem(
+            (r, x, p) -> (r[1] = x[1]; r[2] = x[2] / 4 - 1; r[3] = x[3]; nothing), 3)
+        vp_rtol_r3 = VariableProjection(
+            prob_rtol_r3, [1, 2]; outer = [3], linsolve = SVDFactorization(; rtol = 0.5),
+            inner_regularization = 1 / 16)
+        st_rt3 = init_state(
+            Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
+            vp_rtol_r3, zeros(3), nothing)
+        GS._eliminate_vp_r3!(st_rt3.ws, vp_rtol_r3, zeros(1), nothing)
+        @test st_rt3.ws.inner_failures == 0
+        @test isapprox(st_rt3.ws.y_warm, [0.0, 2.0]; rtol = 8 * eps(Float64))
+        for mk in (identity, JLArray)
+            ls_rt = SVDFactorization(; rtol = 0.5)
+            fac_rt = GS.factorize!!(GS.init_linear(ls_rt, nothing, mk(zeros(2)), 3),
+                GS._regularized_svd(ls_rt), mk([1.0 0.0; 0.0 0.25; 0.0 0.0]))
+            y_rt = mk(zeros(2))
+            GS._tikhonov_solve_r3!(y_rt, fac_rt, mk([0.0, -1.0, 0.0]), 1 / 16)
+            @test isapprox(Array(y_rt), [0.0, -2.0]; rtol = 8 * eps(Float64))
+        end
+
         # A coordinate near floatmax times a filter coefficient above 1: σ = 4, λ = 4, y = 3·2^126
         # in Float32 gives y σ / (σ² + λ) = y / 5, which is representable.
         @test isapprox(GS._tikhonov_svd_coord(1.0f0, 2, 3.0f0 * ldexp(1.0f0, 126), 4.0f0),
