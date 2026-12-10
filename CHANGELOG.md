@@ -17,7 +17,9 @@ so that a compat-only bump can be told apart from an interface change.
   `StaticRectSVD`) and R3 (`DenseSVD`, `DeviceSVD`), together with the regularised Kaufman
   (first-term approximation, which differs from the true reduced gradient by `O(λ)` when `λ > 0`)
   and Golub–Pereyra reduced Jacobians. With `inner_regularization > 0` the inner SVD uses the
-  default cutoff of `SVDFactorization` whatever `rtol` it was given, and a rank-deficient `Φ` is
+  default cutoff of `SVDFactorization` whatever `rtol` it was given: a static or device factor
+  (`StaticSVD`, `StaticRectSVD`, `DeviceSVD`) discards the singular values below it, and a dense
+  host factor (`DenseSVD`) keeps every singular value in the filter. A rank-deficient `Φ` is
   regularised instead of counting as an inner failure. When `inner_regularization = nothing` (the
   default), the unregularised path is unchanged with zero overhead. `VariableProjection` gains a
   ninth type parameter `IR`, the type of the new field `inner_regularization`.

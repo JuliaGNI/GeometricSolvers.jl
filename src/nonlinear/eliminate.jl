@@ -124,17 +124,20 @@ against the 2-norm, so their `norm` has no effect. The outer solver steps on the
 - `jacobian_mode = :golub_pereyra`: the full Golub–Pereyra reduced Jacobian
   ``J_{\\text{red}}(z) = (I - \\Phi(z)\\Phi_\\lambda(z)^+) D(z) - (\\Phi_\\lambda(z)^+)^H (\\partial\\Phi/\\partial z)^H r_{\\text{red}}(z)``,
   which is the exact derivative ``\\mathrm{d}r(y^*(z), z)/\\mathrm{d}z`` for real `z` where
-  ``\\Phi`` has constant rank near `z` and the SVD keeps every nonzero singular value. A nonzero
-  singular value below the cutoff (for ``\\lambda > 0`` the default cutoff of `SVDFactorization`,
-  for ``\\lambda = 0`` that of `linsolve`) counts as zero in ``y^*``, while its direction stays
-  in ``\\partial\\Phi/\\partial z``, so the Jacobian is then not the derivative of the computed
+  ``\\Phi`` has constant rank near `z` and the solve discards no nonzero singular direction. For
+  ``\\lambda = 0`` the solve discards the singular values below the cutoff of `linsolve`; for
+  ``\\lambda > 0`` a static or device factor discards those below the default cutoff of
+  `SVDFactorization`, and a dense host factor keeps every singular value in the filter. A
+  discarded nonzero direction counts as zero in ``y^*`` while it stays in
+  ``\\partial\\Phi/\\partial z``, so the Jacobian then need not be the derivative of the computed
   ``r_{\\text{red}}``. Where the numerical rank changes, the computed ``r_{\\text{red}}`` can jump
   and need not be differentiable.
 
 When `inner_regularization` is a positive real number, `linear_inner = true` and
 `linsolve isa SVDFactorization` are required; rank-deficient ``\\Phi`` is regularised smoothly
-instead of counting as an inner failure, with every singular value above the default cutoff of
-`SVDFactorization` (whatever its `rtol`) in the filter, and inner affinity checks
+instead of counting as an inner failure, with the singular values above the default cutoff of
+`SVDFactorization` (whatever its `rtol`) in the filter of a static or device factor and every
+singular value in the filter of a dense host factor, and inner affinity checks
 ``\\|\\Phi(y^*)^H r(y^*, z) + \\lambda y^*\\|_2``. With `inner_regularization = nothing` or `0`,
 any inner solver failure or rank-deficient ``\\Phi`` increments `status.step_failures`, and the
 linear solve of `linear_inner = true` checks
@@ -737,14 +740,15 @@ end
         _tikhonov_scale_part(imag(y), coeff_m, coeff_e))
 end
 
-# `L diag(σ_k / (σ_k² + λ)) Rᴴ v`: the right-hand side is divided by `2^k`, `k` from
-# `rhs_exponent(v, 0)`, and the filtered coordinates by `2^t`, `t` from `_tikhonov_shift`, before
-# they are rounded (both 0 below the bound and exact otherwise), so that neither the products with
-# the orthonormal factors nor a coordinate overflows where the result is finite, and the result is
-# multiplied by `2^(k + t)`.
+# `L diag(σ_k / (σ_k² + λ)) Rᴴ v` over the first `rk` singular directions, the rank of the
+# static factor, which zeroes the columns of `U` past it: the right-hand side is divided by `2^k`,
+# `k` from `rhs_exponent(v, 0)`, and the filtered coordinates by `2^t`, `t` from
+# `_tikhonov_shift`, before they are rounded (both 0 below the bound and exact otherwise), so that
+# neither the products with the orthonormal factors nor a coordinate overflows where the result is
+# finite, and the result is multiplied by `2^(k + t)`.
 @inline function _tikhonov_apply_r1(
         L_mat::SMatrix{OutLen, Ny, TF}, R_mat::SMatrix{InLen, Ny, TF},
-        σ̂::SVector{Ny, RF}, e::Int, v::SVector{InLen, T},
+        σ̂::SVector{Ny, RF}, e::Int, rk::Int, v::SVector{InLen, T},
         λ::R) where {OutLen, InLen, Ny, TF, RF, T, R <: Real}
     TW = promote_type(T, TF)
     RW = real(TW)
@@ -753,7 +757,7 @@ end
     v̂ = iszero(k) ? v : map(a -> ldexp2(a, -k), v)
     p = local_array(zero(SVector{Ny, TW}))
     m = typemin(Int)
-    @inbounds for j in 1:Ny
+    @inbounds for j in 1:rk
         sj = RW(σ̂[j])
         iszero(sj) && continue
         pj = zero(TW)
@@ -765,7 +769,7 @@ end
     end
     t = _tikhonov_shift(m, Ny, TW)
     out = local_array(zero(SVector{OutLen, TW}))
-    @inbounds for j in 1:Ny
+    @inbounds for j in 1:rk
         cj = _tikhonov_svd_coord(RW(σ̂[j]), e, p[j], λ_w, t)
         for i in 1:OutLen
             out[i] += TW(L_mat[i, j]) * cj
@@ -781,7 +785,7 @@ end
     returncode(fac) == SUCCESS || return SVector{Ny, T}(ntuple(_ -> T(NaN), Val(Ny)))
     return _tikhonov_apply_r1(
         getfield(fac, :V), getfield(fac, :U), getfield(fac, :σ̂),
-        Int(getfield(fac, :scale_exponent)), r, λ)
+        Int(getfield(fac, :scale_exponent)), Int(getfield(fac, :rank)), r, λ)
 end
 
 @inline function _tikhonov_solve_r1(
@@ -789,7 +793,7 @@ end
         λ::R) where {Ny, TF, RF, L, T, R <: Real}
     returncode(fac) == SUCCESS || return SVector{Ny, T}(ntuple(_ -> T(NaN), Val(Ny)))
     return _tikhonov_apply_r1(
-        fac.V, fac.factors, fac.σ̂, Int(fac.scale_exponent), r, λ)
+        fac.V, fac.factors, fac.σ̂, Int(fac.scale_exponent), Int(fac.rank), r, λ)
 end
 
 @inline function _tikhonov_pinv_adj_mul_r1(
@@ -798,7 +802,7 @@ end
     returncode(fac) == SUCCESS || return SVector{M, T}(ntuple(_ -> T(NaN), Val(M)))
     return _tikhonov_apply_r1(
         getfield(fac, :U), getfield(fac, :V), getfield(fac, :σ̂),
-        Int(getfield(fac, :scale_exponent)), w, λ)
+        Int(getfield(fac, :scale_exponent)), Int(getfield(fac, :rank)), w, λ)
 end
 
 @inline function _tikhonov_pinv_adj_mul_r1(
@@ -806,7 +810,7 @@ end
         λ::R) where {Ny, TF, RF, L, T, R <: Real}
     returncode(fac) == SUCCESS || return SVector{Ny, T}(ntuple(_ -> T(NaN), Val(Ny)))
     return _tikhonov_apply_r1(
-        fac.factors, fac.V, fac.σ̂, Int(fac.scale_exponent), w, λ)
+        fac.factors, fac.V, fac.σ̂, Int(fac.scale_exponent), Int(fac.rank), w, λ)
 end
 
 # --- R1 Inner Elimination & Reduced Operators ---
@@ -1087,12 +1091,16 @@ end
     x_star = _scatter_yz_r1(y_star, z, Y, Z, Val(N))
     r_star = prob_in.F(x_star, p)
     Φ_star = _inner_jac_r1(backend, prob_in, x_star, p)[:, Y]
-    grad_y = use_reg ? (adjoint(Φ_star) * r_star + T(λ) * y_star) :
-             (adjoint(Φ_star) * r_star)
     scale_g = use_reg ? max(one(R), R(rnorm(Φ_star)) + λ) : max(one(R), R(rnorm(Φ_star)))
+    # both terms of the gradient are formed divided by `2^e_g ≤ scale_g`, so that neither
+    # overflows where the gradient in units of `scale_g` is finite
+    e_g = isfinite(scale_g) ? exponent(scale_g) : 0
+    r_g = map(a -> ldexp2(a, -e_g), r_star)
+    grad_y = use_reg ? (adjoint(Φ_star) * r_g + ldexp2(T(λ), -e_g) * y_star) :
+             (adjoint(Φ_star) * r_g)
     floor_r0 = use_reg ? _linear_inner_floor(R, R(rnorm(r0)), fac_phi) :
                _linear_inner_floor(R, R(rnorm(r0)))
-    inner_miss = !(R(rnorm(grad_y)) / scale_g <= floor_r0)
+    inner_miss = !(R(rnorm(grad_y)) / ldexp2(scale_g, -e_g) <= floor_r0)
     rank_fail = use_reg ? false : _is_rank_deficient(fac_phi, Ny)
     failed = (returncode(fac_phi) != SUCCESS) || rank_fail ||
              !all(isfinite, y_star) || inner_miss
@@ -1650,8 +1658,12 @@ end
     return t
 end
 
+# The device factor zeroes the columns of `U` past its rank and keeps `σ̂` and `V` there, so the
+# coordinates past the rank are zeroed first: they reach no entry of the result.
 @inline function _tikhonov_scale!(tmp::AbstractVector, fac::DeviceSVD, λ::AbstractFloat)
     n = length(fac.S)
+    rk = Int(fac.rank)
+    rk < n && fill!(view(tmp, (rk + 1):n), zero(eltype(tmp)))
     e = Int(fac.scale_exponent)
     m = mapreduce((y, σ) -> _tikhonov_coord_exponent(σ, e, y, λ), max, tmp, fac.σ̂;
         init = typemin(Int))
@@ -2279,13 +2291,17 @@ function _eliminate_vp_r3!(
     failed = returncode(fac_phi) != SUCCESS || rank_fail || !all(isfinite, ws.y_warm)
     _inner_jac_r3!(ws.J_buf, ws.inner_prep, prob_in, ws.x_buf, p)
     _extract_submat!(ws.Φ_mat, ws.J_buf, ws.M_h, ws.Y_h, ws.M_d, ws.Y_d)
-    mul!(ws.w_vec, adjoint(ws.Φ_mat), ws.Fz_buf)
-    if use_reg
-        ws.w_vec .+= T(λ) .* ws.y_warm
-    end
     scale_g = use_reg ? max(one(R), R(rnorm(ws.Φ_mat)) + λ) :
               max(one(R), R(rnorm(ws.Φ_mat)))
-    if failed || !(R(rnorm(ws.w_vec)) / scale_g <= floor_r0)
+    # both terms of the gradient are formed divided by `2^e_g ≤ scale_g` in the scratch column,
+    # so that neither overflows where the gradient in units of `scale_g` is finite
+    e_g = isfinite(scale_g) ? exponent(scale_g) : 0
+    ws.col_m .= ldexp2.(ws.Fz_buf, -e_g)
+    mul!(ws.w_vec, adjoint(ws.Φ_mat), ws.col_m)
+    if use_reg
+        ws.w_vec .+= ldexp2(T(λ), -e_g) .* ws.y_warm
+    end
+    if failed || !(R(rnorm(ws.w_vec)) / ldexp2(scale_g, -e_g) <= floor_r0)
         ws.inner_failures += one(Int32)
     end
     ws.last_inner_iters = 1

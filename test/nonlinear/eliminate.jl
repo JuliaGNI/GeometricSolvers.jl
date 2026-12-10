@@ -3254,7 +3254,7 @@ end
         out_ps_ref = Float32(sum(Float64.(L_ps)) * f_ps * Float64(a_ps))
         out_ps = GS._tikhonov_apply_r1(
             L_ps, SMatrix{3, 3, Float32}(I), SVector(1.0f0, 1, 1),
-            -4, SVector(a_ps, a_ps, a_ps), ldexp(1.0f0, -16))
+            -4, 3, SVector(a_ps, a_ps, a_ps), ldexp(1.0f0, -16))
         @test isapprox(out_ps[1], out_ps_ref; rtol = 8 * eps(Float32))
         fac_ps = GS.factorize!!(
             GS.init_linear(SVDFactorization(), nothing, zeros(Float32, 3), 3),
@@ -3279,6 +3279,42 @@ end
                                                                                    eps(Float32))
         end
 
+        # Below the default cutoff: Φ = [1 0; 0 δ; 0 0], δ = 2^-30, λ = δ², v = (0, δ, 0). The
+        # dense host factor keeps σ₂ = δ in the filter and gives the ridge solution (0, 1/2);
+        # the static factor discards it and gives (0, 0).
+        δ_cut = ldexp(1.0f0, -30)
+        Φ_cut = Float32[1 0; 0 δ_cut; 0 0]
+        fac_cut = GS.factorize!!(
+            GS.init_linear(SVDFactorization(), nothing, zeros(Float32, 2), 3),
+            SVDFactorization(), Φ_cut)
+        y_cut = zeros(Float32, 2)
+        GS._tikhonov_solve_r3!(y_cut, fac_cut, Float32[0, δ_cut, 0], δ_cut^2)
+        @test isapprox(y_cut, [0, 0.5f0]; rtol = 8 * eps(Float32))
+        @test Vector(GS._tikhonov_solve_r1(
+            GS.factorize!!(nothing, SVDFactorization(), SMatrix{3, 2, Float32}(Φ_cut)),
+            SVector(0.0f0, δ_cut, 0), δ_cut^2)) == [0, 0]
+
+        # The static and device factors zero the columns of U past the rank, and the scale of the
+        # adjoint reads only the kept directions: Φ = [1 0; 0 2^-60; 0 0], λ = 2^-120,
+        # w = (2^-100, 2^120) gives (Φ_λ⁺)ᴴ w = (2^-100, 0, 0) without the discarded coordinate
+        # 2^179, which set a shift that rounded 2^-100 to zero.
+        Φ_rk = SMatrix{3, 2, Float32}(1, 0, 0, 0, ldexp(1.0f0, -60), 0)
+        w_rk = SVector(ldexp(1.0f0, -100), ldexp(1.0f0, 120))
+        λ_rk = ldexp(1.0f0, -120)
+        a_rk = GS._tikhonov_pinv_adj_mul_r1(
+            GS.factorize!!(nothing, SVDFactorization(), Φ_rk), w_rk, λ_rk)
+        @test isapprox(Vector(a_rk), [ldexp(1.0f0, -100), 0, 0]; rtol = 8 * eps(Float32))
+        a_rk2 = GS._tikhonov_pinv_adj_mul_r1(
+            GS.factorize!!(nothing, SVDFactorization(), SMatrix{2, 2, Float32}(Φ_rk[1:2, :])),
+            w_rk, λ_rk)
+        @test isapprox(Vector(a_rk2), [ldexp(1.0f0, -100), 0]; rtol = 8 * eps(Float32))
+        fac_rk = GS.factorize!!(
+            GS.init_linear(SVDFactorization(), nothing, JLArray(zeros(Float32, 2)), 3),
+            SVDFactorization(), JLArray(Matrix(Φ_rk)))
+        a_rk3 = JLArray(zeros(Float32, 3))
+        GS._tikhonov_pinv_adj_mul_r3!(a_rk3, fac_rk, JLArray(Vector(w_rk)), λ_rk)
+        @test isapprox(Array(a_rk3), [ldexp(1.0f0, -100), 0, 0]; rtol = 8 * eps(Float32))
+
         # Columns parallel to working precision: the Jacobi sweep of the static SVD leaves the
         # column of norm δ = 2^-30 unrotated, below its tolerance; the ridge solution of
         # Φ = [1 δ; 0 0; 0 0], r(0) = (-1, z, 0) is (1, δ) / (1 + 2δ²) for λ = δ², and the
@@ -3293,11 +3329,13 @@ end
         @test isapprox(Vector(y_par), Float32[1, δ_j] ./ (1 + 2δ_j^2); rtol = 8 *
                                                                               eps(Float32))
 
-        # The affinity check compares in scaled units: with λ = 2^100 in Float32, the gradient
-        # and the product of floor and scale both overflow for the cubic residual, which misses;
-        # the affine residual passes.
+        # The affinity check compares in scaled units: with λ = 2^100 in Float32, the product of
+        # floor and scale overflows, and so do the unscaled gradient terms of the cubic residual.
+        # The cubic residual with c = 2^99 gives y* ≈ 1, r ≈ -2^99 and Φ ≈ 1.5 · 2^100, a
+        # gradient of 1.2 · 2^98 in units of the scale against a floor of 2^88, and misses; the
+        # affine residual passes.
         for (cubic, miss) in ((1.0f0, true), (0.0f0, false))
-            c3 = cubic * ldexp(1.0f0, 40)
+            c3 = cubic * ldexp(1.0f0, 99)
             prob_ov = LeastSquaresProblem(
                 (x, p) -> SVector(x[1] + c3 * x[1]^3 - ldexp(1.0f0, 100), x[2]), 2)
             vp_ov = VariableProjection(prob_ov, (1,); outer = (2,),
@@ -3319,6 +3357,29 @@ end
             GS._eliminate_vp_r3!(st_ov3.ws, vp_ov3, zeros(Float32, 1), nothing)
             @test st_ov3.ws.inner_failures == miss
         end
+
+        # Both gradient terms of the affinity check overflow Float32 alone: r = (2^63 y - 2^100, z)
+        # with λ = 2^126 gives y* = 2^163 / (2^126 + 2^126) = 2^36, where Φᴴ r = -2^162 and
+        # λ y* = 2^162 cancel; the check forms them in units of 2^126 and passes.
+        prob_big = LeastSquaresProblem(
+            (x, p) -> SVector(ldexp(1.0f0, 63) * x[1] - ldexp(1.0f0, 100), x[2]), 2)
+        vp_big = VariableProjection(prob_big, (1,); outer = (2,),
+            inner_regularization = ldexp(1.0f0, 126))
+        y_big1, _, _, f_big1, _ = GS._eliminate_vp_r1(vp_big, zero(SVector{1, Float32}),
+            SVector(0.0f0), nothing, 1.0f0, SVector(1), SVector(2))
+        @test !f_big1
+        @test isapprox(y_big1[1], ldexp(1.0f0, 36); rtol = 8 * eps(Float32))
+        vp_big3 = VariableProjection(
+            LeastSquaresProblem(
+                (r, x, p) -> (r[1] = ldexp(1.0f0, 63) * x[1] - ldexp(1.0f0, 100);
+                    r[2] = x[2]; nothing), 2),
+            [1]; outer = [2], inner_regularization = ldexp(1.0f0, 126))
+        st_big3 = init_state(
+            Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
+            vp_big3, zeros(Float32, 2), nothing)
+        GS._eliminate_vp_r3!(st_big3.ws, vp_big3, zeros(Float32, 1), nothing)
+        @test st_big3.ws.inner_failures == 0
+        @test isapprox(st_big3.ws.y_warm[1], ldexp(1.0f0, 36); rtol = 8 * eps(Float32))
 
         # Mixed precision (Float64 iterate, Float32 factor): the coordinates are formed and filtered
         # in Float64, so a right-hand side of range 2^160 and a filtered result beyond Float32
