@@ -1923,9 +1923,23 @@
   `δ = 2^-30`, whose columns are parallel, and `r = (1, 0, 0)`, the static
   `ldiv!!(nothing, factorize!!(nothing, SVDFactorization(; rtol = 0f0), Φ), r)` returns rank 2 and
   `y = [1.0, 1.0737418f9]`; the minimum-norm solution is `(1, δ) / (1 + δ²) ≈ [1.0, 9.313226f-10]`,
-  which `rtol = nothing` and the dense `DenseSVD` with `rtol = 0` return (Julia 1.13.4). The CHANGELOG
+  which the dense `DenseSVD` with `rtol = 0` returns. The static default `rtol = nothing` returns
+  rank 1 and `y = [1.0, 0.0]`, within `eps(Float32) · ‖y‖` of it (Julia 1.13.4). The CHANGELOG
   entry of `SVDFactorization(; rtol)` states that `rtol = 0` keeps every nonzero singular value on
   every route. The regularised inner solve of `VariableProjection` factorises with the default
   cutoff and is not affected.
+- **kind:** defect
+- **found:** #187
+
+### K197 · The Tikhonov apply of `VariableProjection` with a factor type narrower than the iterate overflows on a right-hand side near `floatmax`
+
+- **location:** `src/nonlinear/eliminate.jl`, `_tikhonov_apply_r3!` (the branch for a narrower
+  factor type)
+- **evidence:** The branch forms `Uᴴ r` in the working type in the first entries of `out`, so it
+  has no buffer of the working type for `r / 2^k`, and does not divide `r` as the branches of an
+  equal and a wider factor type do. For `Φ = (4, 4, 0)ᵀ` in `Float64` with
+  `SVDFactorization(Float32)`, `r = (b, b, 0)`, `b = 3 · 2^1022` and `λ = 4`,
+  `_tikhonov_solve_r3!` returns `[Inf]`; `Φ_λ⁺ r = 2 (b / 9) ≈ 2.99e307` is finite (Julia
+  1.13.4).
 - **kind:** defect
 - **found:** #187
