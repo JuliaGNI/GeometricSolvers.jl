@@ -3157,6 +3157,78 @@ end
         @test !f_rt1
         @test isapprox(y_rt1[2], 2.0; rtol = 8 * eps(Float64))
 
+        # A coordinate near floatmax times a filter coefficient above 1: σ = 4, λ = 4, y = 3·2^126
+        # in Float32 gives y σ / (σ² + λ) = y / 5, which is representable.
+        @test isapprox(GS._tikhonov_svd_coord(1.0f0, 2, 3.0f0 * ldexp(1.0f0, 126), 4.0f0),
+            Float32(3 * ldexp(1.0, 126) / 5); rtol = 8 * eps(Float32))
+
+        # Columns parallel to working precision: the Jacobi sweep of the static SVD leaves the
+        # column of norm δ = 2^-30 unrotated, below its tolerance; the ridge solution of
+        # Φ = [1 δ; 0 0; 0 0], r(0) = (-1, z, 0) is (1, δ) / (1 + 2δ²) for λ = δ², and the
+        # filter of that column as an orthogonal direction would give y₂ = 2^29.
+        δ_j = ldexp(1.0f0, -30)
+        prob_par = LeastSquaresProblem(
+            (x, p) -> SVector(x[1] + δ_j * x[2] - 1, x[3], 0 *
+                                                           x[3]), 3)
+        vp_par = VariableProjection(prob_par, (1, 2); outer = (3,), inner_regularization = δ_j^2)
+        y_par, _, _, _, _ = GS._eliminate_vp_r1(vp_par, zero(SVector{2, Float32}),
+            SVector(0.0f0), nothing, 1.0f0, SVector(1, 2), SVector(3))
+        @test isapprox(Vector(y_par), Float32[1, δ_j] ./ (1 + 2δ_j^2); rtol = 8 *
+                                                                              eps(Float32))
+
+        # The affinity check compares in scaled units: with λ = 2^100 in Float32, the gradient
+        # and the product of floor and scale both overflow for the cubic residual, which misses;
+        # the affine residual passes.
+        for (cubic, miss) in ((1.0f0, true), (0.0f0, false))
+            c3 = cubic * ldexp(1.0f0, 40)
+            prob_ov = LeastSquaresProblem(
+                (x, p) -> SVector(x[1] + c3 * x[1]^3 - ldexp(1.0f0, 100), x[2]), 2)
+            vp_ov = VariableProjection(prob_ov, (1,); outer = (2,),
+                inner_regularization = ldexp(1.0f0, 100))
+            _, _, _, f_ov, _ = GS._eliminate_vp_r1(vp_ov, zero(SVector{1, Float32}),
+                SVector(0.0f0), nothing, 1.0f0, SVector(1), SVector(2))
+            @test f_ov == miss
+            vp_ov3 = VariableProjection(
+                LeastSquaresProblem(
+                    (r, x, p) -> (
+                        r[1] = x[1] + c3 * x[1]^3 - ldexp(1.0f0, 100); r[2] = x[2];
+                        nothing), 2),
+                [1];
+                outer = [2],
+                inner_regularization = ldexp(1.0f0, 100))
+            st_ov3 = init_state(
+                Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
+                vp_ov3, zeros(Float32, 2), nothing)
+            GS._eliminate_vp_r3!(st_ov3.ws, vp_ov3, zeros(Float32, 1), nothing)
+            @test st_ov3.ws.inner_failures == miss
+        end
+
+        # Mixed precision (Float64 iterate, Float32 factor): the coordinates are formed and filtered
+        # in Float64, so a right-hand side of range 2^160 and a filtered result beyond Float32
+        # reach Float64; the reconstruction in Float32 is accurate to eps(Float32) ‖y‖.
+        for mk in (identity, JLArray)
+            A_eye = mk(Float64[1 0; 0 1; 0 0])
+            fac_eye = GS.factorize!!(
+                GS.init_linear(SVDFactorization(Float32), nothing, mk(zeros(2)), 3),
+                SVDFactorization(Float32), A_eye)
+            y_eye = mk(zeros(2))
+            GS._tikhonov_solve_r3!(
+                y_eye, fac_eye, mk([-ldexp(1.0, 120), -ldexp(1.0, -40), 0.0]), 1.0)
+            @test isapprox(Array(y_eye), [-ldexp(1.0, 119), -ldexp(1.0, -41)];
+                rtol = 8 * eps(Float32))
+
+            A_one = mk(reshape([1.0, 0.0], 2, 1))
+            fac_one = GS.factorize!!(
+                GS.init_linear(SVDFactorization(Float32), nothing, mk(zeros(1)), 2),
+                SVDFactorization(Float32), A_one)
+            y_one = mk(zeros(1))
+            GS._tikhonov_solve_r3!(y_one, fac_one, mk([-ldexp(1.0, 140), 0.0]), 1.0)
+            @test isapprox(Array(y_one), [-ldexp(1.0, 139)]; rtol = 8 * eps(Float32))
+            a_one = mk(zeros(2))
+            GS._tikhonov_pinv_adj_mul_r3!(a_one, fac_one, mk([ldexp(1.0, 140)]), 1.0)
+            @test isapprox(Array(a_one), [ldexp(1.0, 139), 0.0]; rtol = 8 * eps(Float32))
+        end
+
         # Positive inner_regularization that underflows to zero in a narrower real type is refused
         vp_under = VariableProjection(
             prob_rtol_r1, (1, 2); outer = (3,), inner_regularization = ldexp(1.0, -160))

@@ -1910,3 +1910,22 @@
   run has reproduced it.
 - **kind:** defect
 - **found:** #186
+
+### K196 · A static or device `SVDFactorization(; rtol)` with `rtol` below the Jacobi sweep tolerance keeps columns that the sweep did not orthogonalise
+
+- **location:** `src/linear/static/svd_rect.jl:84` (`(α ≤ negligible || β ≤ negligible) &&
+  continue` in `jacobi_rect_sweep!`), `src/linear/ka/svd.jl:85`, and the cutoff at
+  `src/linear/static/svd_rect.jl:148`
+- **evidence:** The sweep skips a column pair whose smaller squared norm is at or below
+  `αmax · tol²`, `tol = √m · eps(R)`, so such a column is never rotated against the others. The
+  default `rtol = nothing` cuts at the same `tol · σ̂₁` and drops it; a smaller `rtol`, such as
+  `rtol = 0`, keeps it as a singular direction. For `Φ = [1 δ; 0 0; 0 0]` in `Float32` with
+  `δ = 2^-30`, whose columns are parallel, and `r = (1, 0, 0)`, the static
+  `ldiv!!(nothing, factorize!!(nothing, SVDFactorization(; rtol = 0f0), Φ), r)` returns rank 2 and
+  `y = [1.0, 1.0737418f9]`; the minimum-norm solution is `(1, δ) / (1 + δ²) ≈ [1.0, 9.313226f-10]`,
+  which `rtol = nothing` and the dense `DenseSVD` with `rtol = 0` return (Julia 1.13.4). The CHANGELOG
+  entry of `SVDFactorization(; rtol)` states that `rtol = 0` keeps every nonzero singular value on
+  every route. The regularised inner solve of `VariableProjection` factorises with the default
+  cutoff and is not affected.
+- **kind:** defect
+- **found:** #187

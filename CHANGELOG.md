@@ -16,8 +16,10 @@ so that a compat-only bump can be told apart from an interface change.
   problem `min_y ½‖r(y, z)‖₂² + ½λ‖y‖₂²` via the SVD filter `σᵢ / (σᵢ² + λ)` across R1 (`StaticSVD`,
   `StaticRectSVD`) and R3 (`DenseSVD`, `DeviceSVD`), together with the regularised Kaufman
   (first-term approximation, which differs from the true reduced gradient by `O(λ)` when `λ > 0`)
-  and Golub–Pereyra reduced Jacobians. When `inner_regularization = nothing` (the default), the
-  unregularised path is unchanged with zero overhead.
+  and Golub–Pereyra reduced Jacobians. With `inner_regularization > 0` the inner SVD uses the
+  default cutoff of `SVDFactorization` whatever `rtol` it was given, and a rank-deficient `Φ` is
+  regularised instead of counting as an inner failure. When `inner_regularization = nothing` (the
+  default), the unregularised path is unchanged with zero overhead.
 
 ### Bug Fixes
 
