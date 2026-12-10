@@ -123,11 +123,13 @@ against the 2-norm, so their `norm` has no effect. The outer solver steps on the
   is an ``O(\\lambda)`` approximation and `:golub_pereyra` gives the exact reduced gradient.
 - `jacobian_mode = :golub_pereyra`: the full Golub–Pereyra reduced Jacobian
   ``J_{\\text{red}}(z) = (I - \\Phi(z)\\Phi_\\lambda(z)^+) D(z) - (\\Phi_\\lambda(z)^+)^H (\\partial\\Phi/\\partial z)^H r_{\\text{red}}(z)``,
-  which is the exact derivative ``\\mathrm{d}r(y^*(z), z)/\\mathrm{d}z`` for real `z` where the
-  numerical rank of ``\\Phi`` is constant near `z`: for ``\\lambda > 0`` the rank counts the
-  singular values above the default cutoff of `SVDFactorization`, and for ``\\lambda = 0`` those
-  above the cutoff of `linsolve`. Where that rank changes, the computed ``r_{\\text{red}}`` can
-  jump and need not be differentiable.
+  which is the exact derivative ``\\mathrm{d}r(y^*(z), z)/\\mathrm{d}z`` for real `z` where
+  ``\\Phi`` has constant rank near `z` and the SVD keeps every nonzero singular value. A nonzero
+  singular value below the cutoff (for ``\\lambda > 0`` the default cutoff of `SVDFactorization`,
+  for ``\\lambda = 0`` that of `linsolve`) counts as zero in ``y^*``, while its direction stays
+  in ``\\partial\\Phi/\\partial z``, so the Jacobian is then not the derivative of the computed
+  ``r_{\\text{red}}``. Where the numerical rank changes, the computed ``r_{\\text{red}}`` can jump
+  and need not be differentiable.
 
 When `inner_regularization` is a positive real number, `linear_inner = true` and
 `linsolve isa SVDFactorization` are required; rank-deficient ``\\Phi`` is regularised smoothly
@@ -665,16 +667,12 @@ end
 # would drop a direction that the filter keeps.
 @inline _regularized_svd(::SVDFactorization{TF}) where {TF} = SVDFactorization{TF}()
 
-# Scaled Tikhonov filter `y · σ / (σ² + λ)` with `σ = 2^e σ̂`, evaluated via exact
-# significand/exponent splitting (`frexp` + `ldexp2`) of `σ`, `λ` and `y` in
-# `promote_type(R, RL)` so neither extreme `e`, large `λ`, nor large/tiny `y` overflows or
-# underflows before final rounding to `T`.
-@inline function _tikhonov_svd_coord(
-        σ̂::R, e::Int, y::T, λ::RL) where {
-        R <: AbstractFloat, RL <: AbstractFloat, T <: Number}
-    iszero(σ̂) && return zero(T)
+# The Tikhonov filter `σ / (σ² + λ)` with `σ = 2^e σ̂ > 0` as `coeff_m · 2^coeff_e`, evaluated via
+# exact significand/exponent splitting (`frexp` + `ldexp2`) of `σ` and `λ` in
+# `promote_type(R, RL)`, so that neither an extreme `e` nor a large `λ` overflows or underflows.
+@inline function _tikhonov_filter(σ̂::R, e::Int, λ::RL) where {
+        R <: AbstractFloat, RL <: AbstractFloat}
     RW = promote_type(R, RL)
-    TW = promote_type(T, RW)
     σ_m, d_σ = frexp(RW(σ̂))
     e_σ = e + d_σ
     λ_w = RW(λ)
@@ -691,7 +689,40 @@ end
         coeff_m = a / (a * a + b * b)
         coeff_e = -e_max
     end
-    return T(_tikhonov_scale_part(TW(y), coeff_m, coeff_e))
+    return coeff_m, coeff_e
+end
+
+# The filtered coordinate `y · σ / (σ² + λ) / 2^s`, scaled before the final rounding to `T`, so
+# that neither a large nor a tiny `y` overflows or underflows before it.
+@inline function _tikhonov_svd_coord(
+        σ̂::R, e::Int, y::T, λ::RL,
+        s::Int = 0) where {
+        R <: AbstractFloat, RL <: AbstractFloat, T <: Number}
+    iszero(σ̂) && return zero(T)
+    TW = promote_type(T, R, RL)
+    coeff_m, coeff_e = _tikhonov_filter(σ̂, e, λ)
+    return T(_tikhonov_scale_part(TW(y), coeff_m, coeff_e - s))
+end
+
+# The exponent of the largest |re| or |im| of the filtered coordinate `y · σ / (σ² + λ)` before it
+# is rounded, as `matrix_exponent` reads it from the rounded value; `typemin(Int)` where the
+# coordinate is zero or `y` is not finite. |re| and |im| are those of `scale_value`.
+@inline function _tikhonov_coord_exponent(σ̂::AbstractFloat, e::Int, y::Number, λ::AbstractFloat)
+    m = max(abs(scale_value(real(y))), abs(scale_value(imag(y))))
+    (iszero(σ̂) || iszero(m) || !isfinite(m)) && return typemin(Int)
+    coeff_m, coeff_e = _tikhonov_filter(σ̂, e, λ)
+    m_m, e_m = frexp(m)
+    return exponent(m_m * coeff_m) + e_m + coeff_e
+end
+
+# The exponent `t ≥ 0` of the power of two `2^t` that `n` filtered coordinates of type `T` are
+# divided by before the reconstruction, from the exponent `m` of the largest of them before
+# rounding (`_tikhonov_coord_exponent`): 0 below the bound of `rhs_exponent`, and otherwise the
+# smallest exponent that keeps it, so that neither a coordinate nor the sum of `n` products of
+# coordinates with factors of modulus at most 1 overflows where the result is finite.
+@inline function _tikhonov_shift(m::Int, n::Int, ::Type{T}) where {T}
+    m < 0 && return 0
+    return max(0, m - (exponent(floatmax(float(real(T)))) - headroom(n)))
 end
 
 # `y · coeff_m · 2^coeff_e` with each of the real and imaginary parts of `y` first divided by its
@@ -706,10 +737,11 @@ end
         _tikhonov_scale_part(imag(y), coeff_m, coeff_e))
 end
 
-# `L diag(σ_k / (σ_k² + λ)) Rᴴ v`: the right-hand side is divided by `2^k` and the filtered
-# coordinates by `2^t`, with `k` and `t` from `rhs_exponent(·, 0)` (0 below the bound and exact
-# otherwise), so that neither product with the orthonormal factors overflows where the result is
-# finite, and the result is multiplied by `2^(k + t)`.
+# `L diag(σ_k / (σ_k² + λ)) Rᴴ v`: the right-hand side is divided by `2^k`, `k` from
+# `rhs_exponent(v, 0)`, and the filtered coordinates by `2^t`, `t` from `_tikhonov_shift`, before
+# they are rounded (both 0 below the bound and exact otherwise), so that neither the products with
+# the orthonormal factors nor a coordinate overflows where the result is finite, and the result is
+# multiplied by `2^(k + t)`.
 @inline function _tikhonov_apply_r1(
         L_mat::SMatrix{OutLen, Ny, TF}, R_mat::SMatrix{InLen, Ny, TF},
         σ̂::SVector{Ny, RF}, e::Int, v::SVector{InLen, T},
@@ -719,20 +751,22 @@ end
     λ_w = RW(λ)
     k = rhs_exponent(v, 0)
     v̂ = iszero(k) ? v : map(a -> ldexp2(a, -k), v)
-    c = local_array(zero(SVector{Ny, TW}))
+    p = local_array(zero(SVector{Ny, TW}))
+    m = typemin(Int)
     @inbounds for j in 1:Ny
         sj = RW(σ̂[j])
         iszero(sj) && continue
-        cj = zero(TW)
+        pj = zero(TW)
         for row in 1:InLen
-            cj += conj(TW(R_mat[row, j])) * TW(v̂[row])
+            pj += conj(TW(R_mat[row, j])) * TW(v̂[row])
         end
-        c[j] = _tikhonov_svd_coord(sj, e, cj, λ_w)
+        p[j] = pj
+        m = max(m, _tikhonov_coord_exponent(sj, e, pj, λ_w))
     end
-    t = rhs_exponent(c, 0)
+    t = _tikhonov_shift(m, Ny, TW)
     out = local_array(zero(SVector{OutLen, TW}))
     @inbounds for j in 1:Ny
-        cj = iszero(t) ? c[j] : ldexp2(c[j], -t)
+        cj = _tikhonov_svd_coord(RW(σ̂[j]), e, p[j], λ_w, t)
         for i in 1:OutLen
             out[i] += TW(L_mat[i, j]) * cj
         end
@@ -1434,10 +1468,10 @@ end
 end
 
 @kernel function _svd_tikhonov_scale_kernel!(
-        tmp, @Const(s_hat), ny::Int, e::Int, λ)
+        tmp, @Const(s_hat), ny::Int, e::Int, λ, s::Int)
     i = @index(Global, Linear)
     @inbounds if i <= ny
-        tmp[i] = _tikhonov_svd_coord(s_hat[i], e, tmp[i], λ)
+        tmp[i] = _tikhonov_svd_coord(s_hat[i], e, tmp[i], λ, s)
     end
 end
 
@@ -1591,30 +1625,41 @@ end
 
 # R3 Tikhonov-regularised SVD solve `Φ_λ⁺ r = V diag(σ_k / (σ_k² + λ)) Uᴴ r` and adjoint apply
 # `(Φ_λ⁺)ᴴ w = U diag(σ_k / (σ_k² + λ)) Vᴴ w` for host (`DenseSVD`) and device (`DeviceSVD`)
-# factors. `λ` stays in working precision. With the factor type `TF` equal to the working type
-# `T`, `r` (or `w`) is divided by `2^k` into `fac.rhs` and the filtered coordinates by `2^t`, `k`
-# and `t` from `rhs_exponent(·, 0)` (0 below the bound), so that neither product with the
-# orthonormal factors overflows where the result is finite, and the result is multiplied by
-# `2^(k + t)`. With a wider `TF`, `r` is widened into `fac.rhs` and the whole apply runs in `TF`.
-# With a narrower `TF`, the coordinates `Uᴴ r` (or `Vᴴ w`) are formed and filtered in `T` in the
-# first entries of `out`, so that no component of `r` or `w` is narrowed to `TF`; the filtered
-# coordinates are divided by `2^e_c`, with `e_c` their `matrix_exponent`, before they are narrowed
-# for the reconstruction in `TF`, and the reconstruction is multiplied by `2^e_c` in `T`.
+# factors. `λ` stays in working precision. `_tikhonov_scale!` filters the coordinates in `tmp`
+# and divides them by `2^t`, `t` from `_tikhonov_shift`, before they are rounded, and returns `t`.
+# With the factor type `TF` equal to the working type `T`, `r` (or `w`) is divided by `2^k`,
+# `k` from `rhs_exponent(·, 0)`, into `fac.rhs` (both 0 below the bound), so that neither the
+# products with the orthonormal factors nor a coordinate overflows where the result is finite,
+# and the result is multiplied by `2^(k + t)`. With a wider `TF`, `r` is widened into `fac.rhs`
+# and the whole apply runs in `TF`. With a narrower `TF`, the coordinates `Uᴴ r` (or `Vᴴ w`) are
+# formed and filtered in `T` in the first entries of `out`, so that no component of `r` or `w` is
+# narrowed to `TF`; the filtered coordinates are divided by `2^e_c`, with `e_c` their
+# `matrix_exponent`, before they are narrowed for the reconstruction in `TF`, and the
+# reconstruction is multiplied by `2^(e_c + t)` in `T`.
 @inline function _tikhonov_scale!(tmp::AbstractVector, fac::DenseSVD, λ::AbstractFloat)
     e = Int(fac.scale_exponent)
-    @inbounds for i in 1:length(fac.S)
-        tmp[i] = _tikhonov_svd_coord(fac.rwork[i], e, tmp[i], λ)
+    n = length(fac.S)
+    m = typemin(Int)
+    @inbounds for i in 1:n
+        m = max(m, _tikhonov_coord_exponent(fac.rwork[i], e, tmp[i], λ))
     end
-    return tmp
+    t = _tikhonov_shift(m, n, eltype(tmp))
+    @inbounds for i in 1:n
+        tmp[i] = _tikhonov_svd_coord(fac.rwork[i], e, tmp[i], λ, t)
+    end
+    return t
 end
 
 @inline function _tikhonov_scale!(tmp::AbstractVector, fac::DeviceSVD, λ::AbstractFloat)
     n = length(fac.S)
+    e = Int(fac.scale_exponent)
+    m = mapreduce((y, σ) -> _tikhonov_coord_exponent(σ, e, y, λ), max, tmp, fac.σ̂;
+        init = typemin(Int))
+    t = _tikhonov_shift(m, n, eltype(tmp))
     backend = get_backend(tmp)
-    _svd_tikhonov_scale_kernel!(backend)(
-        tmp, fac.σ̂, n, Int(fac.scale_exponent), λ; ndrange = n)
+    _svd_tikhonov_scale_kernel!(backend)(tmp, fac.σ̂, n, e, λ, t; ndrange = n)
     isgpu(backend) && synchronize(backend)
-    return tmp
+    return t
 end
 
 @inline function _tikhonov_apply_r3!(
@@ -1634,28 +1679,26 @@ end
             v̂ .= ldexp2.(v, -k)
             mul!(fac.tmp, proj, v̂)
         end
-        _tikhonov_scale!(fac.tmp, fac, λ)
-        t = rhs_exponent(fac.tmp, 0)
-        iszero(t) || (fac.tmp .= ldexp2.(fac.tmp, -t))
+        t = _tikhonov_scale!(fac.tmp, fac, λ)
         mul!(out, recon, fac.tmp)
         iszero(k + t) || (out .= ldexp2.(out, k + t))
     elseif promote_type(T, TF) === TF
         v_f = view(fac.rhs::AbstractVector{TF}, 1:length(v))
         v_f .= v
         mul!(fac.tmp, proj, v_f)
-        _tikhonov_scale!(fac.tmp, fac, λ)
+        t = _tikhonov_scale!(fac.tmp, fac, λ)
         out_f = view(fac.rhs::AbstractVector{TF}, 1:length(out))
         mul!(out_f, recon, fac.tmp)
-        out .= T.(out_f)
+        out .= T.(ldexp2.(out_f, t))
     else
         c = view(out, 1:length(fac.S))
         mul!(c, proj, v)
-        _tikhonov_scale!(c, fac, λ)
+        t = _tikhonov_scale!(c, fac, λ)
         e_c = matrix_exponent(c)
         fac.tmp .= TF.(ldexp2.(c, -e_c))
         out_f = view(fac.rhs::AbstractVector{TF}, 1:length(out))
         mul!(out_f, recon, fac.tmp)
-        out .= ldexp2.(T.(out_f), e_c)
+        out .= ldexp2.(T.(out_f), e_c + t)
     end
     return out
 end

@@ -1943,3 +1943,19 @@
   1.13.4).
 - **kind:** defect
 - **found:** #187
+
+### K198 · The right-hand-side scaling of the SVD solves rounds a small entry to zero where it alone sets the solution
+
+- **location:** `src/linear/factors.jl:885` (`rhs_exponent`), and its uses in the same-type
+  `ldiv!!` of the dense and static factors and in the Tikhonov applies of `VariableProjection`
+  (`_tikhonov_apply_r1`, `_tikhonov_apply_r3!`)
+- **evidence:** `rhs_exponent` divides `r` by `2^k` when its largest entry is within
+  `headroom(length(r))` bits of `floatmax`, whether or not that entry reaches `Uᴴ r`. An entry
+  within `k` bits of the subnormal range then loses its bits, also where it is the only entry
+  that a kept singular direction reads. For `Φ = (2^-70, 0)ᵀ` in `Float32` and
+  `r = (2^-147, 3 · 2^126)`, `k = 3` rounds `2^-147 / 8` to zero: the static and the dense
+  `ldiv!!` return `[0.0]` instead of `Φ⁺ r = 2^-77`, and `_tikhonov_solve_r1` with `λ = 2^-140`
+  returns `[0.0]` instead of `2^-78` (Julia 1.13.4). The comment of `rhs_exponent` names this
+  loss as the price of the bound.
+- **kind:** defect
+- **found:** #187

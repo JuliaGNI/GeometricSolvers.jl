@@ -3195,19 +3195,20 @@ end
         # v = (b, b, 0), b = 3·2^126, λ = 4 gives Φ_λ⁺ v = 8b / 36 = 2b/9, while Uᴴ v = √2 b
         # overflows. Adjoint: Φ = (1/4, 1/4, 0)ᵀ, w = 9·2^124, λ = 1/16 gives
         # (Φ_λ⁺)ᴴ w = (w/4, w/4, 0) / (3/16) = (3·2^126, 3·2^126, 0), while the filtered
-        # coordinate √2 · 3·2^126 overflows.
+        # coordinate √2 · 3·2^126 overflows. The vectors compare in Float64, where the norm of the
+        # reference, which exceeds floatmax(Float32), is finite.
         b_ov = 3.0f0 * ldexp(1.0f0, 126)
         w_ov = 9.0f0 * ldexp(1.0f0, 124)
         Φ_sol = SMatrix{3, 1, Float32}(4, 4, 0)
         Φ_adj = SMatrix{3, 1, Float32}(0.25, 0.25, 0)
         y_ref_ov = Float32(2 * Float64(b_ov) / 9)
-        a_ref_ov = Float32[3 * ldexp(1.0, 126), 3 * ldexp(1.0, 126), 0]
+        a_ref_ov = [3 * ldexp(1.0, 126), 3 * ldexp(1.0, 126), 0]
         y_r1_ov = GS._tikhonov_solve_r1(
             GS.factorize!!(nothing, SVDFactorization(), Φ_sol), SVector(b_ov, b_ov, 0.0f0), 4.0f0)
         @test isapprox(y_r1_ov[1], y_ref_ov; rtol = 8 * eps(Float32))
         a_r1_ov = GS._tikhonov_pinv_adj_mul_r1(
             GS.factorize!!(nothing, SVDFactorization(), Φ_adj), SVector(w_ov), 1.0f0 / 16)
-        @test isapprox(Vector(a_r1_ov), a_ref_ov; rtol = 8 * eps(Float32))
+        @test isapprox(Float64.(Vector(a_r1_ov)), a_ref_ov; rtol = 8 * eps(Float32))
         for mk in (identity, JLArray)
             fac_sol = GS.factorize!!(
                 GS.init_linear(SVDFactorization(), nothing, mk(zeros(Float32, 1)), 3),
@@ -3220,7 +3221,28 @@ end
                 SVDFactorization(), mk(Matrix(Φ_adj)))
             a_ov = mk(zeros(Float32, 3))
             GS._tikhonov_pinv_adj_mul_r3!(a_ov, fac_adj, mk(Float32[w_ov]), 1.0f0 / 16)
-            @test isapprox(Array(a_ov), a_ref_ov; rtol = 8 * eps(Float32))
+            @test isapprox(Float64.(Array(a_ov)), a_ref_ov; rtol = 8 * eps(Float32))
+        end
+
+        # A filtered coordinate above floatmax where the result is finite: Φ = (a, a, 0)ᵀ,
+        # a = 2^-30, λ = a², w = 5·2^97 gives (Φ_λ⁺)ᴴ w = (w/(3a), w/(3a), 0) ≈ 2.84e38, while
+        # the coordinate √2 w/(3a) ≈ 4.0e38 is not representable; w itself needs no division.
+        a_cf = ldexp(1.0f0, -30)
+        w_cf = 5.0f0 * ldexp(1.0f0, 97)
+        Φ_cf = SMatrix{3, 1, Float32}(a_cf, a_cf, 0)
+        ref_cf = Float64(w_cf) / (3 * Float64(a_cf))
+        a_r1_cf = GS._tikhonov_pinv_adj_mul_r1(
+            GS.factorize!!(nothing, SVDFactorization(), Φ_cf), SVector(w_cf), a_cf^2)
+        @test isapprox(Float64.(Vector(a_r1_cf)), [ref_cf, ref_cf, 0]; rtol = 8 *
+                                                                              eps(Float32))
+        for mk in (identity, JLArray)
+            fac_cf = GS.factorize!!(
+                GS.init_linear(SVDFactorization(), nothing, mk(zeros(Float32, 1)), 3),
+                SVDFactorization(), mk(Matrix(Φ_cf)))
+            a_cf3 = mk(zeros(Float32, 3))
+            GS._tikhonov_pinv_adj_mul_r3!(a_cf3, fac_cf, mk(Float32[w_cf]), a_cf^2)
+            @test isapprox(Float64.(Array(a_cf3)), [ref_cf, ref_cf, 0]; rtol = 8 *
+                                                                               eps(Float32))
         end
 
         # A reconstruction whose partial sum overflows where its result is finite: with σ = 1/16
@@ -3253,7 +3275,8 @@ end
                 SVDFactorization(Float64), mk(Float32[0.125 0.125; 0 0; 0 0]))
             y_w = mk(zeros(Float32, 2))
             GS._tikhonov_solve_r3!(y_w, fac_w, mk(Float32[b_w, 0, 0]), 1.0f0 / 32)
-            @test isapprox(Array(y_w), fill(2 * b_w, 2); rtol = 8 * eps(Float32))
+            @test isapprox(Float64.(Array(y_w)), fill(2 * Float64(b_w), 2); rtol = 8 *
+                                                                                   eps(Float32))
         end
 
         # Columns parallel to working precision: the Jacobi sweep of the static SVD leaves the
