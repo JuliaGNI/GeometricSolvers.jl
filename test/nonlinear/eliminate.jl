@@ -3514,6 +3514,65 @@ end
             end
         end
 
+        # A term of the bound whose product of norms overflows alone. The affine r = (a y, z) with
+        # λ = 1 and a = f 2^emax, emax the exponent of floatmax, gives y* = 0, a zero gradient
+        # and 2^e_g = 2^emax, so ‖Φ‖² / 2^e_g = f² 2^emax overflows for f² ≥ 2 and multiplies
+        # ‖y*‖ = 0. The check forms each product from significands and exponents, and passes.
+        @testset "an affine residual near floatmax, f = $f, $T" for T in (Float32, Float64),
+            f in (1.0, 1.5, 1.99)
+
+            a_m = T(f) * ldexp(one(T), exponent(floatmax(T)))
+            prob_m = LeastSquaresProblem((x, p) -> SVector(a_m * x[1], x[2]), 2)
+            vp_m = VariableProjection(prob_m, (1,); outer = (2,), inner_regularization = one(T))
+            y_m, _, _, f_m, _ = GS._eliminate_vp_r1(vp_m, zero(SVector{1, T}),
+                SVector(zero(T)), nothing, one(T), SVector(1), SVector(2))
+            @test iszero(y_m[1])
+            @test !f_m
+            vp_m3 = VariableProjection(
+                LeastSquaresProblem((r, x, p) -> (r[1] = a_m * x[1]; r[2] = x[2]; nothing), 2),
+                [1]; outer = [2], inner_regularization = one(T))
+            st_m3 = init_state(
+                Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
+                vp_m3, zeros(T, 2), nothing)
+            GS._eliminate_vp_r3!(st_m3.ws, vp_m3, zeros(T, 1), nothing)
+            @test iszero(st_m3.ws.y_warm[1])
+            @test st_m3.ws.inner_failures == 0
+        end
+
+        # A bound whose term overflows before √ε scales it. r = (2^-60 y + c (2^-60 y)³ - 2, z)
+        # with λ = 2^-120 gives y* = 2^60, ‖r(y*)‖ ≈ c and ‖Φ(y*)‖ ≈ 3 c 2^-60. For c = 2^126 in
+        # Float32 and c = 2^1022 in Float64, ‖Φ‖² ‖y*‖ / 2^e_g ≈ 4.5 c overflows, while √ε times
+        # the bracket is finite and far below the gradient ≈ 1.5 c: the cubic residual misses. The
+        # affine residual, c = 0, passes.
+        @testset "a cubic residual with a bound term above floatmax, $T" for (T, c_e) in (
+                (Float32, 126), (Float64, 1022)),
+            (cubic, miss) in ((true, true), (false, false))
+
+            s_c = ldexp(one(T), -60)
+            c_c = cubic ? ldexp(one(T), c_e) : zero(T)
+            λ_c = ldexp(one(T), -120)
+            prob_c = LeastSquaresProblem(
+                (x, p) -> SVector(s_c * x[1] + c_c * (s_c * x[1])^3 - 2, x[2]), 2)
+            vp_c = VariableProjection(prob_c, (1,); outer = (2,), inner_regularization = λ_c)
+            y_c, r_c, _, f_c, _ = GS._eliminate_vp_r1(vp_c, zero(SVector{1, T}),
+                SVector(zero(T)), nothing, one(T), SVector(1), SVector(2))
+            @test isapprox(y_c[1], ldexp(one(T), 60); rtol = 8 * eps(T))
+            @test isfinite(r_c[1])
+            @test f_c == miss
+            vp_c3 = VariableProjection(
+                LeastSquaresProblem(
+                    (r, x, p) -> (
+                        r[1] = s_c * x[1] + c_c * (s_c * x[1])^3 - 2; r[2] = x[2];
+                        nothing), 2),
+                [1]; outer = [2], inner_regularization = λ_c)
+            st_c3 = init_state(
+                Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
+                vp_c3, zeros(T, 2), nothing)
+            GS._eliminate_vp_r3!(st_c3.ws, vp_c3, zeros(T, 1), nothing)
+            @test isapprox(st_c3.ws.y_warm[1], ldexp(one(T), 60); rtol = 8 * eps(T))
+            @test st_c3.ws.inner_failures == miss
+        end
+
         # Both gradient terms of the affinity check overflow Float32 alone: r = (2^63 y - 2^100, z)
         # with λ = 2^126 gives y* = 2^163 / (2^126 + 2^126) = 2^36, where Φᴴ r = -2^162 and
         # λ y* = 2^162 cancel; the check forms them in units of 2^126 and passes.

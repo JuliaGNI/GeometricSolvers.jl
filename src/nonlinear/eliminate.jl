@@ -918,13 +918,24 @@ end
 # rounding of `r / 2^e_g` adds at most `k η ‖Φ‖`, that of `y*` at most `k η (‖Φ‖² + λ) / 2^e_g`,
 # and the products and the sum add `k η` more. That term matters only where the gradient terms
 # are near the subnormal range. A factor of a coarser type scales `Φ` before it factors it, so
-# its own subnormal range adds nothing.
+# its own subnormal range adds nothing. Each product of norms is formed by `_prod_exp2`, so that a
+# term is `Inf` only where it exceeds `floatmax`, and a finite gradient then passes, and is
+# subnormal only where it is below `floatmin`.
 @inline function _ridge_affinity_bound(
         ::Type{R}, nΦ::R, nr_g::R, ny::R, λ::R, e_g::Int, k::Int, fac) where {R <: Real}
-    η = nextfloat(zero(R))
-    Φ_g = ldexp2(nΦ, -e_g)
-    return _inner_sqrt_eps(R, fac) * (nΦ * nr_g + (nΦ * Φ_g + ldexp2(λ, -e_g)) * ny) +
-           k * η * (one(R) + nΦ + nΦ * Φ_g + ldexp2(λ, -e_g))
+    s = _inner_sqrt_eps(R, fac)
+    kη = k * nextfloat(zero(R))
+    return _prod_exp2(0, s, nΦ, nr_g) + _prod_exp2(-e_g, s, nΦ, nΦ, ny) +
+           _prod_exp2(-e_g, s, λ, ny) + kη * (one(R) + ldexp2(λ, -e_g)) +
+           _prod_exp2(0, kη, nΦ, one(R) + ldexp2(nΦ, -e_g))
+end
+
+# `x₁ ⋯ xₙ 2^e` from the significands and the exponents of the `xᵢ` apart: for finite nonzero
+# `xᵢ` the product of the significands lies in `[2^-n, 1)`, so no partial product overflows or
+# underflows, and the result leaves the normal range only where the exact product does.
+@inline function _prod_exp2(e::Int, xs::Vararg{R, N}) where {R <: AbstractFloat, N}
+    parts = map(frexp, xs)
+    return ldexp2(prod(first, parts), e + sum(last, parts))
 end
 
 @inline function _eliminate_r1(
