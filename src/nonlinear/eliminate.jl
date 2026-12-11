@@ -905,8 +905,8 @@ end
 #
 #     ‖Φᴴ r + λ y*‖ ≤ √ε (‖Φ‖ ‖r‖ + (‖Φ‖² + λ) ‖y*‖),
 #
-# with `Φ = Φ(y*)`, `r = r(y*)`, `nr_g = ‖r‖ / 2^e_g`, Frobenius `nΦ`, and `2^e_g ≥ (‖Φ‖ + λ) / 2`
-# where that sum is finite, `2^e_g = 1` where it overflows.
+# with `Φ = Φ(y*)`, `r = r(y*)`, `nr_g = ‖r‖ / 2^e_g`, Frobenius `nΦ`, and `2^e_g` from
+# `_gradient_scale`, within a factor 3 √(2 length(Φ)) of `max(1, ‖Φ‖ + λ)` wherever `Φ` is finite.
 # For an affine `r = r(0) + Φ y` the gradient vanishes at the exact ridge solution. The SVD is
 # backward stable: it gives `y*` for a `Φ + δΦ`, `‖δΦ‖ = O(ε ‖Φ‖)`, and a filter with relative
 # error `O(ε)`, so `Φᴴ r + λ y* = -δΦᴴ r - Φᴴ δΦ y* + O(ε (‖Φ‖² + λ) ‖y*‖)`. Forming `r(y*)`,
@@ -948,6 +948,24 @@ end
     m = R(maximum(x -> max(abs(real(x)), abs(imag(x))), a))
     S = promote_type(R, Float32)
     return (m, R(sqrt(S(eltype(a) <: Complex ? 2 * length(a) : length(a)))))
+end
+
+# The scale `max(1, ‖Φ‖ + λ)` of the affinity gradient as `(e_g, s_g)`, the scale `s_g 2^e_g`.
+# Where the sum is finite, `e_g` is its exponent and `s_g` lies in `[1, 2)`. Where it overflows
+# and the entries of `Φ` are finite, `‖Φ‖` enters as the factors of `_norm_factors`, so that
+# `s_g 2^e_g` is at most `√(2 length(Φ))` times the scale, and `s_g` lies below 3. Where an entry
+# of `Φ` is not finite, `e_g` is 0 and `s_g` is the sum.
+@inline function _gradient_scale(nΦ::R, Φ, λ::R) where {R <: Real}
+    scale = max(one(R), nΦ + λ)
+    if isfinite(scale)
+        e = exponent(scale)
+        return (e, ldexp2(scale, -e))
+    end
+    m, c = _norm_factors(nΦ, Φ)
+    isfinite(m) || return (0, scale)
+    e_Φ = exponent(m) + exponent(c)
+    e = (iszero(λ) ? e_Φ : max(e_Φ, exponent(λ))) + 1
+    return (e, _prod_exp2(-e, m, c) + ldexp2(λ, -e))
 end
 
 # `x₁ ⋯ xₙ 2^e` from the significands and the exponents of the `xᵢ` apart: for finite nonzero
@@ -1158,10 +1176,9 @@ end
     r_star = prob_in.F(x_star, p)
     Φ_star = _inner_jac_r1(backend, prob_in, x_star, p)[:, Y]
     nΦ = R(rnorm(Φ_star))
-    scale_g = use_reg ? max(one(R), nΦ + λ) : max(one(R), nΦ)
-    # both terms of the gradient are formed divided by `2^e_g ≤ scale_g`, so that neither
-    # overflows where the gradient in units of `scale_g` is finite
-    e_g = isfinite(scale_g) ? exponent(scale_g) : 0
+    # both terms of the gradient are formed divided by `2^e_g`, the scale over `s_g`, so that
+    # neither overflows where the gradient in units of the scale is finite
+    e_g, s_g = _gradient_scale(nΦ, Φ_star, use_reg ? λ : zero(R))
     r_g = map(a -> ldexp2(a, -e_g), r_star)
     grad_y = use_reg ? (adjoint(Φ_star) * r_g + ldexp2(T(λ), -e_g) * y_star) :
              (adjoint(Φ_star) * r_g)
@@ -1174,7 +1191,7 @@ end
         ng = R(rnorm(grad_y))
         !(isfinite(ng) && ng <= bound)
     else
-        !(R(rnorm(grad_y)) / ldexp2(scale_g, -e_g) <= _linear_inner_floor(R, R(rnorm(r0))))
+        !(R(rnorm(grad_y)) / s_g <= _linear_inner_floor(R, R(rnorm(r0))))
     end
     rank_fail = use_reg ? false : _is_rank_deficient(fac_phi, Ny)
     failed = (returncode(fac_phi) != SUCCESS) || rank_fail ||
@@ -2367,10 +2384,9 @@ function _eliminate_vp_r3!(
     _inner_jac_r3!(ws.J_buf, ws.inner_prep, prob_in, ws.x_buf, p)
     _extract_submat!(ws.Φ_mat, ws.J_buf, ws.M_h, ws.Y_h, ws.M_d, ws.Y_d)
     nΦ = R(rnorm(ws.Φ_mat))
-    scale_g = use_reg ? max(one(R), nΦ + λ) : max(one(R), nΦ)
-    # both terms of the gradient are formed divided by `2^e_g ≤ scale_g` in the scratch column,
-    # so that neither overflows where the gradient in units of `scale_g` is finite
-    e_g = isfinite(scale_g) ? exponent(scale_g) : 0
+    # both terms of the gradient are formed divided by `2^e_g`, the scale over `s_g`, in the
+    # scratch column, so that neither overflows where the gradient in units of the scale is finite
+    e_g, s_g = _gradient_scale(nΦ, ws.Φ_mat, use_reg ? λ : zero(R))
     ws.col_m .= ldexp2.(ws.Fz_buf, -e_g)
     mul!(ws.w_vec, adjoint(ws.Φ_mat), ws.col_m)
     if use_reg
@@ -2386,7 +2402,7 @@ function _eliminate_vp_r3!(
         ng = R(rnorm(ws.w_vec))
         !(isfinite(ng) && ng <= bound)
     else
-        !(R(rnorm(ws.w_vec)) / ldexp2(scale_g, -e_g) <= floor_r0)
+        !(R(rnorm(ws.w_vec)) / s_g <= floor_r0)
     end
     if failed || inner_miss
         ws.inner_failures += one(Int32)

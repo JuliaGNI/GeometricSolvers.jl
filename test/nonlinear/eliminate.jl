@@ -3598,6 +3598,45 @@ end
             @test st_o3.ws.inner_failures == 0
         end
 
+        # A gradient whose products overflow where ‖Φ‖ does (K200), with and without λ.
+        # r = (M y - b + (c M y)³, M y + s b, z) with M = 1.5 2^emax, so ‖Φ‖ ≥ √2 M overflows
+        # while the entries of Φ stay finite. The affine, inconsistent r (c = 0, s = 1) gives
+        # y* = 0, r(y*) = (-b, b, 0) and the gradient -M b + M b = 0; for b = 4 the products M b
+        # overflow unless the check forms them in units of a power of two near ‖Φ‖, and it
+        # passes. b = 1/8 is the control whose products stay finite. The cubic r (s = -1) gives
+        # y* ≈ b / M, r(y*) ≈ ((c b)³, 0, 0) and Φ(y*) ≈ ((1 + 3 c³ b²) M, M, 0): for b = 48 and
+        # c = 1/32 the gradient ≈ 4 M overflows unscaled, for b = 4 and c = 1/8 it is ≈ 0.14 M
+        # and finite. Both are far above √ε times their terms and miss, also on the path without
+        # λ, whose divisor ‖Φ‖ is formed in units of the same power of two.
+        @testset "Φᴴ r above floatmax, $case, b = $b, λ = $reg, $T" for T in ELTYPES,
+            (case, b, c, s, miss) in (
+                (:affine, 4, 0, 1, false), (:affine, 1 / 8, 0, 1, false),
+                (:cubic, 48, 1 / 32, -1, true), (:cubic, 4, 1 / 8, -1, true)),
+            reg in (nothing, 1)
+            R = real(T)
+            M_g = R(1.5) * ldexp(one(R), exponent(floatmax(R)))
+            f_g(y) = M_g * y - R(b) + (R(c) * M_g * y)^3
+            g_g(y) = M_g * y + s * R(b)
+            prob_g = LeastSquaresProblem((x, p) -> SVector(f_g(x[1]), g_g(x[1]), x[2]), 3)
+            vp_g = VariableProjection(prob_g, (1,); outer = (2,), inner_regularization = reg)
+            y_g, _, _, fail_g, _ = GS._eliminate_vp_r1(vp_g, zero(SVector{1, T}),
+                SVector(zero(T)), nothing, one(R), SVector(1), SVector(2))
+            @test isapprox(M_g * y_g[1], case === :affine ? 0 : R(b);
+                atol = 8 * eps(R) * R(b))
+            @test fail_g == miss
+            vp_g3 = VariableProjection(
+                LeastSquaresProblem(
+                    (r, x, p) -> (r[1] = f_g(x[1]); r[2] = g_g(x[1]); r[3] = x[2]; nothing), 3),
+                [1]; outer = [2], inner_regularization = reg)
+            st_g3 = init_state(
+                Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
+                vp_g3, zeros(T, 2), nothing)
+            GS._eliminate_vp_r3!(st_g3.ws, vp_g3, zeros(T, 1), nothing)
+            @test isapprox(M_g * st_g3.ws.y_warm[1], case === :affine ? 0 : R(b);
+                atol = 8 * eps(R) * R(b))
+            @test st_g3.ws.inner_failures == miss
+        end
+
         # A residual of finite entries whose norm overflows, ‖Φ‖ small and 2^e_g = 1, with
         # C = 0.75 floatmax and s = 2^-10; for a complex T, C = 0.75 floatmax (1 + i), whose parts
         # are finite and whose modulus overflows. The residual r = (g(y), g(y), z) with
