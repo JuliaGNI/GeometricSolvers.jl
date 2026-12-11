@@ -3417,6 +3417,63 @@ end
             @test misses == 0
         end
 
+        # An affine residual r = (a y - c, z) where λ sets the scale 2^e_g of the check and
+        # c / 2^e_g is a few η: the residual in units of 2^e_g rounds into the subnormal range,
+        # which errs by up to η ‖Φ‖ in the gradient. The absolute term covers it: every case of
+        # the sweep passes in R1 and R3, while all of them missed with a term of η ‖Φ‖ / 2^e_g.
+        @testset "an affine residual subnormal in units of λ, $T" for T in (Float32, Float64)
+            η = nextfloat(zero(T))
+            λ_e = T === Float64 ? 100 : 60
+            misses = 0
+            for a_e in (10, 20), λ_f in T.((0.7, 1, 3)), j in 1:24, f in T.((0.3, 0.5, 0.7))
+                a_u = ldexp(one(T), a_e)
+                λ_u = λ_f * ldexp(one(T), λ_e)
+                c_u = ldexp(j + f, exponent(a_u + λ_u) + exponent(η))
+                prob_u = LeastSquaresProblem((x, p) -> SVector(a_u * x[1] - c_u, x[2]), 2)
+                vp_u = VariableProjection(prob_u, (1,); outer = (2,), inner_regularization = λ_u)
+                _, _, _, f_u, _ = GS._eliminate_vp_r1(vp_u, zero(SVector{1, T}),
+                    SVector(zero(T)), nothing, one(T), SVector(1), SVector(2))
+                vp_u3 = VariableProjection(
+                    LeastSquaresProblem(
+                        (r, x, p) -> (r[1] = a_u * x[1] - c_u; r[2] = x[2]; nothing), 2),
+                    [1]; outer = [2], inner_regularization = λ_u)
+                st_u3 = init_state(
+                    Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
+                    vp_u3, zeros(T, 2), nothing)
+                GS._eliminate_vp_r3!(st_u3.ws, vp_u3, zeros(T, 1), nothing)
+                misses += f_u + st_u3.ws.inner_failures
+            end
+            @test misses == 0
+        end
+
+        # The same cubic residual at every scale s: r = (y + y³ / s² - 1.3 s, z) with λ = 1, a
+        # Float64 problem on a Float32 factor. Its terms are normal Float64 numbers down to
+        # s = 2^-300, so the check misses at every scale; an absolute term from the subnormal
+        # range of the factor type let it pass at s ≤ 2^-150.
+        @testset "a cubic residual on a Float32 factor, s = 2^$s_e" for s_e in (
+            0, -50, -140, -150, -200, -300)
+            s = ldexp(1.0, s_e)
+            c_s = 1 / s^2
+            b_s = 1.3 * s
+            prob_s = LeastSquaresProblem((x, p) -> SVector(x[1] + c_s * x[1]^3 - b_s, x[2]), 2)
+            vp_s = VariableProjection(
+                prob_s, (1,); outer = (2,), inner_regularization = 1.0,
+                linsolve = SVDFactorization(Float32))
+            _, _, _, f_s, _ = GS._eliminate_vp_r1(vp_s, zero(SVector{1, Float64}),
+                SVector(0.0), nothing, 1.0, SVector(1), SVector(2))
+            @test f_s
+            vp_s3 = VariableProjection(
+                LeastSquaresProblem(
+                    (r, x, p) -> (r[1] = x[1] + c_s * x[1]^3 - b_s; r[2] = x[2]; nothing), 2),
+                [1]; outer = [2], inner_regularization = 1.0,
+                linsolve = SVDFactorization(Float32))
+            st_s3 = init_state(
+                Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
+                vp_s3, zeros(2), nothing)
+            GS._eliminate_vp_r3!(st_s3.ws, vp_s3, zeros(1), nothing)
+            @test st_s3.ws.inner_failures == 1
+        end
+
         # An affine, consistent residual r = (A y - A y₀, z) with A = 2^k Â, Â well conditioned,
         # and λ = 2^(2k - 30), far below σ_min(A)²: y* is y₀ up to a relative λ / σ_min(A)² < √ε,
         # r(y*) is small, Φᴴ r and λ y* cancel, and the check passes at every scale. A cubic term
