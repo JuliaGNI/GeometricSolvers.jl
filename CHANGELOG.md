@@ -49,8 +49,9 @@ so that a compat-only bump can be told apart from an interface change.
   with `λ = 2¹⁰⁰` accepted `y* = 1`. The floor `max(1, …)` also let a cubic residual that
   missed at scale 1 pass at the scale `2⁻⁴⁰`, and in `Float32` at `2⁴⁰`. The bound is now
   `√ε (‖Φ‖_F ‖r‖ + (‖Φ‖_F² + λ) ‖y*‖)`, with `Φ = Φ(y*)`, `r = r(y*, z)` and `ε` of the coarser
-  of the working and the factor precision, formed in units of a power of two so that nothing
-  overflows. For an affine `r`, the backward stability of the SVD bounds the computed gradient by
+  of the working and the factor precision, formed in units of a power of two and each product from
+  the significands and exponents of its factors, so that a term overflows only where its exact
+  value does. For an affine `r`, the backward stability of the SVD bounds the computed gradient by
   `O(ε)` times this bracket, and `√ε` leaves room for the dimension constants. The bound scales
   with `r`, `y` and `λ` as the gradient does. An absolute term proportional to `nextfloat(0)` of
   the working type covers the rounding of subnormal values, and a gradient that is not finite
