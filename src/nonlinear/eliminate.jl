@@ -918,16 +918,26 @@ end
 # rounding of `r / 2^e_g` adds at most `k η ‖Φ‖`, that of `y*` at most `k η (‖Φ‖² + λ) / 2^e_g`,
 # and the products and the sum add `k η` more. That term matters only where the gradient terms
 # are near the subnormal range. A factor of a coarser type scales `Φ` before it factors it, so
-# its own subnormal range adds nothing. Each product of norms is formed by `_prod_exp2`, so that a
+# its own subnormal range adds nothing. Each norm enters as the two factors of `_norm_factors`,
+# finite wherever the entries are, and each product of them is formed by `_prod_exp2`, so that a
 # term is `Inf` only where it exceeds `floatmax`, and a finite gradient then passes, and is
 # subnormal only where it is below `floatmin`.
 @inline function _ridge_affinity_bound(
-        ::Type{R}, nΦ::R, nr_g::R, ny::R, λ::R, e_g::Int, k::Int, fac) where {R <: Real}
+        ::Type{R}, nΦ::NTuple{2, R}, nr_g::NTuple{2, R}, ny::NTuple{2, R}, λ::R, e_g::Int,
+        k::Int, fac) where {R <: Real}
     s = _inner_sqrt_eps(R, fac)
     kη = k * nextfloat(zero(R))
-    return _prod_exp2(0, s, nΦ, nr_g) + _prod_exp2(-e_g, s, nΦ, nΦ, ny) +
-           _prod_exp2(-e_g, s, λ, ny) + kη * (one(R) + ldexp2(λ, -e_g)) +
-           _prod_exp2(0, kη, nΦ, one(R) + ldexp2(nΦ, -e_g))
+    return _prod_exp2(0, s, nΦ..., nr_g...) + _prod_exp2(-e_g, s, nΦ..., nΦ..., ny...) +
+           _prod_exp2(-e_g, s, λ, ny...) + kη * (one(R) + ldexp2(λ, -e_g)) +
+           _prod_exp2(0, kη, nΦ...) + _prod_exp2(-e_g, kη, nΦ..., nΦ...)
+end
+
+# The norm `n = rnorm(a)` as two factors whose product bounds it: `(n, 1)` where `n` is finite,
+# and otherwise, where the norm of finite entries overflows, `(rmaxnorm(a), √length(a))`, at
+# most `√length(a)` times the norm.
+@inline function _norm_factors(n::R, a) where {R <: Real}
+    isfinite(n) && return (n, one(R))
+    return (R(rmaxnorm(a)), sqrt(R(length(a))))
 end
 
 # `x₁ ⋯ xₙ 2^e` from the significands and the exponents of the `xᵢ` apart: for finite nonzero
@@ -1146,9 +1156,11 @@ end
     grad_y = use_reg ? (adjoint(Φ_star) * r_g + ldexp2(T(λ), -e_g) * y_star) :
              (adjoint(Φ_star) * r_g)
     inner_miss = if use_reg
-        bound = _ridge_affinity_bound(
-            R, nΦ, R(rnorm(r_g)), R(rnorm(y_star)), λ, e_g, length(r_g) + Ny, fac_phi)
-        # an `r(y*)` that overflows makes the bound infinite too, so the gradient must be finite
+        bound = _ridge_affinity_bound(R, _norm_factors(nΦ, Φ_star),
+            _norm_factors(R(rnorm(r_g)), r_g), _norm_factors(R(rnorm(y_star)), y_star), λ, e_g,
+            length(r_g) + Ny, fac_phi)
+        # an entry of `r(y*)` that overflows makes the bound infinite too, so the gradient must
+        # be finite
         ng = R(rnorm(grad_y))
         !(isfinite(ng) && ng <= bound)
     else
@@ -2355,10 +2367,12 @@ function _eliminate_vp_r3!(
         ws.w_vec .+= ldexp2(T(λ), -e_g) .* ws.y_warm
     end
     inner_miss = if use_reg
-        bound = _ridge_affinity_bound(
-            R, nΦ, R(rnorm(ws.col_m)), R(rnorm(ws.y_warm)), λ, e_g, length(ws.col_m) + ny,
+        bound = _ridge_affinity_bound(R, _norm_factors(nΦ, ws.Φ_mat),
+            _norm_factors(R(rnorm(ws.col_m)), ws.col_m),
+            _norm_factors(R(rnorm(ws.y_warm)), ws.y_warm), λ, e_g, length(ws.col_m) + ny,
             fac_phi)
-        # an `r(y*)` that overflows makes the bound infinite too, so the gradient must be finite
+        # an entry of `r(y*)` that overflows makes the bound infinite too, so the gradient must
+        # be finite
         ng = R(rnorm(ws.w_vec))
         !(isfinite(ng) && ng <= bound)
     else

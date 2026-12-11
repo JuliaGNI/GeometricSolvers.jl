@@ -3570,6 +3570,68 @@ end
             @test st_c3.ws.inner_failures == miss
         end
 
+        # A norm of finite entries that overflows. The affine r = (M y, M y, z) with λ = 1 and
+        # M = f 2^emax gives y* = 0, r(y*) = 0 and a zero gradient, while ‖Φ‖ = √2 M overflows
+        # for f = 1.5; f = 1 is the control. The norm enters as √3 M, finite, its product with
+        # ‖r(y*)‖ = 0 is zero, and the check passes.
+        @testset "an affine residual whose ‖Φ‖ overflows, f = $f, $T" for T in REAL_ELTYPES,
+            f in (1.0, 1.5)
+
+            M_o = T(f) * ldexp(one(T), exponent(floatmax(T)))
+            prob_o = LeastSquaresProblem((x, p) -> SVector(M_o * x[1], M_o * x[1], x[2]), 3)
+            vp_o = VariableProjection(prob_o, (1,); outer = (2,), inner_regularization = one(T))
+            y_o, _, _, f_o, _ = GS._eliminate_vp_r1(vp_o, zero(SVector{1, T}),
+                SVector(zero(T)), nothing, one(T), SVector(1), SVector(2))
+            @test iszero(y_o[1])
+            @test !f_o
+            vp_o3 = VariableProjection(
+                LeastSquaresProblem(
+                    (r, x, p) -> (
+                        r[1] = M_o * x[1]; r[2] = M_o * x[1]; r[3] = x[2]; nothing),
+                    3),
+                [1]; outer = [2], inner_regularization = one(T))
+            st_o3 = init_state(
+                Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
+                vp_o3, zeros(T, 2), nothing)
+            GS._eliminate_vp_r3!(st_o3.ws, vp_o3, zeros(T, 1), nothing)
+            @test iszero(st_o3.ws.y_warm[1])
+            @test st_o3.ws.inner_failures == 0
+        end
+
+        # A residual of finite entries whose norm overflows, ‖Φ‖ small and 2^e_g = 1, with
+        # C = 0.75 floatmax and s = 2^-10. The residual r = (g(y), g(y), z) with
+        # g(y) = s y - 1 + C clamp(y / 128 - 2, 0, 1) and λ = 2^-19 gives y* = 2^9 on the
+        # plateau of the clamp: r(y*) ≈ (C, C), Φ(y*) = (s, s), and the gradient 2 s C is 1 / √ε
+        # times the bound √ε ‖Φ‖ ‖r‖, so the check misses. The norm enters as √3 C, finite. The
+        # affine g(y) = s y - C with λ = 2^-8 gives y* ≈ C / 2 and r(y*) ≈ (-C, -C), whose
+        # gradient terms cancel, and passes.
+        @testset "an overflowing ‖r(y*)‖, plateau = $plateau, $T" for T in REAL_ELTYPES,
+            (plateau, miss) in ((true, true), (false, false))
+
+            s_r = ldexp(one(T), -10)
+            C_r = T(0.75) * floatmax(T)
+            λ_r = plateau ? ldexp(one(T), -19) : ldexp(one(T), -8)
+            g_r = plateau ? (y -> s_r * y - 1 + C_r * clamp(y / 128 - 2, 0, 1)) :
+                  (y -> s_r * y - C_r)
+            prob_r = LeastSquaresProblem((x, p) -> SVector(g_r(x[1]), g_r(x[1]), x[2]), 3)
+            vp_r = VariableProjection(prob_r, (1,); outer = (2,), inner_regularization = λ_r)
+            y_r, r_r, _, f_r, _ = GS._eliminate_vp_r1(vp_r, zero(SVector{1, T}),
+                SVector(zero(T)), nothing, one(T), SVector(1), SVector(2))
+            @test all(isfinite, r_r) && !isfinite(rnorm(r_r))
+            plateau && @test isapprox(y_r[1], T(512); rtol = sqrt(eps(T)))
+            @test f_r == miss
+            vp_r3 = VariableProjection(
+                LeastSquaresProblem(
+                    (r, x, p) -> (r[1] = g_r(x[1]); r[2] = g_r(x[1]); r[3] = x[2]; nothing), 3),
+                [1]; outer = [2], inner_regularization = λ_r)
+            st_r3 = init_state(
+                Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
+                vp_r3, zeros(T, 2), nothing)
+            GS._eliminate_vp_r3!(st_r3.ws, vp_r3, zeros(T, 1), nothing)
+            @test all(isfinite, st_r3.ws.Fz_buf) && !isfinite(rnorm(st_r3.ws.Fz_buf))
+            @test st_r3.ws.inner_failures == miss
+        end
+
         # Both gradient terms of the affinity check overflow Float32 alone: r = (2^63 y - 2^100, z)
         # with λ = 2^126 gives y* = 2^163 / (2^126 + 2^126) = 2^36, where Φᴴ r = -2^162 and
         # λ y* = 2^162 cancel; the check forms them in units of 2^126 and passes.
