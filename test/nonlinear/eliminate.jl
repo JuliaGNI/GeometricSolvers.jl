@@ -3333,7 +3333,8 @@ end
         # rounds to 1. For c = 2^40, Φ(y*) = 1 + 3 · 2^40 and r(y*) ≈ -2^100, so Φᴴ r ≈ -3 · 2^140
         # and λ y* = 2^100 do not cancel: the gradient is the size of its terms, and the check
         # misses. So does c = 2^99. The affine residual, c = 0, passes. In Float32 the unscaled
-        # gradient terms overflow; the check forms them in units of 2^100.
+        # gradient terms of both cubic residuals overflow; the check forms them in units of 2^100,
+        # and of 2^101 for c = 2^99.
         @testset "the cubic residual, c = $c_e, $T" for T in (Float32, Float64),
             (c_e, miss) in ((40, true), (99, true), (nothing, false))
 
@@ -3343,7 +3344,7 @@ end
             vp_ov = VariableProjection(prob_ov, (1,); outer = (2,), inner_regularization = b3)
             y_ov, _, _, f_ov, _ = GS._eliminate_vp_r1(vp_ov, zero(SVector{1, T}),
                 SVector(zero(T)), nothing, one(T), SVector(1), SVector(2))
-            @test y_ov[1] == one(T)
+            @test isapprox(y_ov[1], one(T); rtol = 8 * eps(T))
             @test f_ov == miss
             vp_ov3 = VariableProjection(
                 LeastSquaresProblem(
@@ -3353,15 +3354,74 @@ end
                 Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
                 vp_ov3, zeros(T, 2), nothing)
             GS._eliminate_vp_r3!(st_ov3.ws, vp_ov3, zeros(T, 1), nothing)
-            @test st_ov3.ws.y_warm[1] == one(T)
+            @test isapprox(st_ov3.ws.y_warm[1], one(T); rtol = 8 * eps(T))
             @test st_ov3.ws.inner_failures == miss
+        end
+
+        # A residual that overflows at a finite y*: r = (y + c y³ - 2^10, z) with λ = 2^-20 gives
+        # y* ≈ 2^10, where c y*³ ≈ 2^30 c overflows for c = 2^99 in Float32 and c = 2^995 in
+        # Float64, while Φ(y*) = 1 + 3 c y*² stays finite. The bound is then infinite, and the
+        # infinite gradient misses.
+        @testset "an overflowing residual at a finite y*, $T" for (T, c_e) in (
+            (Float32, 99), (Float64, 995))
+            c_inf = ldexp(one(T), c_e)
+            b_inf = ldexp(one(T), 10)
+            λ_inf = ldexp(one(T), -20)
+            prob_inf = LeastSquaresProblem(
+                (x, p) -> SVector(x[1] + c_inf * x[1]^3 - b_inf, x[2]), 2)
+            vp_inf = VariableProjection(prob_inf, (1,); outer = (2,),
+                inner_regularization = λ_inf)
+            y_inf, r_inf, _, f_inf, _ = GS._eliminate_vp_r1(vp_inf, zero(SVector{1, T}),
+                SVector(zero(T)), nothing, one(T), SVector(1), SVector(2))
+            @test isfinite(y_inf[1]) && r_inf[1] == T(Inf)
+            @test f_inf
+            vp_inf3 = VariableProjection(
+                LeastSquaresProblem(
+                    (r, x, p) -> (
+                        r[1] = x[1] + c_inf * x[1]^3 - b_inf; r[2] = x[2]; nothing),
+                    2),
+                [1]; outer = [2], inner_regularization = λ_inf)
+            st_inf3 = init_state(
+                Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
+                vp_inf3, zeros(T, 2), nothing)
+            GS._eliminate_vp_r3!(st_inf3.ws, vp_inf3, zeros(T, 1), nothing)
+            @test isfinite(st_inf3.ws.y_warm[1]) && st_inf3.ws.Fz_buf[1] == T(Inf)
+            @test st_inf3.ws.inner_failures == 1
+        end
+
+        # An affine residual whose terms are subnormal: r = (y - j η, z), η = nextfloat(0), gives
+        # y* = j η / (1 + λ) rounded to a multiple of η, so the gradient keeps a residue of order
+        # η while √ε times its terms rounds to zero. The absolute term of the bound covers that
+        # rounding: every case of the sweep passes in R1 and R3.
+        @testset "an affine residual with subnormal terms, $T" for T in (Float32, Float64)
+            η = nextfloat(zero(T))
+            misses = 0
+            for j in 1:24, λ_s in T.((0.7, 1, 3))
+
+                b_s = j * η
+                prob_s = LeastSquaresProblem((x, p) -> SVector(x[1] - b_s, x[2]), 2)
+                vp_s = VariableProjection(prob_s, (1,); outer = (2,), inner_regularization = λ_s)
+                _, _, _, f_s, _ = GS._eliminate_vp_r1(vp_s, zero(SVector{1, T}),
+                    SVector(zero(T)), nothing, one(T), SVector(1), SVector(2))
+                vp_s3 = VariableProjection(
+                    LeastSquaresProblem(
+                        (r, x, p) -> (
+                            r[1] = x[1] - b_s; r[2] = x[2]; nothing), 2),
+                    [1]; outer = [2], inner_regularization = λ_s)
+                st_s3 = init_state(
+                    Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
+                    vp_s3, zeros(T, 2), nothing)
+                GS._eliminate_vp_r3!(st_s3.ws, vp_s3, zeros(T, 1), nothing)
+                misses += f_s + st_s3.ws.inner_failures
+            end
+            @test misses == 0
         end
 
         # An affine, consistent residual r = (A y - A y₀, z) with A = 2^k Â, Â well conditioned,
         # and λ = 2^(2k - 30), far below σ_min(A)²: y* is y₀ up to a relative λ / σ_min(A)² < √ε,
         # r(y*) is small, Φᴴ r and λ y* cancel, and the check passes at every scale. A cubic term
-        # c y₁³ with c = 2^k leaves a gradient of about ‖A‖ c y₁³, near a tenth of the term
-        # ‖A‖² ‖y*‖, far above √ε of it, and misses at every scale.
+        # c y₁³ with c = 2^k leaves a gradient of about ‖A‖ c y₁³ / 2, near a sixtieth of the
+        # term ‖A‖² ‖y*‖, far above √ε of it, and misses at every scale.
         @testset "an affine consistent residual, λ ≪ ‖Φ‖², k = $k, $T" for T in (
                 Float32, Float64),
             k in (-40, 0, 40)

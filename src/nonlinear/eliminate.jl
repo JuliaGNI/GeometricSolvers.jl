@@ -140,7 +140,8 @@ instead of counting as an inner failure, with the singular values above the defa
 singular value in the filter of a dense host factor, and the linear solve checks
 ``\\|\\Phi^H r + \\lambda y^*\\|_2 \\le \\sqrt{\\varepsilon}\\,(\\|\\Phi\\|_F \\|r\\|_2 + (\\|\\Phi\\|_F^2 + \\lambda)\\|y^*\\|_2)``
 with ``\\Phi = \\Phi(y^*)`` and ``r = r(y^*, z)``: the gradient of the ridge objective is small
-against its own terms, as rounding leaves it for an affine `r`. With
+against its own terms, as rounding leaves it for an affine `r`, up to an absolute term of the
+order of the smallest subnormal for the rounding of subnormal values. With
 `inner_regularization = nothing` or `0`,
 any inner solver failure or rank-deficient ``\\Phi`` increments `status.step_failures`, and the
 linear solve of `linear_inner = true` checks
@@ -912,11 +913,16 @@ end
 # gradient is then `O(ε)` times the bracket, and the factor `√ε` leaves room for the dimension
 # constants. For a non-affine `r`, `Φ(y*)` and `r(y*)` differ from the linear model that gave
 # `y*`, and the terms cancel only to that difference. The bound scales with `r`, `y` and `λ` as
-# the gradient does, so no absolute floor enters it.
+# the gradient does. Where a value is subnormal, its rounding errs by up to `η = nextfloat(0)`
+# absolutely, not by `ε` relatively: with `k = m + n` entries of `r(y*)` and `y*`, those errors
+# add at most `k η (‖Φ‖ + ‖Φ‖² + λ) / 2^e_g` to the gradient, and the products and the sum add
+# `k η` more. That term matters only where the gradient terms are near the subnormal range.
 @inline function _ridge_affinity_bound(
-        ::Type{R}, nΦ::R, nr_g::R, ny::R, λ::R, e_g::Int, fac) where {R <: Real}
-    return _inner_sqrt_eps(R, fac) *
-           (nΦ * nr_g + (nΦ * ldexp2(nΦ, -e_g) + ldexp2(λ, -e_g)) * ny)
+        ::Type{R}, nΦ::R, nr_g::R, ny::R, λ::R, e_g::Int, k::Int, fac) where {R <: Real}
+    η = max(nextfloat(zero(R)), R(nextfloat(zero(_factor_real_type(fac, R)))))
+    Φ_g = ldexp2(nΦ, -e_g)
+    return _inner_sqrt_eps(R, fac) * (nΦ * nr_g + (nΦ * Φ_g + ldexp2(λ, -e_g)) * ny) +
+           k * η * (one(R) + Φ_g + nΦ * Φ_g + ldexp2(λ, -e_g))
 end
 
 @inline function _eliminate_r1(
@@ -1128,8 +1134,10 @@ end
              (adjoint(Φ_star) * r_g)
     inner_miss = if use_reg
         bound = _ridge_affinity_bound(
-            R, nΦ, R(rnorm(r_g)), R(rnorm(y_star)), λ, e_g, fac_phi)
-        !(R(rnorm(grad_y)) <= bound)
+            R, nΦ, R(rnorm(r_g)), R(rnorm(y_star)), λ, e_g, length(r_g) + Ny, fac_phi)
+        # an `r(y*)` that overflows makes the bound infinite too, so the gradient must be finite
+        ng = R(rnorm(grad_y))
+        !(isfinite(ng) && ng <= bound)
     else
         !(R(rnorm(grad_y)) / ldexp2(scale_g, -e_g) <= _linear_inner_floor(R, R(rnorm(r0))))
     end
@@ -2335,8 +2343,11 @@ function _eliminate_vp_r3!(
     end
     inner_miss = if use_reg
         bound = _ridge_affinity_bound(
-            R, nΦ, R(rnorm(ws.col_m)), R(rnorm(ws.y_warm)), λ, e_g, fac_phi)
-        !(R(rnorm(ws.w_vec)) <= bound)
+            R, nΦ, R(rnorm(ws.col_m)), R(rnorm(ws.y_warm)), λ, e_g, length(ws.col_m) + ny,
+            fac_phi)
+        # an `r(y*)` that overflows makes the bound infinite too, so the gradient must be finite
+        ng = R(rnorm(ws.w_vec))
+        !(isfinite(ng) && ng <= bound)
     else
         !(R(rnorm(ws.w_vec)) / ldexp2(scale_g, -e_g) <= floor_r0)
     end

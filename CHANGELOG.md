@@ -46,14 +46,15 @@ so that a compat-only bump can be told apart from an interface change.
   is followed by a check that the inner problem was affine in `y`. The check divided the gradient
   `‖Φᴴ r + λ y*‖` by `max(1, ‖Φ‖ + λ)` and compared it with `√ε max(1, ‖r(0, z)‖)`, which for a
   large `λ` and a large residual was far too loose: in `Float64`, `r = (y + 2⁴⁰ y³ − 2¹⁰⁰, z)`
-  with `λ = 2¹⁰⁰` accepted `y* = 1`. The floor `max(1, …)` also let a cubic residual pass at
-  the scales `2⁻⁴⁰` and `2⁴⁰` that missed at scale 1. The bound is now
+  with `λ = 2¹⁰⁰` accepted `y* = 1`. The floor `max(1, …)` also let a cubic residual that
+  missed at scale 1 pass at the scale `2⁻⁴⁰`, and in `Float32` at `2⁴⁰`. The bound is now
   `√ε (‖Φ‖_F ‖r‖ + (‖Φ‖_F² + λ) ‖y*‖)`, with `Φ = Φ(y*)`, `r = r(y*, z)` and `ε` of the coarser
   of the working and the factor precision, formed in units of a power of two so that nothing
   overflows. For an affine `r`, the backward stability of the SVD bounds the computed gradient by
   `O(ε)` times this bracket, and `√ε` leaves room for the dimension constants. The bound scales
-  with `r`, `y` and `λ` as the gradient does. The unregularised path (`inner_regularization`
-  `nothing` or zero) is unchanged.
+  with `r`, `y` and `λ` as the gradient does. An absolute term proportional to `nextfloat(0)`
+  covers the rounding of subnormal values, and a gradient that is not finite misses. The unregularised
+  path (`inner_regularization` `nothing` or zero) is unchanged.
   - **Who is affected:** a caller with `inner_regularization > 0` whose inner residual is not
     affine in `y`. Such a solve can now report the inner miss in `status.step_failures` where the
     old bound accepted it. Affine residuals still pass, with `λ` far above `‖Φ‖` and a large
