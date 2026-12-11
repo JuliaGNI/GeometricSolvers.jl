@@ -911,7 +911,7 @@ end
 # backward stable: it gives `y*` for a `Φ + δΦ`, `‖δΦ‖ = O(ε ‖Φ‖)`, and a filter with relative
 # error `O(ε)`, so `Φᴴ r + λ y* = -δΦᴴ r - Φᴴ δΦ y* + O(ε (‖Φ‖² + λ) ‖y*‖)`. Forming `r(y*)`,
 # with `‖r(0)‖ ≤ ‖r‖ + ‖Φ‖ ‖y*‖`, and the sum add `O(ε)` times the same terms. The computed
-# gradient is then `O(ε)` times the bracket where no product in `Φᴴ r` overflows, and `√ε`
+# gradient is then `O(ε)` times the bracket if no product of `Φᴴ (r / 2^e_g)` overflows; `√ε`
 # covers the dimension constants. For a non-affine `r`, `Φ(y*)` and `r(y*)` differ from the
 # linear model that gave `y*`, and the terms cancel only to that difference. The bound scales
 # with `r`, `y` and `λ` as the gradient does. Where a value is subnormal in the working type,
