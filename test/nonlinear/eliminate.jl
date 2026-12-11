@@ -3329,33 +3329,72 @@ end
         @test isapprox(Vector(y_par), Float32[1, δ_j] ./ (1 + 2δ_j^2); rtol = 8 *
                                                                               eps(Float32))
 
-        # The affinity check compares in scaled units: with λ = 2^100 in Float32, the product of
-        # floor and scale overflows, and so do the unscaled gradient terms of the cubic residual.
-        # The cubic residual with c = 2^99 gives y* ≈ 1, r ≈ -2^99 and Φ ≈ 1.5 · 2^100, a
-        # gradient of 1.2 · 2^98 in units of the scale against a floor of 2^88, and misses; the
-        # affine residual passes.
-        for (cubic, miss) in ((1.0f0, true), (0.0f0, false))
-            c3 = cubic * ldexp(1.0f0, 99)
-            prob_ov = LeastSquaresProblem(
-                (x, p) -> SVector(x[1] + c3 * x[1]^3 - ldexp(1.0f0, 100), x[2]), 2)
-            vp_ov = VariableProjection(prob_ov, (1,); outer = (2,),
-                inner_regularization = ldexp(1.0f0, 100))
-            _, _, _, f_ov, _ = GS._eliminate_vp_r1(vp_ov, zero(SVector{1, Float32}),
-                SVector(0.0f0), nothing, 1.0f0, SVector(1), SVector(2))
+        # The affinity check of r = (y + c y³ - 2^100, z) with λ = 2^100: y* = 2^100 / (1 + 2^100)
+        # rounds to 1. For c = 2^40, Φ(y*) = 1 + 3 · 2^40 and r(y*) ≈ -2^100, so Φᴴ r ≈ -3 · 2^140
+        # and λ y* = 2^100 do not cancel: the gradient is the size of its terms, and the check
+        # misses. So does c = 2^99. The affine residual, c = 0, passes. In Float32 the unscaled
+        # gradient terms overflow; the check forms them in units of 2^100.
+        @testset "the cubic residual, c = $c_e, $T" for T in (Float32, Float64),
+            (c_e, miss) in ((40, true), (99, true), (nothing, false))
+
+            c3 = c_e === nothing ? zero(T) : ldexp(one(T), c_e)
+            b3 = ldexp(one(T), 100)
+            prob_ov = LeastSquaresProblem((x, p) -> SVector(x[1] + c3 * x[1]^3 - b3, x[2]), 2)
+            vp_ov = VariableProjection(prob_ov, (1,); outer = (2,), inner_regularization = b3)
+            y_ov, _, _, f_ov, _ = GS._eliminate_vp_r1(vp_ov, zero(SVector{1, T}),
+                SVector(zero(T)), nothing, one(T), SVector(1), SVector(2))
+            @test y_ov[1] == one(T)
             @test f_ov == miss
             vp_ov3 = VariableProjection(
                 LeastSquaresProblem(
-                    (r, x, p) -> (
-                        r[1] = x[1] + c3 * x[1]^3 - ldexp(1.0f0, 100); r[2] = x[2];
-                        nothing), 2),
-                [1];
-                outer = [2],
-                inner_regularization = ldexp(1.0f0, 100))
+                    (r, x, p) -> (r[1] = x[1] + c3 * x[1]^3 - b3; r[2] = x[2]; nothing), 2),
+                [1]; outer = [2], inner_regularization = b3)
             st_ov3 = init_state(
                 Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
-                vp_ov3, zeros(Float32, 2), nothing)
-            GS._eliminate_vp_r3!(st_ov3.ws, vp_ov3, zeros(Float32, 1), nothing)
+                vp_ov3, zeros(T, 2), nothing)
+            GS._eliminate_vp_r3!(st_ov3.ws, vp_ov3, zeros(T, 1), nothing)
+            @test st_ov3.ws.y_warm[1] == one(T)
             @test st_ov3.ws.inner_failures == miss
+        end
+
+        # An affine, consistent residual r = (A y - A y₀, z) with A = 2^k Â, Â well conditioned,
+        # and λ = 2^(2k - 30), far below σ_min(A)²: y* is y₀ up to a relative λ / σ_min(A)² < √ε,
+        # r(y*) is small, Φᴴ r and λ y* cancel, and the check passes at every scale. A cubic term
+        # c y₁³ with c = 2^k leaves a gradient of about ‖A‖ c y₁³, near a tenth of the term
+        # ‖A‖² ‖y*‖, far above √ε of it, and misses at every scale.
+        @testset "an affine consistent residual, λ ≪ ‖Φ‖², k = $k, $T" for T in (
+                Float32, Float64),
+            k in (-40, 0, 40)
+
+            A = ldexp(one(T), k) * SMatrix{3, 2, T}(3, 1, -2, 1, 0.5, 7)
+            y₀ = SVector{2, T}(0.7, -1.3)
+            rhs = A * y₀
+            λ_c = ldexp(one(T), 2k - 30)
+            for (c_on, miss) in ((false, false), (true, true))
+                c = c_on ? ldexp(one(T), k) : zero(T)
+                prob_c = LeastSquaresProblem(
+                    (x, p) -> vcat(
+                        A * SVector(x[1], x[2]) - rhs + SVector(c * x[1]^3, 0, 0),
+                        SVector(x[3])), 4)
+                vp_c = VariableProjection(prob_c, (1, 2); outer = (3,), inner_regularization = λ_c)
+                y_c, _, _, f_c, _ = GS._eliminate_vp_r1(vp_c, zero(SVector{2, T}),
+                    SVector(zero(T)), nothing, one(T), SVector(1, 2), SVector(3))
+                @test f_c == miss
+                c_on || @test isapprox(Vector(y_c), Vector(y₀); rtol = sqrt(eps(T)))
+                A_h = Matrix(A)
+                rhs_h = Vector(rhs)
+                vp_c3 = VariableProjection(
+                    LeastSquaresProblem(
+                        (r, x, p) -> (r[1:3] .= A_h * x[1:2] .- rhs_h;
+                            r[1] += c * x[1]^3; r[4] = x[3]; nothing), 4),
+                    [1, 2]; outer = [3], inner_regularization = λ_c)
+                st_c3 = init_state(
+                    Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
+                    vp_c3, zeros(T, 3), nothing)
+                GS._eliminate_vp_r3!(st_c3.ws, vp_c3, zeros(T, 1), nothing)
+                @test st_c3.ws.inner_failures == miss
+                c_on || @test isapprox(st_c3.ws.y_warm, Vector(y₀); rtol = sqrt(eps(T)))
+            end
         end
 
         # Both gradient terms of the affinity check overflow Float32 alone: r = (2^63 y - 2^100, z)

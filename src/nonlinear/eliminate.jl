@@ -137,8 +137,11 @@ When `inner_regularization` is a positive real number, `linear_inner = true` and
 `linsolve isa SVDFactorization` are required; rank-deficient ``\\Phi`` is regularised smoothly
 instead of counting as an inner failure, with the singular values above the default cutoff of
 `SVDFactorization` (whatever its `rtol`) in the filter of a static or device factor and every
-singular value in the filter of a dense host factor, and inner affinity checks
-``\\|\\Phi(y^*)^H r(y^*, z) + \\lambda y^*\\|_2``. With `inner_regularization = nothing` or `0`,
+singular value in the filter of a dense host factor, and the linear solve checks
+``\\|\\Phi^H r + \\lambda y^*\\|_2 \\le \\sqrt{\\varepsilon}\\,(\\|\\Phi\\|_F \\|r\\|_2 + (\\|\\Phi\\|_F^2 + \\lambda)\\|y^*\\|_2)``
+with ``\\Phi = \\Phi(y^*)`` and ``r = r(y^*, z)``: the gradient of the ridge objective is small
+against its own terms, as rounding leaves it for an affine `r`. With
+`inner_regularization = nothing` or `0`,
 any inner solver failure or rank-deficient ``\\Phi`` increments `status.step_failures`, and the
 linear solve of `linear_inner = true` checks
 ``\\|\\Phi(y^*)^H r(y^*, z)\\|_2 \\le \\sqrt{\\varepsilon}\\max(1, \\|r(0, z)\\|_2)\\max(1, \\|\\Phi(y^*)\\|_F)``.
@@ -876,9 +879,9 @@ end
 
 # `linear_inner = true` takes one linear solve from `y = 0`, which solves the inner block only when
 # it is affine in `y`. The inner residual at `y*` (for variable projection, the inner gradient
-# `Φ(y*)ᴴ r(y*)`, or `Φ(y*)ᴴ r(y*) + λ y*` with Tikhonov regularisation) is measured against this
-# floor, set by the inner residual at `y = 0` and the coarser of the working and factor precisions;
-# above it the elimination counts as an inner failure, and the solve goes on.
+# `Φ(y*)ᴴ r(y*)`) is measured against this floor, set by the inner residual at `y = 0`; above it
+# the elimination counts as an inner failure, and the solve goes on. With Tikhonov regularisation
+# the gradient `Φ(y*)ᴴ r(y*) + λ y*` is measured against `_ridge_affinity_bound` instead.
 @inline _factor_real_type(
     ::StaticRectSVD{M, Ny, TF, L, LN, RF}, ::Type{R}) where {M, Ny, TF, L, LN, RF, R} = RF
 @inline _factor_real_type(::StaticSVD{Ny, TF, RF, L}, ::Type{R}) where {
@@ -887,9 +890,33 @@ end
 @inline _factor_real_type(fac::DeviceSVD, ::Type{R}) where {R} = eltype(fac.S)
 @inline _factor_real_type(_, ::Type{R}) where {R} = R
 
-@inline function _linear_inner_floor(::Type{R}, fnorm0::R, fac = nothing) where {R <: Real}
+# √ε of the coarser of the working and factor precisions
+@inline function _inner_sqrt_eps(::Type{R}, fac = nothing) where {R <: Real}
     RF = _factor_real_type(fac, R)
-    return sqrt(max(eps(R), R(eps(RF)))) * max(one(R), fnorm0)
+    return sqrt(max(eps(R), R(eps(RF))))
+end
+
+@inline function _linear_inner_floor(::Type{R}, fnorm0::R) where {R <: Real}
+    return _inner_sqrt_eps(R) * max(one(R), fnorm0)
+end
+
+# The bound of the Tikhonov affinity check, in units of `2^e_g`:
+#
+#     ‖Φᴴ r + λ y*‖ ≤ √ε (‖Φ‖ ‖r‖ + (‖Φ‖² + λ) ‖y*‖),
+#
+# with `Φ = Φ(y*)`, `r = r(y*)`, `nr_g = ‖r‖ / 2^e_g`, Frobenius `nΦ` and `2^e_g ≥ (‖Φ‖ + λ) / 2`.
+# For an affine `r = r(0) + Φ y` the gradient vanishes at the exact ridge solution. The SVD is
+# backward stable: it gives `y*` for a `Φ + δΦ`, `‖δΦ‖ = O(ε ‖Φ‖)`, and a filter with relative
+# error `O(ε)`, so `Φᴴ r + λ y* = -δΦᴴ r - Φᴴ δΦ y* + O(ε (‖Φ‖² + λ) ‖y*‖)`. Forming `r(y*)`,
+# with `‖r(0)‖ ≤ ‖r‖ + ‖Φ‖ ‖y*‖`, and the sum add `O(ε)` times the same terms. The computed
+# gradient is then `O(ε)` times the bracket, and the factor `√ε` leaves room for the dimension
+# constants. For a non-affine `r`, `Φ(y*)` and `r(y*)` differ from the linear model that gave
+# `y*`, and the terms cancel only to that difference. The bound scales with `r`, `y` and `λ` as
+# the gradient does, so no absolute floor enters it.
+@inline function _ridge_affinity_bound(
+        ::Type{R}, nΦ::R, nr_g::R, ny::R, λ::R, e_g::Int, fac) where {R <: Real}
+    return _inner_sqrt_eps(R, fac) *
+           (nΦ * nr_g + (nΦ * ldexp2(nΦ, -e_g) + ldexp2(λ, -e_g)) * ny)
 end
 
 @inline function _eliminate_r1(
@@ -1091,16 +1118,21 @@ end
     x_star = _scatter_yz_r1(y_star, z, Y, Z, Val(N))
     r_star = prob_in.F(x_star, p)
     Φ_star = _inner_jac_r1(backend, prob_in, x_star, p)[:, Y]
-    scale_g = use_reg ? max(one(R), R(rnorm(Φ_star)) + λ) : max(one(R), R(rnorm(Φ_star)))
+    nΦ = R(rnorm(Φ_star))
+    scale_g = use_reg ? max(one(R), nΦ + λ) : max(one(R), nΦ)
     # both terms of the gradient are formed divided by `2^e_g ≤ scale_g`, so that neither
     # overflows where the gradient in units of `scale_g` is finite
     e_g = isfinite(scale_g) ? exponent(scale_g) : 0
     r_g = map(a -> ldexp2(a, -e_g), r_star)
     grad_y = use_reg ? (adjoint(Φ_star) * r_g + ldexp2(T(λ), -e_g) * y_star) :
              (adjoint(Φ_star) * r_g)
-    floor_r0 = use_reg ? _linear_inner_floor(R, R(rnorm(r0)), fac_phi) :
-               _linear_inner_floor(R, R(rnorm(r0)))
-    inner_miss = !(R(rnorm(grad_y)) / ldexp2(scale_g, -e_g) <= floor_r0)
+    inner_miss = if use_reg
+        bound = _ridge_affinity_bound(
+            R, nΦ, R(rnorm(r_g)), R(rnorm(y_star)), λ, e_g, fac_phi)
+        !(R(rnorm(grad_y)) <= bound)
+    else
+        !(R(rnorm(grad_y)) / ldexp2(scale_g, -e_g) <= _linear_inner_floor(R, R(rnorm(r0))))
+    end
     rank_fail = use_reg ? false : _is_rank_deficient(fac_phi, Ny)
     failed = (returncode(fac_phi) != SUCCESS) || rank_fail ||
              !all(isfinite, y_star) || inner_miss
@@ -2277,8 +2309,8 @@ function _eliminate_vp_r3!(
     else
         factorize!!(ws.fac_phi, ls_y, ws.Φ_mat)
     end
-    floor_r0 = use_reg ? _linear_inner_floor(R, R(rnorm(ws.r_buf)), fac_phi) :
-               _linear_inner_floor(R, R(rnorm(ws.r_buf)))
+    # read only without regularisation, before the solve
+    floor_r0 = use_reg ? zero(R) : _linear_inner_floor(R, R(rnorm(ws.r_buf)))
     if use_reg
         _tikhonov_solve_r3!(ws.dy_buf, fac_phi, ws.r_buf, λ)
     else
@@ -2291,8 +2323,8 @@ function _eliminate_vp_r3!(
     failed = returncode(fac_phi) != SUCCESS || rank_fail || !all(isfinite, ws.y_warm)
     _inner_jac_r3!(ws.J_buf, ws.inner_prep, prob_in, ws.x_buf, p)
     _extract_submat!(ws.Φ_mat, ws.J_buf, ws.M_h, ws.Y_h, ws.M_d, ws.Y_d)
-    scale_g = use_reg ? max(one(R), R(rnorm(ws.Φ_mat)) + λ) :
-              max(one(R), R(rnorm(ws.Φ_mat)))
+    nΦ = R(rnorm(ws.Φ_mat))
+    scale_g = use_reg ? max(one(R), nΦ + λ) : max(one(R), nΦ)
     # both terms of the gradient are formed divided by `2^e_g ≤ scale_g` in the scratch column,
     # so that neither overflows where the gradient in units of `scale_g` is finite
     e_g = isfinite(scale_g) ? exponent(scale_g) : 0
@@ -2301,7 +2333,14 @@ function _eliminate_vp_r3!(
     if use_reg
         ws.w_vec .+= ldexp2(T(λ), -e_g) .* ws.y_warm
     end
-    if failed || !(R(rnorm(ws.w_vec)) / ldexp2(scale_g, -e_g) <= floor_r0)
+    inner_miss = if use_reg
+        bound = _ridge_affinity_bound(
+            R, nΦ, R(rnorm(ws.col_m)), R(rnorm(ws.y_warm)), λ, e_g, fac_phi)
+        !(R(rnorm(ws.w_vec)) <= bound)
+    else
+        !(R(rnorm(ws.w_vec)) / ldexp2(scale_g, -e_g) <= floor_r0)
+    end
+    if failed || inner_miss
         ws.inner_failures += one(Int32)
     end
     ws.last_inner_iters = 1
