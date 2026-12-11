@@ -3635,6 +3635,27 @@ end
             @test isapprox(M_g * st_g3.ws.y_warm[1], case === :affine ? 0 : R(b);
                 atol = 8 * eps(R) * R(b))
             @test st_g3.ws.inner_failures == miss
+
+            # The device route of R3 (DeviceSVD), as in the device testset above for a real T:
+            # the residual is formed in broadcasts, since no scalar index reaches a JLArray.
+            if T <: Real
+                e_d = (JLArray(T[1, 0, 0]), JLArray(T[0, 1, 0]), JLArray(T[0, 0, 1]))
+                ey_d, ez_d = JLArray(T[1, 0]), JLArray(T[0, 1])
+                vp_gd = VariableProjection(
+                    LeastSquaresProblem(
+                        (r, x, p) -> (y = sum(x .* ey_d); z = sum(x .* ez_d);
+                            r .= f_g(y) .* e_d[1] .+ g_g(y) .* e_d[2] .+ z .* e_d[3];
+                            nothing), 3),
+                    [1]; outer = [2], inner_regularization = reg)
+                st_gd = init_state(
+                    Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()),
+                    vp_gd, JLArray(zeros(T, 2)), nothing)
+                GS._eliminate_vp_r3!(st_gd.ws, vp_gd, JLArray(zeros(T, 1)), nothing)
+                @test isapprox(
+                    M_g * Array(st_gd.ws.y_warm)[1], case === :affine ? 0 : R(b);
+                    atol = 8 * eps(R) * R(b))
+                @test st_gd.ws.inner_failures == miss
+            end
         end
 
         # A residual of finite entries whose norm overflows, ‖Φ‖ small and 2^e_g = 1, with
