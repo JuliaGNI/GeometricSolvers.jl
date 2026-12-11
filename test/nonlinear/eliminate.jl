@@ -3634,6 +3634,54 @@ end
             @test st_r3.ws.inner_failures == miss
         end
 
+        # Counts above `floatmax(Float16)` = 65504, which rounds 65520 and above to `Inf`, with a
+        # factor in `Float32` (an SVD in `Float16` has no method, K190). R3 only: R1 takes
+        # `SVector`s far shorter than that. The count `k = m + 1` of the subnormal term: r with
+        # r₁ = y + y³ - 2, r_m = z and zeros between, and λ = 1, gives y* = 1, Φ(y*) = 4 e₁,
+        # r(y*) = 0 and the gradient λ y* = 1, 1/4 in units of 2^e_g, while the bound is near
+        # √ε 4: a miss for k = 65519 and for k = 65520.
+        @testset "a Float16 count k = $(m + 1) of the subnormal term" for m in (65518, 65519)
+            vp_k = VariableProjection(
+                LeastSquaresProblem(
+                    (r, x, p) -> (fill!(r, zero(eltype(r))); r[1] = x[1] + x[1]^3 - 2;
+                        r[m] = x[2]; nothing),
+                    m),
+                [1]; outer = [2], inner_regularization = 1,
+                linsolve = SVDFactorization(Float32))
+            st_k = init_state(
+                Newton(; linsolve = SVDFactorization(Float32),
+                    globalization = LevenbergMarquardt()),
+                vp_k, zeros(Float16, 2), nothing)
+            GS._eliminate_vp_r3!(st_k.ws, vp_k, zeros(Float16, 1), nothing)
+            @test st_k.ws.y_warm[1] == 1
+            @test st_k.ws.inner_failures == 1
+        end
+
+        # The count 2m of the entries of Φ, which `_norm_factors` takes the root of: the affine
+        # r = (512 y₁, …, 512 y₁, z), m entries, with λ = 1 gives y* = 0, r(y*) = 0 and a zero
+        # gradient, while ‖Φ‖ = 512 √(m - 1) overflows `Float16`. Φ then enters as 512 √(2m),
+        # finite, its product with ‖r(y*)‖ = 0 is zero, and the check passes for 2m = 65518 and
+        # for 2m = 65520.
+        @testset "a Float16 count 2m = $(2m) of the entries of Φ" for m in (32759, 32760)
+            vp_d = VariableProjection(
+                LeastSquaresProblem(
+                    (r, x, p) -> (for i in 1:(m - 1)
+                            r[i] = 512 * x[1]
+                        end;
+                        r[m] = x[3]; nothing),
+                    m),
+                [1, 2]; outer = [3], inner_regularization = 1,
+                linsolve = SVDFactorization(Float32))
+            st_d = init_state(
+                Newton(; linsolve = SVDFactorization(Float32),
+                    globalization = LevenbergMarquardt()),
+                vp_d, zeros(Float16, 3), nothing)
+            GS._eliminate_vp_r3!(st_d.ws, vp_d, zeros(Float16, 1), nothing)
+            @test iszero(st_d.ws.y_warm)
+            @test !isfinite(rnorm(st_d.ws.Φ_mat)) && iszero(rnorm(st_d.ws.w_vec))
+            @test st_d.ws.inner_failures == 0
+        end
+
         # Both gradient terms of the affinity check overflow Float32 alone: r = (2^63 y - 2^100, z)
         # with λ = 2^126 gives y* = 2^163 / (2^126 + 2^126) = 2^36, where Φᴴ r = -2^162 and
         # λ y* = 2^162 cancel; the check forms them in units of 2^126 and passes.

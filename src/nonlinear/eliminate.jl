@@ -928,7 +928,8 @@ end
         ::Type{R}, nΦ::NTuple{2, R}, nr_g::NTuple{2, R}, ny::NTuple{2, R}, λ::R, e_g::Int,
         k::Int, fac) where {R <: Real}
     s = _inner_sqrt_eps(R, fac)
-    kη = k * nextfloat(zero(R))
+    # the count in at least `Float32`: in `Float16` it overflows from 65520 on
+    kη = R(promote_type(R, Float32)(k) * nextfloat(zero(R)))
     return _prod_exp2(0, s, nΦ..., nr_g...) + _prod_exp2(-e_g, s, nΦ..., nΦ..., ny...) +
            _prod_exp2(-e_g, s, λ, ny...) + kη * (one(R) + ldexp2(λ, -e_g)) +
            _prod_exp2(0, kη, nΦ...) + _prod_exp2(-e_g, kη, nΦ..., nΦ...)
@@ -938,11 +939,14 @@ end
 # and otherwise, where the norm of finite entries overflows, `(m, √(c length(a)))`, with `m` the
 # largest real or imaginary part of an entry and `c` 2 for a complex `a`, 1 for a real one. The
 # modulus of a complex entry can overflow where its parts do not, so `m` is no `rmaxnorm`. The
-# factors are finite wherever the entries are, and at most `√(c length(a))` times the norm.
+# factors are finite wherever the entries are, and at most `√(c length(a))` times the norm. The
+# root is taken in at least `Float32`, where `c length(a)` is finite: in `Float16` it overflows
+# from 65520 on, and its root first from about 2^32.
 @inline function _norm_factors(n::R, a) where {R <: Real}
     isfinite(n) && return (n, one(R))
     m = R(maximum(x -> max(abs(real(x)), abs(imag(x))), a))
-    return (m, sqrt(R(eltype(a) <: Complex ? 2 * length(a) : length(a))))
+    S = promote_type(R, Float32)
+    return (m, R(sqrt(S(eltype(a) <: Complex ? 2 * length(a) : length(a)))))
 end
 
 # `x₁ ⋯ xₙ 2^e` from the significands and the exponents of the `xᵢ` apart: for finite nonzero
