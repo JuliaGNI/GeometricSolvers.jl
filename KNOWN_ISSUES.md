@@ -1959,18 +1959,3 @@
   loss as the price of the bound.
 - **kind:** defect
 - **found:** #187
-
-### K199 · The affinity check of a regularised linear inner solve accepts a far-off `y*` where `λ` is much larger than `‖Φ‖`
-
-- **location:** `src/nonlinear/eliminate.jl`, `_eliminate_vp_r1` and `_eliminate_vp_r3!` (the
-  check `‖Φ(y*)ᴴ r(y*, z) + λ y*‖ / max(1, ‖Φ(y*)‖ + λ) ≤ √ε max(1, ‖r(0, z)‖)`)
-- **evidence:** The gradient is divided by a scale that grows with `λ`, and the floor grows with
-  `‖r(0, z)‖`, so for a large `λ` and a large residual the check passes a `y*` that is far from
-  the minimiser. For `r = (y + 2^40 y³ - 2^100, z)` with `inner_regularization = 2^100`, in
-  `Float64`, `y* = 1.0` passes: the gradient in units of the scale is about `3 · 2^40`, against a
-  floor of about `2^88`. The ridge objective is `1.6e60` at `y* = 1` and `1.4e42` at `y = 2^20`.
-  In `Float32`, the same case missed only because the gradient overflowed. A cubic term of
-  `2^99` misses in both types (Julia 1.13.4). The choice of the scale and of the floor is a
-  design decision of the check.
-- **kind:** defect
-- **found:** #187
