@@ -1959,3 +1959,20 @@
   loss as the price of the bound.
 - **kind:** defect
 - **found:** #187
+
+### K200 · The linear inner solve of `VariableProjection` misses an affine residual whose ‖Φ(y*)‖ overflows when a product Φᴴ r overflows
+
+- **location:** `src/nonlinear/eliminate.jl` (`_eliminate_vp_r1` and `_eliminate_vp_r3!`, the
+  power of two `2^e_g` of the affinity check, with and without `inner_regularization`)
+- **evidence:** The check forms the gradient `Φᴴ r + λ y*` divided by `2^e_g ≤ max(1, ‖Φ‖ + λ)`.
+  Where `‖Φ(y*)‖ + λ` overflows, `e_g` is 0, so the products of `Φᴴ r` are formed unscaled. The
+  affine, inconsistent residual `r = (M y - b, M y + b, z)` in `Float32` with
+  `M = 1.5 · 2^127` and `b = 4` gives `y* = 0` and `r(y*) = (-4, 4)`. Its exact gradient is
+  `-M b + M b = 0`, but the computed products are `-Inf` and `Inf`, and their sum is `NaN`. The
+  check then reports an inner failure: R1 gives `failed = true` and R3 gives
+  `inner_failures = 1`, with `inner_regularization = 1` and with `nothing`. With `b = 1/8` the
+  products stay finite and both paths pass. `main` at df91f05 gives the same verdicts (Julia
+  1.13.5). The Tikhonov bound itself is not at fault: its term `k η ‖Φ‖² / 2^e_g`, in units of
+  `2^e_g`, is `k η ‖Φ‖²` absolutely, whatever `e_g` is.
+- **kind:** defect
+- **found:** #188
