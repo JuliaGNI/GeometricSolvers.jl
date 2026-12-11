@@ -920,10 +920,10 @@ end
 # and the products and the sum add `k η` more. That term matters only where the gradient terms
 # are near the subnormal range. A factor of a coarser type scales `Φ` before it factors it, so
 # its own subnormal range adds nothing. Each norm enters as the two factors of `_norm_factors`,
-# finite wherever the entries are and at most `√(2 length)` times the norm, and each product of
-# them is formed by `_prod_exp2`, so that a term is `Inf` only where the exact product of its
-# factors exceeds `floatmax`, and a finite gradient then passes, and is subnormal only where that
-# product is below `floatmin`.
+# finite wherever the entries are (in `Float16`, for fewer than about 2^31 of them) and at most
+# `√(2 length)` times the norm, and each product of them is formed by `_prod_exp2`, so that a
+# term is `Inf` only where the exact product of its factors exceeds `floatmax`, and a finite
+# gradient then passes, and is subnormal only where that product is below `floatmin`.
 @inline function _ridge_affinity_bound(
         ::Type{R}, nΦ::NTuple{2, R}, nr_g::NTuple{2, R}, ny::NTuple{2, R}, λ::R, e_g::Int,
         k::Int, fac) where {R <: Real}
@@ -939,9 +939,9 @@ end
 # and otherwise, where the norm of finite entries overflows, `(m, √(c length(a)))`, with `m` the
 # largest real or imaginary part of an entry and `c` 2 for a complex `a`, 1 for a real one. The
 # modulus of a complex entry can overflow where its parts do not, so `m` is no `rmaxnorm`. The
-# factors are finite wherever the entries are, and at most `√(c length(a))` times the norm. The
-# root is taken in at least `Float32`, where `c length(a)` is finite: in `Float16` it overflows
-# from 65520 on, and its root first from about 2^32.
+# factors are at most `√(c length(a))` times the norm, and finite wherever the entries are and,
+# in `Float16`, `c length(a)` is below about 2^32. The root is taken in at least `Float32`, where
+# `c length(a)` is finite: in `Float16` it overflows from 65520 on.
 @inline function _norm_factors(n::R, a) where {R <: Real}
     isfinite(n) && return (n, one(R))
     m = R(maximum(x -> max(abs(real(x)), abs(imag(x))), a))
