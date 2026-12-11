@@ -7,7 +7,7 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
-## [Unreleased]
+## [0.1.7] — 2026-12-11
 
 ### New Features
 
@@ -22,7 +22,10 @@ so that a compat-only bump can be told apart from an interface change.
   host factor (`DenseSVD`) keeps every singular value in the filter. A rank-deficient `Φ` is
   regularised instead of counting as an inner failure. When `inner_regularization = nothing` (the
   default), the unregularised path is unchanged with zero overhead. `VariableProjection` gains a
-  ninth type parameter `IR`, the type of the new field `inner_regularization`.
+  ninth type parameter `IR`, the type of the new field `inner_regularization`. The default
+  constructor `VariableProjection{P, YI, ZI, LS, JM, LI, M, IO}(…)` with eight type parameters and
+  six fields is therefore gone; the keyword constructor `VariableProjection(prob, inner; …)` is
+  unchanged.
 
 ### Bug Fixes
 
