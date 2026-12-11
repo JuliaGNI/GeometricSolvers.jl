@@ -2696,3 +2696,92 @@ end
         end
     end
 end
+
+# ─── A standalone matrix-free solve through the public API ───────────────────
+
+# The product of a dense matrix as a callable struct, the operator that a downstream package passes
+# to `gmres_solve!`, and its allocating twin, the control of the allocation row.
+struct DenseProductOperator{M}
+    A::M
+end
+
+(op::DenseProductOperator)(Jv, v) = mul!(Jv, op.A, v)
+
+struct AllocatingProductOperator{M}
+    A::M
+end
+
+(op::AllocatingProductOperator)(Jv, v) = (Jv .= op.A * v; Jv)
+
+# The diagonal right preconditioner `M = Diagonal(d)`, which stores `1 ./ d`.
+struct DiagonalRightPreconditioner{V}
+    dinv::V
+end
+
+function GeometricSolvers.apply_preconditioner!(z, P::DiagonalRightPreconditioner, v)
+    z .= P.dinv .* v
+    return z
+end
+
+# The complex system `S = Diagonal(d) + i a K` with `d` in `[1, 10]`, a dense Hermitian `K` of unit
+# norm and `a = 1/2`: its Hermitian part is `Diagonal(d) ≥ I`, so `S` is nonsingular with κ(S) < 10
+# at both sizes. The draws are Float64 and round on assignment.
+function complex_test_system(::Type{T}, N) where {T}
+    rng = Xoshiro(20261211 + N)
+    C = Complex{T}
+    d = Vector{T}(undef, N)
+    for i in 1:N
+        d[i] = 1 + 9 * rand(rng)
+    end
+    G = Matrix{C}(undef, N, N)
+    for j in 1:N
+        for i in 1:N
+            G[i, j] = complex(randn(rng), randn(rng))
+        end
+    end
+    K = (G + G') / 2
+    K ./= opnorm(K)
+    S = Diagonal(d) + im * (one(T) / 2) * K
+    b = Vector{C}(undef, N)
+    for i in 1:N
+        b[i] = complex(randn(rng), randn(rng))
+    end
+    return S, b, d
+end
+
+# The tolerance is 4 eps(T). The relative error against the dense solve of the same rounded
+# system in ComplexF64 measured at most 4.71 eps(T) over both sizes and both types (Julia 1.13.5,
+# `--check-bounds=auto`), and the bound is 32 eps(T).
+@testset "A standalone matrix-free solve of a complex system through the public API, N = $N, $T" for T in REAL_ELTYPES,
+    N in (16, 128)
+
+    S, b, d = complex_test_system(T, N)
+    P = DiagonalRightPreconditioner(one(T) ./ d)
+    op = DenseProductOperator(S)
+    maxiter = 2N
+    g = GMRES(; maxiter, restart = min(N, 64), mgs = true, preconditioner = P)
+    @test g.restart == min(N, 64)
+    ws = init_gmres_workspace(g, zeros(Complex{T}, N))
+    @test ws isa GeometricSolvers.GMRESWorkspace
+    tol = 4 * eps(T)
+    β = rnorm(b)
+    x, info = gmres_solve!(ws, op, P, b, β, tol, g.maxiter, g.restart; mgs = true)
+    @test x === ws.d
+    @test info isa GeometricSolvers.GMRESInfo{T}
+    @test info.converged
+    @test !info.breakdown
+    @test 0 < info.iterations <= maxiter
+    @test info.beta == β
+    @test info.resnorm <= tol * β
+    reference = ComplexF64.(S) \ ComplexF64.(b)
+    @test norm(ComplexF64.(x) .- reference) <= 32 * eps(T) * norm(reference)
+
+    # 0 B per warm solve, skipped where a run forces `--check-bounds=yes`
+    if Base.JLOptions().check_bounds != 1
+        @test preconditioned_allocations(
+            ws, op, P, b, β, tol, g.maxiter, g.restart; mgs = true) == 0
+        # the control: the same barrier sees the allocation of an allocating operator
+        @test preconditioned_allocations(ws, AllocatingProductOperator(S), P, b, β, tol,
+            g.maxiter, g.restart; mgs = true) > 0
+    end
+end

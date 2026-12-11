@@ -7,6 +7,24 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [Unreleased]
+
+### Changed
+
+- **`GMRESWorkspace`, `GMRESInfo`, `init_gmres_workspace` and `gmres_solve!` are public.**
+  Downstream packages call `gmres_solve!` directly for matrix-free linear solves outside a
+  `Newton`, with their own product and right preconditioner. These names are not exported; reach
+  them as `GeometricSolvers.name`. Their docstrings now state the contract of a direct call: the
+  solve starts from `d = 0`, `ws.d` holds the direction and the next call overwrites it,
+  `apply_preconditioner!` writes `M⁻¹ v` in place, `GMRESInfo.iterations` counts the Arnoldi
+  products only, and `GMRESInfo.resnorm` is the Givens estimate of the last cycle except on a
+  basis stored in another type, where it is the true residual. The API page lists them under the
+  matrix-free Krylov solves instead of the internals. A new test solves a complex system with a
+  dense Hermitian part, `N = 16` and `N = 128`, in `Float32` and `Float64`, through these names
+  with a callable-struct operator and a diagonal right preconditioner, and checks that a warm
+  solve allocates nothing.
+
+
 ## [0.1.7] — 2026-12-11
 
 ### New Features

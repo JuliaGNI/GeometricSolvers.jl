@@ -405,8 +405,10 @@ without a preconditioner solves `J d = -F` itself; any other type extends this f
 """
     GMRESWorkspace{T, R}
 
-The workspace of one R5 solve: the Krylov basis `V` of `min(restart, n) + 1` columns in the
-storage of the iterate, in the type that `basis_eltype` sets, the preconditioned vectors `Z` of
+The workspace of one R5 solve, for an iterate of element type `T` and its real type `R`. Build it
+with [`init_gmres_workspace`](@ref); after a [`gmres_solve!`](@ref), `ws.d` holds its direction,
+and the other fields are the scratch and the counters of the solve. It holds the Krylov basis `V`
+of `min(restart, n) + 1` columns in the storage of the iterate, in the type that `basis_eltype` sets, the preconditioned vectors `Z` of
 `min(restart, n)` columns in the working type for a flexible `GMRES` with a preconditioner
 (`nothing` otherwise), the host Hessenberg matrix `H` after the Givens rotations and `H0` before
 them, the rotation tables `cs` and `sn`, the right-hand side `g` of the least-squares problem, the
@@ -475,7 +477,9 @@ Allocate the [`GMRESWorkspace`](@ref) of a solve of `g` on an iterate like `x`: 
 holds `min(g.restart, length(x)) + 1` columns of the basis type of `g`, and the host matrices `H`
 and `H0`, the host vectors and the vector `hd` in the storage of `x` are of that width. The slots
 of `jvp_eltype` are `nothing` unless `g.jvp_eltype` names a type, and `Z` is `nothing` unless `g`
-is flexible and has a preconditioner.
+is flexible and has a preconditioner. The workspace serves any number of
+[`gmres_solve!`](@ref) calls on right-hand sides like `x`, and on an `Array` such a call allocates
+nothing.
 """
 function init_gmres_workspace(g::GMRES{F, P, TJ}, x::AbstractVector{T}) where {F, P, TJ, T}
     R = real(T)
@@ -514,11 +518,27 @@ function init_gmres_workspace(g::GMRES{F, P, TJ}, x::AbstractVector{T}) where {F
 end
 
 """
-    GMRESInfo
+    GMRESInfo{R}
 
-What one [`gmres_solve!`](@ref) reports: the inner iterations it used, its residual norm
-``\\|b - J d\\|_2``, the ``\\beta_0 = \\|b\\|_2`` it was given, whether it met the tolerance, and
-whether the Krylov space became invariant before the cap, a happy breakdown.
+What one [`gmres_solve!`](@ref) reports, in the real type `R` of the workspace:
+
+- `iterations::Int32`: the inner iterations of the solve over all its cycles, at most `maxiter`.
+  Each is one Arnoldi step and one call of `jvp_op!`. The products that form a restart residual,
+  and on a basis stored in another type the true residual at the end of each cycle, are not
+  counted: the solve calls `jvp_op!` `iterations` times plus once per restart, or plus once per
+  cycle on a basis stored in another type.
+- `resnorm::R`: the residual norm that the stopping test reads. On a basis in the working type it
+  is the Givens estimate of ``\\|b - J d\\|_2`` at the end of the last cycle, which starts from the
+  true residual of the cycles before it; at a cycle whose starting residual meets the tolerance it
+  is that true residual, and with no iteration it is `bnorm`. In floating point the estimate can
+  lie below the true residual once the Krylov space is full. On a basis stored in another type
+  (the `basis_eltype` of [`GMRES`](@ref)) it is the true residual ``\\|b - J d\\|_2`` at the end of
+  the last cycle.
+- `beta::R`: the `bnorm` that the caller gave, ``\\beta_0 = \\|b\\|_2``.
+- `converged::Bool`: whether `resnorm ≤ tol * bnorm`.
+- `breakdown::Bool`: whether the last cycle ended on a zero `H[j+1, j]`, a Krylov space that is
+  invariant before the cap, or on a basis stored in another type on a remainder at the round-off
+  of that type.
 """
 struct GMRESInfo{R <: Real}
     iterations::Int32
@@ -532,13 +552,21 @@ end
     gmres_solve!(ws::GMRESWorkspace, jvp_op!, P, b, bnorm, tol, maxiter, restart;
                  mgs = false) -> (d, GMRESInfo)
 
-Solve `J d = b` with right-preconditioned GMRES in the workspace `ws`, and return the direction
-`d = M⁻¹ u` in the slot `ws.d` and a [`GMRESInfo`](@ref). `jvp_op!(Jv, v)` writes the product
-`J v` into `Jv`; `P` is the right preconditioner; `b` is the right-hand side and `bnorm` its norm
-``\\|b\\|_2``, which the caller already holds; `tol` is the relative tolerance, so that the solve
-stops at ``\\|b - J d\\|_2 \\le tol \\cdot bnorm``; `maxiter` caps the inner iterations and
-`restart` the iterations between restarts, neither of which may exceed the width the workspace was
-allocated for.
+Solve `J d = b` with right-preconditioned GMRES in the workspace `ws`, from the initial guess
+`d = 0`, and return `(ws.d, info)` with a [`GMRESInfo`](@ref) `info`. After the call `ws.d` holds
+the direction `d = M⁻¹ u`, and `u` itself on the flexible path; the next call on `ws` overwrites
+it, so a caller that keeps `d` copies it. `jvp_op!(Jv, v)` writes the product `J v` into `Jv`, and
+the solve does not read its return value. `P` is the right preconditioner: the solve calls
+[`apply_preconditioner!`](@ref)`(z, P, v)`, which writes ``M^{-1} v`` into `z`, once per inner
+iteration and, off the flexible path, once per restart residual and once for the final direction;
+`P = nothing` is `M = I`, and the solve does not call [`refresh!`](@ref). `b` is the right-hand
+side and `bnorm` its norm ``\\|b\\|_2``, which the caller already holds and the solve does not
+check. `tol` is the relative tolerance: the solve stops where the `resnorm` of `info` is at most
+`tol * bnorm`. `maxiter` caps the inner iterations of the whole solve, across restarts, and
+`restart` the iterations of one cycle; a `restart` above the width `min(g.restart, n)` of the
+workspace counts as that width. The `maxiter`, `mgs` and `preconditioner` of the
+[`GMRES`](@ref) `g` that built `ws` are not read here, and its `restart` only through that width;
+a flexible `g` with a preconditioner gives the workspace of the flexible path.
 
 The Arnoldi process orthogonalises by classical Gram–Schmidt with a second pass (CGS2), as the
 `mgs` field of [`GMRES`](@ref) describes, and by modified Gram–Schmidt with `mgs = true`; both

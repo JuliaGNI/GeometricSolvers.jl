@@ -62,10 +62,6 @@ zoom_step
 LinearMethod
 compute_forcing
 max_inner_iterations
-GMRESWorkspace
-init_gmres_workspace
-GMRESInfo
-gmres_solve!
 init_bicgstab_workspace
 bicgstab_solve!
 init_dqgmres_workspace
