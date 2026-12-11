@@ -90,7 +90,7 @@ end
                        linsolve = SVDFactorization(), jacobian_mode = :kaufman,
                        linear_inner = true,
                        inner_method = GaussNewton(; linsolve = SVDFactorization()),
-                       inner_options = nothing)
+                       inner_options = nothing, inner_regularization = nothing)
 
 Golub–Pereyra variable projection for a [`LeastSquaresProblem`](@ref) `prob`, partitioning the
 unknowns `x` into inner (linear or fast) parameters `Y = inner` (`y = x[Y]`) and outer parameters
@@ -98,14 +98,16 @@ unknowns `x` into inner (linear or fast) parameters `Y = inner` (`y = x[Y]`) and
 rows.
 
 For each outer iterate `z`, the inner subproblem
-``\\min_y \\tfrac{1}{2}\\|r(y, z)\\|_2^2`` is solved for ``y^*(z)`` (in one linear least-squares
-solve ``y^*(z) = -\\Phi(z)^+ r(0, z)`` with ``\\Phi(z) = \\partial r / \\partial y`` when
-`linear_inner = true`, or by a Gauss–Newton iteration with step halving, warm-started from `y_warm`,
-when `linear_inner = false`, in which a step that the halvings leave above the residual it starts
-from is not taken and ends the iteration; a step that keeps the residual is taken, because near a
-minimum it still lowers the gradient that the iteration's test reads; a rank-deficient ``\\Phi``
-first projects ``y \\leftarrow \\Phi^+ \\Phi y``, and the step then starts from the projected
-iterate and its residual).
+``\\min_y \\tfrac{1}{2}\\|r(y, z)\\|_2^2 + \\tfrac{\\lambda}{2}\\|y\\|_2^2`` (with
+``\\lambda = 0`` when `inner_regularization = nothing`) is solved for ``y^*(z)`` (in one linear
+least-squares solve ``y^*(z) = -\\Phi_\\lambda(z)^+ r(0, z)`` with
+``\\Phi(z) = \\partial r / \\partial y`` and Tikhonov filter ``\\sigma_i / (\\sigma_i^2 + \\lambda)``
+when `linear_inner = true`, or by a Gauss–Newton iteration with step halving, warm-started from
+`y_warm`, when `linear_inner = false`, in which a step that the halvings leave above the residual it
+starts from is not taken and ends the iteration; a step that keeps the residual is taken, because
+near a minimum it still lowers the gradient that the iteration's test reads; a rank-deficient
+``\\Phi`` first projects ``y \\leftarrow \\Phi^+ \\Phi y``, and the step then starts from the
+projected iterate and its residual).
 `linsolve` factorises ``\\Phi(z)`` when `linear_inner = true`; with `linear_inner = false` the
 linear solver of `inner_method` (`inner_method.linsolve` for a `Newton`,
 or a linear method itself) does, in the iteration and in the reduced Jacobian. The iteration
@@ -114,22 +116,39 @@ against the 2-norm, so their `norm` has no effect. The outer solver steps on the
 ``r_{\\text{red}}(z) = r(y^*(z), z)`` with reduced Jacobian (`m × |Z|`):
 
 - `jacobian_mode = :kaufman` (default): Kaufman's first-term reduced Jacobian
-  ``J_{\\text{red}}(z) = (I - \\Phi(z)\\Phi(z)^+) D(z)``, where ``D(z) = \\partial r(y^*(z), z)/\\partial z``.
+  ``J_{\\text{red}}(z) = (I - \\Phi(z)\\Phi_\\lambda(z)^+) D(z)``, where
+  ``D(z) = \\partial r(y^*(z), z)/\\partial z``. When ``\\lambda = 0``, the dropped second term is
+  orthogonal to ``r_{\\text{red}}(z)`` so the gradient ``J_{\\text{red}}^H r_{\\text{red}}`` is
+  exact; when ``\\lambda > 0``, ``\\Phi^H r_{\\text{red}} = -\\lambda y^* \\ne 0``, so `:kaufman`
+  is an ``O(\\lambda)`` approximation and `:golub_pereyra` gives the exact reduced gradient.
 - `jacobian_mode = :golub_pereyra`: the full Golub–Pereyra reduced Jacobian
-  ``J_{\\text{red}}(z) = (I - \\Phi(z)\\Phi(z)^+) D(z) - (\\Phi(z)^+)^H (\\partial\\Phi/\\partial z)^H r_{\\text{red}}(z)``.
+  ``J_{\\text{red}}(z) = (I - \\Phi(z)\\Phi_\\lambda(z)^+) D(z) - (\\Phi_\\lambda(z)^+)^H (\\partial\\Phi/\\partial z)^H r_{\\text{red}}(z)``,
+  which is the exact derivative ``\\mathrm{d}r(y^*(z), z)/\\mathrm{d}z`` for real `z` where
+  ``\\Phi`` has constant rank near `z` and the solve discards no nonzero singular direction. For
+  ``\\lambda = 0`` the solve discards the singular values below the cutoff of `linsolve`; for
+  ``\\lambda > 0`` a static or device factor discards those below the default cutoff of
+  `SVDFactorization`, and a dense host factor keeps every singular value in the filter. A
+  discarded nonzero direction counts as zero in ``y^*`` while it stays in
+  ``\\partial\\Phi/\\partial z``, so the Jacobian then need not be the derivative of the computed
+  ``r_{\\text{red}}``. Where the numerical rank changes, the computed ``r_{\\text{red}}`` can jump
+  and need not be differentiable.
 
-Any inner solver failure or rank-deficient ``\\Phi`` increments `status.step_failures`. The linear
-solve of `linear_inner = true` minimises over `y` only when `r` is affine in `y`: an inner gradient
-``\\|\\Phi(y^*)^H r(y^*, z)\\|_2`` above
-``\\sqrt{\\varepsilon}\\max(1, \\|r(0, z)\\|_2)\\max(1, \\|\\Phi(y^*)\\|_F)`` also counts as an
-inner failure, and the solve goes on.
+When `inner_regularization` is a positive real number, `linear_inner = true` and
+`linsolve isa SVDFactorization` are required; rank-deficient ``\\Phi`` is regularised smoothly
+instead of counting as an inner failure, with the singular values above the default cutoff of
+`SVDFactorization` (whatever its `rtol`) in the filter of a static or device factor and every
+singular value in the filter of a dense host factor, and inner affinity checks
+``\\|\\Phi(y^*)^H r(y^*, z) + \\lambda y^*\\|_2``. With `inner_regularization = nothing` or `0`,
+any inner solver failure or rank-deficient ``\\Phi`` increments `status.step_failures`, and the
+linear solve of `linear_inner = true` checks
+``\\|\\Phi(y^*)^H r(y^*, z)\\|_2 \\le \\sqrt{\\varepsilon}\\max(1, \\|r(0, z)\\|_2)\\max(1, \\|\\Phi(y^*)\\|_F)``.
 
 `jacobian_mode` also takes `Val(:kaufman)` or `Val(:golub_pereyra)`, and `linear_inner` takes
 `Val(false)` or `Val(true)`; each gives the type of its `Symbol` or `Bool`. Both choices are type
 parameters, so the result type is inferred concretely for a constant `Symbol` or `Bool` or a
 `Val`, but not for a `Symbol` or `Bool` known only at run time; give the `Val` form there.
 """
-struct VariableProjection{P <: LeastSquaresProblem, YI, ZI, LS, JM, LI, M, IO} <:
+struct VariableProjection{P <: LeastSquaresProblem, YI, ZI, LS, JM, LI, M, IO, IR} <:
        AbstractNonlinearProblem
     prob::P
     inner::YI
@@ -137,11 +156,12 @@ struct VariableProjection{P <: LeastSquaresProblem, YI, ZI, LS, JM, LI, M, IO} <
     linsolve::LS
     inner_method::M
     inner_options::IO
+    inner_regularization::IR
 end
 
 @inline function Base.getproperty(
-        vp::VariableProjection{P, YI, ZI, LS, JM, LI, M, IO}, s::Symbol) where {
-        P, YI, ZI, LS, JM, LI, M, IO}
+        vp::VariableProjection{P, YI, ZI, LS, JM, LI, M, IO, IR}, s::Symbol) where {
+        P, YI, ZI, LS, JM, LI, M, IO, IR}
     s === :jacobian_mode && return JM
     s === :linear_inner && return LI
     return getfield(vp, s)
@@ -149,7 +169,7 @@ end
 
 function Base.propertynames(::VariableProjection)
     return (:prob, :inner, :outer, :linsolve, :jacobian_mode,
-        :linear_inner, :inner_method, :inner_options)
+        :linear_inner, :inner_method, :inner_options, :inner_regularization)
 end
 
 # --- Partition normalization and validation ---
@@ -244,7 +264,9 @@ function _validate_block_eliminated_ctor(inner, outer, inner_eqs, outer_eqs, inn
     return nothing
 end
 
-function _validate_varpro_ctor(inner, outer, jacobian_mode::Symbol, inner_options)
+function _validate_varpro_ctor(
+        inner, outer, jacobian_mode::Symbol, li::Bool, linsolve, inner_options,
+        inner_regularization)
     _check_unique_positive(inner, :inner)
     if outer !== nothing
         _check_unique_positive(outer, :outer)
@@ -256,6 +278,18 @@ function _validate_varpro_ctor(inner, outer, jacobian_mode::Symbol, inner_option
     inner_options === nothing || inner_options isa Options ||
         throw(ArgumentError(
             "inner_options must be `nothing` or an `Options`, got $(typeof(inner_options))"))
+    if inner_regularization !== nothing
+        (inner_regularization isa Real && !(inner_regularization isa Bool) &&
+         isfinite(inner_regularization) && inner_regularization >= 0) ||
+            throw(ArgumentError(
+                "inner_regularization must be `nothing` or a finite non-negative Real, got $(repr(inner_regularization))"))
+        if !iszero(inner_regularization)
+            li || throw(ArgumentError(
+                "VariableProjection inner_regularization > 0 requires linear_inner = true"))
+            linsolve isa SVDFactorization || throw(ArgumentError(
+                "VariableProjection inner_regularization > 0 requires SVDFactorization, got $(typeof(linsolve))"))
+        end
+    end
     return nothing
 end
 
@@ -294,18 +328,21 @@ function VariableProjection(
         jacobian_mode::Union{Symbol, Val} = :kaufman,
         linear_inner::Union{Bool, Val} = true,
         inner_method = GaussNewton(; linsolve = SVDFactorization()),
-        inner_options = nothing
+        inner_options = nothing,
+        inner_regularization = nothing
 )
     jm = _unval(jacobian_mode)::Symbol
     li = _unval(linear_inner)::Bool
     inner_n = _normalize_part_indices(inner, :inner)
     outer_n = _normalize_part_indices(outer, :outer)
-    _validate_varpro_ctor(inner_n, outer_n, jm, inner_options)
+    _validate_varpro_ctor(
+        inner_n, outer_n, jm, li, linsolve, inner_options, inner_regularization)
     return VariableProjection{
         typeof(prob), typeof(inner_n), typeof(outer_n),
         typeof(linsolve), jm, li,
-        typeof(inner_method), typeof(inner_options)}(
-        prob, inner_n, outer_n, linsolve, inner_method, inner_options)
+        typeof(inner_method), typeof(inner_options), typeof(inner_regularization)}(
+        prob, inner_n, outer_n, linsolve, inner_method, inner_options,
+        inner_regularization)
 end
 
 function BlockEliminated(prob::LeastSquaresProblem, inner; kwargs...)
@@ -353,15 +390,22 @@ function Adapt.adapt_structure(
 end
 
 function Adapt.adapt_structure(
-        to, vp::VariableProjection{P, YI, ZI, LS, JM, LI, M, IO}) where {
-        P, YI, ZI, LS, JM, LI, M, IO}
+        to, vp::VariableProjection{P, YI, ZI, LS, JM, LI, M, IO, IR}) where {
+        P, YI, ZI, LS, JM, LI, M, IO, IR}
     prob = _adapt_inner_prob(to, getfield(vp, :prob))
     ls = Adapt.adapt(to, getfield(vp, :linsolve))
     m = Adapt.adapt(to, getfield(vp, :inner_method))
     iopt = _adapt_inner_options(to, getfield(vp, :inner_options))
+    raw_reg = getfield(vp, :inner_regularization)
+    ireg = Adapt.adapt(to, raw_reg)
+    if raw_reg isa Real && !iszero(raw_reg) && ireg isa Real &&
+       (!isfinite(ireg) || iszero(ireg))
+        throw(ArgumentError(
+            "inner_regularization $(raw_reg) cannot be represented as a positive finite $(typeof(ireg))"))
+    end
     return VariableProjection{
-        typeof(prob), YI, ZI, typeof(ls), JM, LI, typeof(m), typeof(iopt)}(
-        prob, getfield(vp, :inner), getfield(vp, :outer), ls, m, iopt)
+        typeof(prob), YI, ZI, typeof(ls), JM, LI, typeof(m), typeof(iopt), typeof(ireg)}(
+        prob, getfield(vp, :inner), getfield(vp, :outer), ls, m, iopt, ireg)
 end
 
 # Datum `b` support on `BlockEliminated` wrapping a `StationarityProblem`
@@ -608,6 +652,167 @@ end
     return Φ * u
 end
 
+# Tikhonov-regularised inner solve `Φ_λ⁺ r = V diag(σ_k / (σ_k² + λ)) Uᴴ r` and adjoint apply
+# `(Φ_λ⁺)ᴴ w = U diag(σ_k / (σ_k² + λ)) Vᴴ w` in R1 for static SVD factors.
+@inline _vp_reg(::Nothing, ::Type{R}) where {R <: Real} = nothing
+@inline function _vp_reg(λ::Real, ::Type{R}) where {R <: Real}
+    iszero(λ) && return zero(R)
+    λ_r = R(λ)
+    (isfinite(λ_r) && λ_r > zero(R)) || throw(ArgumentError(
+        "inner_regularization $(λ) cannot be represented as a positive finite $R"))
+    return λ_r
+end
+@inline _has_vp_reg(::Nothing) = false
+@inline _has_vp_reg(λ::Real) = !iszero(λ)
+# The regularised solve factorises with the default cutoff `√m · eps · σ̂₁`, the tolerance of the
+# Jacobi sweep of the static and device SVDs: the sweep leaves a column below it unrotated, so a
+# smaller `rtol` would keep a direction that is not orthogonal to the others, and a larger one
+# would drop a direction that the filter keeps.
+@inline _regularized_svd(::SVDFactorization{TF}) where {TF} = SVDFactorization{TF}()
+
+# The Tikhonov filter `σ / (σ² + λ)` with `σ = 2^e σ̂ > 0` as `coeff_m · 2^coeff_e`, evaluated via
+# exact significand/exponent splitting (`frexp` + `ldexp2`) of `σ` and `λ` in
+# `promote_type(R, RL)`, so that neither an extreme `e` nor a large `λ` overflows or underflows.
+@inline function _tikhonov_filter(σ̂::R, e::Int, λ::RL) where {
+        R <: AbstractFloat, RL <: AbstractFloat}
+    RW = promote_type(R, RL)
+    σ_m, d_σ = frexp(RW(σ̂))
+    e_σ = e + d_σ
+    λ_w = RW(λ)
+    λ_m, e_λ = frexp(λ_w)
+    μ_m, e_μ = frexp(sqrt(λ_w))
+    asym_gap = -(Base.significand_bits(RW) ÷ 2 + 4)
+    if e_σ - e_μ < asym_gap
+        coeff_m = σ_m / λ_m
+        coeff_e = e_σ - e_λ
+    else
+        e_max = max(e_σ, e_μ)
+        a = ldexp2(σ_m, e_σ - e_max)
+        b = ldexp2(μ_m, e_μ - e_max)
+        coeff_m = a / (a * a + b * b)
+        coeff_e = -e_max
+    end
+    return coeff_m, coeff_e
+end
+
+# The filtered coordinate `y · σ / (σ² + λ) / 2^s`, scaled before the final rounding to `T`, so
+# that neither a large nor a tiny `y` overflows or underflows before it.
+@inline function _tikhonov_svd_coord(
+        σ̂::R, e::Int, y::T, λ::RL,
+        s::Int = 0) where {
+        R <: AbstractFloat, RL <: AbstractFloat, T <: Number}
+    iszero(σ̂) && return zero(T)
+    TW = promote_type(T, R, RL)
+    coeff_m, coeff_e = _tikhonov_filter(σ̂, e, λ)
+    return T(_tikhonov_scale_part(TW(y), coeff_m, coeff_e - s))
+end
+
+# The exponent of the largest |re| or |im| of the filtered coordinate `y · σ / (σ² + λ)` before it
+# is rounded, as `matrix_exponent` reads it from the rounded value; `typemin(Int)` where the
+# coordinate is zero or `y` is not finite. |re| and |im| are those of `scale_value`.
+@inline function _tikhonov_coord_exponent(σ̂::AbstractFloat, e::Int, y::Number, λ::AbstractFloat)
+    m = max(abs(scale_value(real(y))), abs(scale_value(imag(y))))
+    (iszero(σ̂) || iszero(m) || !isfinite(m)) && return typemin(Int)
+    coeff_m, coeff_e = _tikhonov_filter(σ̂, e, λ)
+    m_m, e_m = frexp(m)
+    return exponent(m_m * coeff_m) + e_m + coeff_e
+end
+
+# The exponent `t ≥ 0` of the power of two `2^t` that `n` filtered coordinates of type `T` are
+# divided by before the reconstruction, from the exponent `m` of the largest of them before
+# rounding (`_tikhonov_coord_exponent`): 0 below the bound of `rhs_exponent`, and otherwise the
+# smallest exponent that keeps it, so that neither a coordinate nor the sum of `n` products of
+# coordinates with factors of modulus at most 1 overflows where the result is finite.
+@inline function _tikhonov_shift(m::Int, n::Int, ::Type{T}) where {T}
+    m < 0 && return 0
+    return max(0, m - (exponent(floatmax(float(real(T)))) - headroom(n)))
+end
+
+# `y · coeff_m · 2^coeff_e` with each of the real and imaginary parts of `y` first divided by its
+# own power of two, so that a part near `floatmax` and a part far below the other both keep their
+# bits until the final rounding.
+@inline function _tikhonov_scale_part(y::Real, coeff_m, coeff_e::Int)
+    _, e_y = frexp(abs(scale_value(y)))
+    return ldexp2(ldexp2(y, -e_y) * coeff_m, coeff_e + e_y)
+end
+@inline function _tikhonov_scale_part(y::Complex, coeff_m, coeff_e::Int)
+    return complex(_tikhonov_scale_part(real(y), coeff_m, coeff_e),
+        _tikhonov_scale_part(imag(y), coeff_m, coeff_e))
+end
+
+# `L diag(σ_k / (σ_k² + λ)) Rᴴ v` over the first `rk` singular directions, the rank of the
+# static factor, which zeroes the columns of `U` past it: the right-hand side is divided by `2^k`,
+# `k` from `rhs_exponent(v, 0)`, and the filtered coordinates by `2^t`, `t` from
+# `_tikhonov_shift`, before they are rounded (both 0 below the bound and exact otherwise), so that
+# neither the products with the orthonormal factors nor a coordinate overflows where the result is
+# finite, and the result is multiplied by `2^(k + t)`.
+@inline function _tikhonov_apply_r1(
+        L_mat::SMatrix{OutLen, Ny, TF}, R_mat::SMatrix{InLen, Ny, TF},
+        σ̂::SVector{Ny, RF}, e::Int, rk::Int, v::SVector{InLen, T},
+        λ::R) where {OutLen, InLen, Ny, TF, RF, T, R <: Real}
+    TW = promote_type(T, TF)
+    RW = real(TW)
+    λ_w = RW(λ)
+    k = rhs_exponent(v, 0)
+    v̂ = iszero(k) ? v : map(a -> ldexp2(a, -k), v)
+    p = local_array(zero(SVector{Ny, TW}))
+    m = typemin(Int)
+    @inbounds for j in 1:rk
+        sj = RW(σ̂[j])
+        iszero(sj) && continue
+        pj = zero(TW)
+        for row in 1:InLen
+            pj += conj(TW(R_mat[row, j])) * TW(v̂[row])
+        end
+        p[j] = pj
+        m = max(m, _tikhonov_coord_exponent(sj, e, pj, λ_w))
+    end
+    t = _tikhonov_shift(m, Ny, TW)
+    out = local_array(zero(SVector{OutLen, TW}))
+    @inbounds for j in 1:rk
+        cj = _tikhonov_svd_coord(RW(σ̂[j]), e, p[j], λ_w, t)
+        for i in 1:OutLen
+            out[i] += TW(L_mat[i, j]) * cj
+        end
+    end
+    s = k + t
+    return map(a -> T(iszero(s) ? a : ldexp2(a, s)), SVector{OutLen, TW}(out))
+end
+
+@inline function _tikhonov_solve_r1(
+        fac::StaticRectSVD{M, Ny, TF, L, LN, RF}, r::SVector{M, T},
+        λ::R) where {M, Ny, TF, L, LN, RF, T, R <: Real}
+    returncode(fac) == SUCCESS || return SVector{Ny, T}(ntuple(_ -> T(NaN), Val(Ny)))
+    return _tikhonov_apply_r1(
+        getfield(fac, :V), getfield(fac, :U), getfield(fac, :σ̂),
+        Int(getfield(fac, :scale_exponent)), Int(getfield(fac, :rank)), r, λ)
+end
+
+@inline function _tikhonov_solve_r1(
+        fac::StaticSVD{Ny, TF, RF, L}, r::SVector{Ny, T},
+        λ::R) where {Ny, TF, RF, L, T, R <: Real}
+    returncode(fac) == SUCCESS || return SVector{Ny, T}(ntuple(_ -> T(NaN), Val(Ny)))
+    return _tikhonov_apply_r1(
+        fac.V, fac.factors, fac.σ̂, Int(fac.scale_exponent), Int(fac.rank), r, λ)
+end
+
+@inline function _tikhonov_pinv_adj_mul_r1(
+        fac::StaticRectSVD{M, Ny, TF, L, LN, RF}, w::SVector{Ny, T},
+        λ::R) where {M, Ny, TF, L, LN, RF, T, R <: Real}
+    returncode(fac) == SUCCESS || return SVector{M, T}(ntuple(_ -> T(NaN), Val(M)))
+    return _tikhonov_apply_r1(
+        getfield(fac, :U), getfield(fac, :V), getfield(fac, :σ̂),
+        Int(getfield(fac, :scale_exponent)), Int(getfield(fac, :rank)), w, λ)
+end
+
+@inline function _tikhonov_pinv_adj_mul_r1(
+        fac::StaticSVD{Ny, TF, RF, L}, w::SVector{Ny, T},
+        λ::R) where {Ny, TF, RF, L, T, R <: Real}
+    returncode(fac) == SUCCESS || return SVector{Ny, T}(ntuple(_ -> T(NaN), Val(Ny)))
+    return _tikhonov_apply_r1(
+        fac.factors, fac.V, fac.σ̂, Int(fac.scale_exponent), Int(fac.rank), w, λ)
+end
+
 # --- R1 Inner Elimination & Reduced Operators ---
 
 @inline function _inner_tol_r1(
@@ -671,10 +876,20 @@ end
 
 # `linear_inner = true` takes one linear solve from `y = 0`, which solves the inner block only when
 # it is affine in `y`. The inner residual at `y*` (for variable projection, the inner gradient
-# `Φ(y*)ᴴ r(y*)`) is measured against this floor, set by the inner residual at `y = 0`; above it the
-# elimination counts as an inner failure, and the solve goes on.
-@inline function _linear_inner_floor(::Type{R}, fnorm0::R) where {R <: Real}
-    return sqrt(eps(R)) * max(one(R), fnorm0)
+# `Φ(y*)ᴴ r(y*)`, or `Φ(y*)ᴴ r(y*) + λ y*` with Tikhonov regularisation) is measured against this
+# floor, set by the inner residual at `y = 0` and the coarser of the working and factor precisions;
+# above it the elimination counts as an inner failure, and the solve goes on.
+@inline _factor_real_type(
+    ::StaticRectSVD{M, Ny, TF, L, LN, RF}, ::Type{R}) where {M, Ny, TF, L, LN, RF, R} = RF
+@inline _factor_real_type(::StaticSVD{Ny, TF, RF, L}, ::Type{R}) where {
+    Ny, TF, RF, L, R} = RF
+@inline _factor_real_type(fac::DenseSVD, ::Type{R}) where {R} = eltype(fac.S)
+@inline _factor_real_type(fac::DeviceSVD, ::Type{R}) where {R} = eltype(fac.S)
+@inline _factor_real_type(_, ::Type{R}) where {R} = R
+
+@inline function _linear_inner_floor(::Type{R}, fnorm0::R, fac = nothing) where {R <: Real}
+    RF = _factor_real_type(fac, R)
+    return sqrt(max(eps(R), R(eps(RF)))) * max(one(R), fnorm0)
 end
 
 @inline function _eliminate_r1(
@@ -850,13 +1065,15 @@ end
 end
 
 @inline function _eliminate_vp_r1(
-        vp::VariableProjection{P, YI, ZI, LS, JM, true, M, IO},
+        vp::VariableProjection{P, YI, ZI, LS, JM, true, M, IO, IR},
         ::SVector{Ny, T}, z::SVector{Nz, T}, p,
         ::R, Y::SVector{Ny, Int},
         Z::SVector{Nz, Int}) where {
-        P, YI, ZI, LS, JM, M, IO, Ny, Nz, T, R <: Real}
+        P, YI, ZI, LS, JM, M, IO, IR, Ny, Nz, T, R <: Real}
     N = Ny + Nz
     ls_y = Adapt.adapt(ToReal{R}(), getfield(vp, :linsolve))
+    λ = _vp_reg(getfield(vp, :inner_regularization), R)
+    use_reg = _has_vp_reg(λ)
     backend = AutoForwardDiff()
     prob_in = getfield(vp, :prob)
     y_zero = zero(SVector{Ny, T})
@@ -864,25 +1081,38 @@ end
     r0 = prob_in.F(x_zero, p)
     J0 = _inner_jac_r1(backend, prob_in, x_zero, p)
     Φ = J0[:, Y]
-    fac_phi = factorize!!(nothing, ls_y, Φ)
-    dy = ldiv!!(nothing, fac_phi, r0)
+    fac_phi = if use_reg && ls_y isa SVDFactorization
+        factorize!!(nothing, _regularized_svd(ls_y), Φ)
+    else
+        factorize!!(nothing, ls_y, Φ)
+    end
+    dy = use_reg ? _tikhonov_solve_r1(fac_phi, r0, λ) : ldiv!!(nothing, fac_phi, r0)
     y_star = -dy
     x_star = _scatter_yz_r1(y_star, z, Y, Z, Val(N))
     r_star = prob_in.F(x_star, p)
     Φ_star = _inner_jac_r1(backend, prob_in, x_star, p)[:, Y]
-    inner_miss = !(R(rnorm(adjoint(Φ_star) * r_star)) <=
-                   _linear_inner_floor(R, R(rnorm(r0))) * max(one(R), R(rnorm(Φ_star))))
-    failed = (returncode(fac_phi) != SUCCESS) || _is_rank_deficient(fac_phi, Ny) ||
+    scale_g = use_reg ? max(one(R), R(rnorm(Φ_star)) + λ) : max(one(R), R(rnorm(Φ_star)))
+    # both terms of the gradient are formed divided by `2^e_g ≤ scale_g`, so that neither
+    # overflows where the gradient in units of `scale_g` is finite
+    e_g = isfinite(scale_g) ? exponent(scale_g) : 0
+    r_g = map(a -> ldexp2(a, -e_g), r_star)
+    grad_y = use_reg ? (adjoint(Φ_star) * r_g + ldexp2(T(λ), -e_g) * y_star) :
+             (adjoint(Φ_star) * r_g)
+    floor_r0 = use_reg ? _linear_inner_floor(R, R(rnorm(r0)), fac_phi) :
+               _linear_inner_floor(R, R(rnorm(r0)))
+    inner_miss = !(R(rnorm(grad_y)) / ldexp2(scale_g, -e_g) <= floor_r0)
+    rank_fail = use_reg ? false : _is_rank_deficient(fac_phi, Ny)
+    failed = (returncode(fac_phi) != SUCCESS) || rank_fail ||
              !all(isfinite, y_star) || inner_miss
     return y_star, r_star, x_star, failed, 1
 end
 
 @inline function _eliminate_vp_r1(
-        vp::VariableProjection{P, YI, ZI, LS, JM, false, M, IO},
+        vp::VariableProjection{P, YI, ZI, LS, JM, false, M, IO, IR},
         y_init::SVector{Ny, T}, z::SVector{Nz, T}, p,
         fnorm_z_prev::R, Y::SVector{Ny, Int},
         Z::SVector{Nz, Int}) where {
-        P, YI, ZI, LS, JM, M, IO, Ny, Nz, T, R <: Real}
+        P, YI, ZI, LS, JM, M, IO, IR, Ny, Nz, T, R <: Real}
     N = Ny + Nz
     ls_y = Adapt.adapt(ToReal{R}(), _inner_linsolve(getfield(vp, :inner_method)))
     backend = AutoForwardDiff()
@@ -980,39 +1210,48 @@ struct VarProOuterTag{F, R} end
     raw_ls = vp.linear_inner ? getfield(vp, :linsolve) :
              _inner_linsolve(getfield(vp, :inner_method))
     ls_y = Adapt.adapt(ToReal{R}(), raw_ls)
+    λ = _vp_reg(getfield(vp, :inner_regularization), R)
+    use_reg = _has_vp_reg(λ)
     J_full = _inner_jac_r1(AutoForwardDiff(), getfield(vp, :prob), x_star, p)
     Φ = J_full[:, Y]
     D = J_full[:, Z]
-    fac_phi = factorize!!(nothing, ls_y, Φ)
+    fac_phi = if use_reg && ls_y isa SVDFactorization
+        factorize!!(nothing, _regularized_svd(ls_y), Φ)
+    else
+        factorize!!(nothing, ls_y, Φ)
+    end
     P_D = local_array(zero(SMatrix{M, Nz, T, M * Nz}))
     @inbounds for j in 1:Nz
         d_j = SVector{M, T}(ntuple(k -> D[k, j], Val(M)))
-        c_j = ldiv!!(nothing, fac_phi, d_j)
+        c_j = use_reg ? _tikhonov_solve_r1(fac_phi, d_j, λ) : ldiv!!(nothing, fac_phi, d_j)
         proj_j = Φ * c_j
         for k in 1:M
             P_D[k, j] = D[k, j] - proj_j[k]
         end
     end
     J_kaufman = SMatrix{M, Nz, T, M * Nz}(P_D)
-    failed = (returncode(fac_phi) != SUCCESS) || _is_rank_deficient(fac_phi, Ny)
+    rank_fail = use_reg ? false : _is_rank_deficient(fac_phi, Ny)
+    failed = (returncode(fac_phi) != SUCCESS) || rank_fail
     return J_kaufman, Φ, fac_phi, failed
 end
 
 @inline function _varpro_jacobian_r1(
-        vp::VariableProjection{P, YI, ZI, LS, :kaufman, LI, M_T, IO},
+        vp::VariableProjection{P, YI, ZI, LS, :kaufman, LI, M_T, IO, IR},
         x_star::SVector{N, T}, r_star::SVector{M, T}, p,
         Y::SVector{Ny, Int}, Z::SVector{Nz, Int}) where {
-        P, YI, ZI, LS, LI, M_T, IO, N, M, Ny, Nz, T}
+        P, YI, ZI, LS, LI, M_T, IO, IR, N, M, Ny, Nz, T}
     J_kaufman, _, _, failed = _varpro_kaufman_r1(vp, x_star, p, Y, Z, Val(M))
     return J_kaufman, failed
 end
 
 @inline function _varpro_jacobian_r1(
-        vp::VariableProjection{P, YI, ZI, LS, :golub_pereyra, LI, M_T, IO},
+        vp::VariableProjection{P, YI, ZI, LS, :golub_pereyra, LI, M_T, IO, IR},
         x_star::SVector{N, T}, r_star::SVector{M, T}, p,
         Y::SVector{Ny, Int}, Z::SVector{Nz, Int}) where {
-        P, YI, ZI, LS, LI, M_T, IO, N, M, Ny, Nz, T}
+        P, YI, ZI, LS, LI, M_T, IO, IR, N, M, Ny, Nz, T}
     R = real(T)
+    λ = _vp_reg(getfield(vp, :inner_regularization), R)
+    use_reg = _has_vp_reg(λ)
     J_kaufman, Φ, fac_phi, failed = _varpro_kaufman_r1(vp, x_star, p, Y, Z, Val(M))
     prob_in = getfield(vp, :prob)
     TgOut = VarProOuterTag{typeof(prob_in.F), R}
@@ -1034,7 +1273,9 @@ end
             end
             w_j[i] = acc
         end
-        term2_j = _pinv_adj_mul_r1(fac_phi, Φ, SVector{Ny, T}(w_j))
+        term2_j = use_reg ?
+                  _tikhonov_pinv_adj_mul_r1(fac_phi, SVector{Ny, T}(w_j), λ) :
+                  _pinv_adj_mul_r1(fac_phi, Φ, SVector{Ny, T}(w_j))
         for k in 1:M
             GP[k, j] -= term2_j[k]
         end
@@ -1234,6 +1475,14 @@ end
     end
 end
 
+@kernel function _svd_tikhonov_scale_kernel!(
+        tmp, @Const(s_hat), ny::Int, e::Int, λ, s::Int)
+    i = @index(Global, Linear)
+    @inbounds if i <= ny
+        tmp[i] = _tikhonov_svd_coord(s_hat[i], e, tmp[i], λ, s)
+    end
+end
+
 function _gather_vec!(
         dst::AbstractVector, src::AbstractVector,
         idx_h::Vector{Int}, idx_d::AbstractVector{Int})
@@ -1380,6 +1629,102 @@ end
     isgpu(backend) && synchronize(backend)
     mul!(out, fac.U, fac.tmp)
     return out
+end
+
+# R3 Tikhonov-regularised SVD solve `Φ_λ⁺ r = V diag(σ_k / (σ_k² + λ)) Uᴴ r` and adjoint apply
+# `(Φ_λ⁺)ᴴ w = U diag(σ_k / (σ_k² + λ)) Vᴴ w` for host (`DenseSVD`) and device (`DeviceSVD`)
+# factors. `λ` stays in working precision. `_tikhonov_scale!` filters the coordinates in `tmp`
+# and divides them by `2^t`, `t` from `_tikhonov_shift`, before they are rounded, and returns `t`.
+# With the factor type `TF` equal to the working type `T`, `r` (or `w`) is divided by `2^k`,
+# `k` from `rhs_exponent(·, 0)`, into `fac.rhs` (both 0 below the bound), so that neither the
+# products with the orthonormal factors nor a coordinate overflows where the result is finite,
+# and the result is multiplied by `2^(k + t)`. With a wider `TF`, `r` is widened into `fac.rhs`
+# and the whole apply runs in `TF`. With a narrower `TF`, the coordinates `Uᴴ r` (or `Vᴴ w`) are
+# formed and filtered in `T` in the first entries of `out`, so that no component of `r` or `w` is
+# narrowed to `TF`; the filtered coordinates are divided by `2^e_c`, with `e_c` their
+# `matrix_exponent`, before they are narrowed for the reconstruction in `TF`, and the
+# reconstruction is multiplied by `2^(e_c + t)` in `T`.
+@inline function _tikhonov_scale!(tmp::AbstractVector, fac::DenseSVD, λ::AbstractFloat)
+    e = Int(fac.scale_exponent)
+    n = length(fac.S)
+    m = typemin(Int)
+    @inbounds for i in 1:n
+        m = max(m, _tikhonov_coord_exponent(fac.rwork[i], e, tmp[i], λ))
+    end
+    t = _tikhonov_shift(m, n, eltype(tmp))
+    @inbounds for i in 1:n
+        tmp[i] = _tikhonov_svd_coord(fac.rwork[i], e, tmp[i], λ, t)
+    end
+    return t
+end
+
+# The device factor zeroes the columns of `U` past its rank and keeps `σ̂` and `V` there, so the
+# coordinates past the rank are zeroed first: they reach no entry of the result.
+@inline function _tikhonov_scale!(tmp::AbstractVector, fac::DeviceSVD, λ::AbstractFloat)
+    n = length(fac.S)
+    rk = Int(fac.rank)
+    rk < n && fill!(view(tmp, (rk + 1):n), zero(eltype(tmp)))
+    e = Int(fac.scale_exponent)
+    m = mapreduce((y, σ) -> _tikhonov_coord_exponent(σ, e, y, λ), max, tmp, fac.σ̂;
+        init = typemin(Int))
+    t = _tikhonov_shift(m, n, eltype(tmp))
+    backend = get_backend(tmp)
+    _svd_tikhonov_scale_kernel!(backend)(tmp, fac.σ̂, n, e, λ, t; ndrange = n)
+    isgpu(backend) && synchronize(backend)
+    return t
+end
+
+@inline function _tikhonov_apply_r3!(
+        out::AbstractVector{T}, fac::Union{DenseSVD, DeviceSVD}, proj, recon,
+        v::AbstractVector{T}, λ::AbstractFloat) where {T}
+    if returncode(fac) != SUCCESS
+        fill!(out, T(NaN))
+        return out
+    end
+    TF = eltype(fac.tmp)
+    if TF === T
+        k = rhs_exponent(v, 0)
+        if iszero(k)
+            mul!(fac.tmp, proj, v)
+        else
+            v̂ = view(fac.rhs::AbstractVector{T}, 1:length(v))
+            v̂ .= ldexp2.(v, -k)
+            mul!(fac.tmp, proj, v̂)
+        end
+        t = _tikhonov_scale!(fac.tmp, fac, λ)
+        mul!(out, recon, fac.tmp)
+        iszero(k + t) || (out .= ldexp2.(out, k + t))
+    elseif promote_type(T, TF) === TF
+        v_f = view(fac.rhs::AbstractVector{TF}, 1:length(v))
+        v_f .= v
+        mul!(fac.tmp, proj, v_f)
+        t = _tikhonov_scale!(fac.tmp, fac, λ)
+        out_f = view(fac.rhs::AbstractVector{TF}, 1:length(out))
+        mul!(out_f, recon, fac.tmp)
+        out .= T.(ldexp2.(out_f, t))
+    else
+        c = view(out, 1:length(fac.S))
+        mul!(c, proj, v)
+        t = _tikhonov_scale!(c, fac, λ)
+        e_c = matrix_exponent(c)
+        fac.tmp .= TF.(ldexp2.(c, -e_c))
+        out_f = view(fac.rhs::AbstractVector{TF}, 1:length(out))
+        mul!(out_f, recon, fac.tmp)
+        out .= ldexp2.(T.(out_f), e_c + t)
+    end
+    return out
+end
+
+@inline function _tikhonov_solve_r3!(
+        out::AbstractVector{T}, fac::Union{DenseSVD, DeviceSVD}, r::AbstractVector{T},
+        λ::AbstractFloat) where {T}
+    return _tikhonov_apply_r3!(out, fac, adjoint(fac.U), adjoint(fac.VT), r, λ)
+end
+
+@inline function _tikhonov_pinv_adj_mul_r3!(
+        out::AbstractVector{T}, fac::Union{DenseSVD, DeviceSVD}, w::AbstractVector{T},
+        λ::AbstractFloat) where {T}
+    return _tikhonov_apply_r3!(out, fac, fac.VT, fac.U, w, λ)
 end
 
 # --- R3 Workspaces (`BlockElimPrep` and `VarProPrep`) ---
@@ -1915,28 +2260,48 @@ function _schur_jacobian_r3!(
 end
 
 function _eliminate_vp_r3!(
-        ws::VarProPrep{T, R}, vp::VariableProjection{P, YI, ZI, LS, JM, true, M, IO},
-        z::AbstractVector{T}, p) where {T, R, P, YI, ZI, LS, JM, M, IO}
+        ws::VarProPrep{T, R}, vp::VariableProjection{P, YI, ZI, LS, JM, true, M, IO, IR},
+        z::AbstractVector{T}, p) where {T, R, P, YI, ZI, LS, JM, M, IO, IR}
     ny = length(ws.Y_h)
     ls_y = Adapt.adapt(ToReal{R}(), getfield(vp, :linsolve))
+    λ = _vp_reg(getfield(vp, :inner_regularization), R)
+    use_reg = _has_vp_reg(λ)
     prob_in = getfield(vp, :prob)
     fill!(ws.y_trial, zero(T))
     _scatter_yz!(ws.x_buf, ws.y_trial, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
     prob_in.F(ws.r_buf, ws.x_buf, p)
     _inner_jac_r3!(ws.J_buf, ws.inner_prep, prob_in, ws.x_buf, p)
     _extract_submat!(ws.Φ_mat, ws.J_buf, ws.M_h, ws.Y_h, ws.M_d, ws.Y_d)
-    fac_phi = factorize!!(ws.fac_phi, ls_y, ws.Φ_mat)
-    floor_r0 = _linear_inner_floor(R, R(rnorm(ws.r_buf)))
-    ldiv!!(ws.dy_buf, fac_phi, ws.r_buf)
+    fac_phi = if use_reg && ls_y isa SVDFactorization
+        factorize!!(ws.fac_phi, _regularized_svd(ls_y), ws.Φ_mat)
+    else
+        factorize!!(ws.fac_phi, ls_y, ws.Φ_mat)
+    end
+    floor_r0 = use_reg ? _linear_inner_floor(R, R(rnorm(ws.r_buf)), fac_phi) :
+               _linear_inner_floor(R, R(rnorm(ws.r_buf)))
+    if use_reg
+        _tikhonov_solve_r3!(ws.dy_buf, fac_phi, ws.r_buf, λ)
+    else
+        ldiv!!(ws.dy_buf, fac_phi, ws.r_buf)
+    end
     ws.y_warm .= .-ws.dy_buf
     _scatter_yz!(ws.x_buf, ws.y_warm, z, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
     prob_in.F(ws.Fz_buf, ws.x_buf, p)
-    failed = returncode(fac_phi) != SUCCESS || _is_rank_deficient(fac_phi, ny) ||
-             !all(isfinite, ws.y_warm)
+    rank_fail = use_reg ? false : _is_rank_deficient(fac_phi, ny)
+    failed = returncode(fac_phi) != SUCCESS || rank_fail || !all(isfinite, ws.y_warm)
     _inner_jac_r3!(ws.J_buf, ws.inner_prep, prob_in, ws.x_buf, p)
     _extract_submat!(ws.Φ_mat, ws.J_buf, ws.M_h, ws.Y_h, ws.M_d, ws.Y_d)
-    mul!(ws.w_vec, adjoint(ws.Φ_mat), ws.Fz_buf)
-    if failed || !(R(rnorm(ws.w_vec)) <= floor_r0 * max(one(R), R(rnorm(ws.Φ_mat))))
+    scale_g = use_reg ? max(one(R), R(rnorm(ws.Φ_mat)) + λ) :
+              max(one(R), R(rnorm(ws.Φ_mat)))
+    # both terms of the gradient are formed divided by `2^e_g ≤ scale_g` in the scratch column,
+    # so that neither overflows where the gradient in units of `scale_g` is finite
+    e_g = isfinite(scale_g) ? exponent(scale_g) : 0
+    ws.col_m .= ldexp2.(ws.Fz_buf, -e_g)
+    mul!(ws.w_vec, adjoint(ws.Φ_mat), ws.col_m)
+    if use_reg
+        ws.w_vec .+= ldexp2(T(λ), -e_g) .* ws.y_warm
+    end
+    if failed || !(R(rnorm(ws.w_vec)) / ldexp2(scale_g, -e_g) <= floor_r0)
         ws.inner_failures += one(Int32)
     end
     ws.last_inner_iters = 1
@@ -1944,8 +2309,8 @@ function _eliminate_vp_r3!(
 end
 
 function _eliminate_vp_r3!(
-        ws::VarProPrep{T, R}, vp::VariableProjection{P, YI, ZI, LS, JM, false, M, IO},
-        z::AbstractVector{T}, p) where {T, R, P, YI, ZI, LS, JM, M, IO}
+        ws::VarProPrep{T, R}, vp::VariableProjection{P, YI, ZI, LS, JM, false, M, IO, IR},
+        z::AbstractVector{T}, p) where {T, R, P, YI, ZI, LS, JM, M, IO, IR}
     ny = length(ws.Y_h)
     ls_y = Adapt.adapt(ToReal{R}(), _inner_linsolve(getfield(vp, :inner_method)))
     prob_in = getfield(vp, :prob)
@@ -2049,16 +2414,27 @@ function _varpro_kaufman_r3!(
     raw_ls = vp.linear_inner ? getfield(vp, :linsolve) :
              _inner_linsolve(getfield(vp, :inner_method))
     ls_y = Adapt.adapt(ToReal{R}(), raw_ls)
+    λ = _vp_reg(getfield(vp, :inner_regularization), R)
+    use_reg = _has_vp_reg(λ)
     _inner_jac_r3!(ws.J_buf, ws.inner_prep, getfield(vp, :prob), ws.x_buf, p)
     _extract_submat!(ws.Φ_mat, ws.J_buf, ws.M_h, ws.Y_h, ws.M_d, ws.Y_d)
     _extract_submat!(ws.D_mat, ws.J_buf, ws.M_h, ws.Z_h, ws.M_d, ws.Z_d)
-    fac_phi = factorize!!(ws.fac_phi, ls_y, ws.Φ_mat)
-    if returncode(fac_phi) != SUCCESS || _is_rank_deficient(fac_phi, ny)
+    fac_phi = if use_reg && ls_y isa SVDFactorization
+        factorize!!(ws.fac_phi, _regularized_svd(ls_y), ws.Φ_mat)
+    else
+        factorize!!(ws.fac_phi, ls_y, ws.Φ_mat)
+    end
+    rank_fail = use_reg ? false : _is_rank_deficient(fac_phi, ny)
+    if returncode(fac_phi) != SUCCESS || rank_fail
         ws.inner_failures += one(Int32)
     end
     for j in 1:nz
         _extract_col!(ws.col_m, ws.D_mat, j)
-        ldiv!!(ws.w_vec, fac_phi, ws.col_m)
+        if use_reg
+            _tikhonov_solve_r3!(ws.w_vec, fac_phi, ws.col_m, λ)
+        else
+            ldiv!!(ws.w_vec, fac_phi, ws.col_m)
+        end
         mul!(ws.col_m, ws.Φ_mat, ws.w_vec)
         _sub_col!(J_red, ws.D_mat, ws.col_m, j)
     end
@@ -2067,16 +2443,18 @@ end
 
 function _varpro_jacobian_r3!(
         J_red::AbstractMatrix{T}, ws::VarProPrep{T, R},
-        vp::VariableProjection{P, YI, ZI, LS, :kaufman, LI, M, IO},
-        p) where {T, R, P, YI, ZI, LS, LI, M, IO}
+        vp::VariableProjection{P, YI, ZI, LS, :kaufman, LI, M, IO, IR},
+        p) where {T, R, P, YI, ZI, LS, LI, M, IO, IR}
     return _varpro_kaufman_r3!(J_red, ws, vp, p)[1]
 end
 
 function _varpro_jacobian_r3!(
         J_red::AbstractMatrix{T}, ws::VarProPrep{T, R},
-        vp::VariableProjection{P, YI, ZI, LS, :golub_pereyra, LI, M, IO},
-        p) where {T, R, P, YI, ZI, LS, LI, M, IO}
+        vp::VariableProjection{P, YI, ZI, LS, :golub_pereyra, LI, M, IO, IR},
+        p) where {T, R, P, YI, ZI, LS, LI, M, IO, IR}
     _, fac_phi = _varpro_kaufman_r3!(J_red, ws, vp, p)
+    λ = _vp_reg(getfield(vp, :inner_regularization), R)
+    use_reg = _has_vp_reg(λ)
     ny = length(ws.Y_h)
     nz = length(ws.Z_h)
     prob_in = getfield(vp, :prob)
@@ -2092,7 +2470,11 @@ function _varpro_jacobian_r3!(
             _store_col!(ws.dΦ_mat, ws.col_m, i)
         end
         mul!(ws.w_vec, adjoint(ws.dΦ_mat), ws.Fz_buf)
-        _pinv_adj_mul_r3!(ws.col_m, fac_phi, ws.w_vec)
+        if use_reg
+            _tikhonov_pinv_adj_mul_r3!(ws.col_m, fac_phi, ws.w_vec, λ)
+        else
+            _pinv_adj_mul_r3!(ws.col_m, fac_phi, ws.w_vec)
+        end
         _dec_col!(J_red, ws.col_m, j)
     end
     return J_red

@@ -9,6 +9,21 @@ so that a compat-only bump can be told apart from an interface change.
 
 ## [Unreleased]
 
+### New Features
+
+- **Tikhonov regularisation (`inner_regularization`) on `VariableProjection(linear_inner = true)`.**
+  Passing a non-negative real `inner_regularization = λ` solves the regularised linear inner
+  problem `min_y ½‖r(y, z)‖₂² + ½λ‖y‖₂²` via the SVD filter `σᵢ / (σᵢ² + λ)` across R1 (`StaticSVD`,
+  `StaticRectSVD`) and R3 (`DenseSVD`, `DeviceSVD`), together with the regularised Kaufman
+  (first-term approximation, which differs from the true reduced gradient by `O(λ)` when `λ > 0`)
+  and Golub–Pereyra reduced Jacobians. With `inner_regularization > 0` the inner SVD uses the
+  default cutoff of `SVDFactorization` whatever `rtol` it was given: a static or device factor
+  (`StaticSVD`, `StaticRectSVD`, `DeviceSVD`) discards the singular values below it, and a dense
+  host factor (`DenseSVD`) keeps every singular value in the filter. A rank-deficient `Φ` is
+  regularised instead of counting as an inner failure. When `inner_regularization = nothing` (the
+  default), the unregularised path is unchanged with zero overhead. `VariableProjection` gains a
+  ninth type parameter `IR`, the type of the new field `inner_regularization`.
+
 ### Bug Fixes
 
 - **On Julia 1.14 and 1.15, `init` and `solve` no longer raise `MethodError: no method matching

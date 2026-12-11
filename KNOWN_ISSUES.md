@@ -1910,3 +1910,67 @@
   run has reproduced it.
 - **kind:** defect
 - **found:** #186
+
+### K196 · A static or device `SVDFactorization(; rtol)` with `rtol` below the Jacobi sweep tolerance keeps columns that the sweep did not orthogonalise
+
+- **location:** `src/linear/static/svd_rect.jl:84` (`(α ≤ negligible || β ≤ negligible) &&
+  continue` in `jacobi_rect_sweep!`), `src/linear/ka/svd.jl:85`, and the cutoff at
+  `src/linear/static/svd_rect.jl:148`
+- **evidence:** The sweep skips a column pair whose smaller squared norm is at or below
+  `αmax · tol²`, `tol = √m · eps(R)`, so such a column is never rotated against the others. The
+  default `rtol = nothing` cuts at the same `tol · σ̂₁` and drops it; a smaller `rtol`, such as
+  `rtol = 0`, keeps it as a singular direction. For `Φ = [1 δ; 0 0; 0 0]` in `Float32` with
+  `δ = 2^-30`, whose columns are parallel, and `r = (1, 0, 0)`, the static
+  `ldiv!!(nothing, factorize!!(nothing, SVDFactorization(; rtol = 0f0), Φ), r)` returns rank 2 and
+  `y = [1.0, 1.0737418f9]`; the minimum-norm solution is `(1, δ) / (1 + δ²) ≈ [1.0, 9.313226f-10]`,
+  which the dense `DenseSVD` with `rtol = 0` returns. The static default `rtol = nothing` returns
+  rank 1 and `y = [1.0, 0.0]`, within `eps(Float32) · ‖y‖` of it (Julia 1.13.4). The CHANGELOG
+  entry of `SVDFactorization(; rtol)` states that `rtol = 0` keeps every nonzero singular value on
+  every route. The regularised inner solve of `VariableProjection` factorises with the default
+  cutoff and is not affected.
+- **kind:** defect
+- **found:** #187
+
+### K197 · The Tikhonov apply of `VariableProjection` with a factor type narrower than the iterate overflows on a right-hand side near `floatmax`
+
+- **location:** `src/nonlinear/eliminate.jl`, `_tikhonov_apply_r3!` (the branch for a narrower
+  factor type)
+- **evidence:** The branch forms `Uᴴ r` in the working type in the first entries of `out`, so it
+  has no buffer of the working type for `r / 2^k`, and does not divide `r` as the branches of an
+  equal and a wider factor type do. For `Φ = (4, 4, 0)ᵀ` in `Float64` with
+  `SVDFactorization(Float32)`, `r = (b, b, 0)`, `b = 3 · 2^1022` and `λ = 4`,
+  `_tikhonov_solve_r3!` returns `[Inf]`; `Φ_λ⁺ r = 2 (b / 9) ≈ 2.99e307` is finite (Julia
+  1.13.4).
+- **kind:** defect
+- **found:** #187
+
+### K198 · The right-hand-side scaling of the SVD solves rounds a small entry to zero where it alone sets the solution
+
+- **location:** `src/linear/factors.jl:885` (`rhs_exponent`), and its uses in the same-type
+  `ldiv!!` of the dense and static factors and in the Tikhonov applies of `VariableProjection`
+  (`_tikhonov_apply_r1`, `_tikhonov_apply_r3!`)
+- **evidence:** `rhs_exponent` divides `r` by `2^k` when its largest entry is within
+  `headroom(length(r))` bits of `floatmax`, whether or not that entry reaches `Uᴴ r`. An entry
+  within `k` bits of the subnormal range then loses its bits, also where it is the only entry
+  that a kept singular direction reads. For `Φ = (2^-70, 0)ᵀ` in `Float32` and
+  `r = (2^-147, 3 · 2^126)`, `k = 3` rounds `2^-147 / 8` to zero: the static and the dense
+  `ldiv!!` return `[0.0]` instead of `Φ⁺ r = 2^-77`, and `_tikhonov_solve_r1` with `λ = 2^-140`
+  returns `[0.0]` instead of `2^-78` (Julia 1.13.4). The comment of `rhs_exponent` names this
+  loss as the price of the bound.
+- **kind:** defect
+- **found:** #187
+
+### K199 · The affinity check of a regularised linear inner solve accepts a far-off `y*` where `λ` is much larger than `‖Φ‖`
+
+- **location:** `src/nonlinear/eliminate.jl`, `_eliminate_vp_r1` and `_eliminate_vp_r3!` (the
+  check `‖Φ(y*)ᴴ r(y*, z) + λ y*‖ / max(1, ‖Φ(y*)‖ + λ) ≤ √ε max(1, ‖r(0, z)‖)`)
+- **evidence:** The gradient is divided by a scale that grows with `λ`, and the floor grows with
+  `‖r(0, z)‖`, so for a large `λ` and a large residual the check passes a `y*` that is far from
+  the minimiser. For `r = (y + 2^40 y³ - 2^100, z)` with `inner_regularization = 2^100`, in
+  `Float64`, `y* = 1.0` passes: the gradient in units of the scale is about `3 · 2^40`, against a
+  floor of about `2^88`. The ridge objective is `1.6e60` at `y* = 1` and `1.4e42` at `y = 2^20`.
+  In `Float32`, the same case missed only because the gradient overflowed. A cubic term of
+  `2^99` misses in both types (Julia 1.13.4). The choice of the scale and of the floor is a
+  design decision of the check.
+- **kind:** defect
+- **found:** #187
