@@ -3335,7 +3335,7 @@ end
         # misses. So does c = 2^99. The affine residual, c = 0, passes. In Float32 the unscaled
         # gradient terms of both cubic residuals overflow; the check forms them in units of 2^100,
         # and of 2^101 for c = 2^99.
-        @testset "the cubic residual, c = $c_e, $T" for T in (Float32, Float64),
+        @testset "the cubic residual, c = $c_e, $T" for T in REAL_ELTYPES,
             (c_e, miss) in ((40, true), (99, true), (nothing, false))
 
             c3 = c_e === nothing ? zero(T) : ldexp(one(T), c_e)
@@ -3359,12 +3359,11 @@ end
         end
 
         # A residual that overflows at a finite y*: r = (y + c y³ - 2^10, z) with λ = 2^-20 gives
-        # y* ≈ 2^10, where c y*³ ≈ 2^30 c overflows for c = 2^99 in Float32 and c = 2^995 in
-        # Float64, while Φ(y*) = 1 + 3 c y*² stays finite. The bound is then infinite, and the
-        # infinite gradient misses.
-        @testset "an overflowing residual at a finite y*, $T" for (T, c_e) in (
-            (Float32, 99), (Float64, 995))
-            c_inf = ldexp(one(T), c_e)
+        # y* ≈ 2^10, where c y*³ ≈ 2^30 c overflows for c = 2^(emax - 28), emax the exponent of
+        # floatmax (2^99 in Float32 and 2^995 in Float64), while Φ(y*) = 1 + 3 c y*² stays
+        # finite. The bound is then infinite, and the infinite gradient misses.
+        @testset "an overflowing residual at a finite y*, $T" for T in REAL_ELTYPES
+            c_inf = ldexp(one(T), exponent(floatmax(T)) - 28)
             b_inf = ldexp(one(T), 10)
             λ_inf = ldexp(one(T), -20)
             prob_inf = LeastSquaresProblem(
@@ -3393,7 +3392,7 @@ end
         # y* = j η / (1 + λ) rounded to a multiple of η, so the gradient keeps a residue of order
         # η while √ε times its terms rounds to zero. The absolute term of the bound covers that
         # rounding: every case of the sweep passes in R1 and R3.
-        @testset "an affine residual with subnormal terms, $T" for T in (Float32, Float64)
+        @testset "an affine residual with subnormal terms, $T" for T in REAL_ELTYPES
             η = nextfloat(zero(T))
             misses = 0
             for j in 1:24, λ_s in T.((0.7, 1, 3))
@@ -3421,7 +3420,7 @@ end
         # c / 2^e_g is a few η: the residual in units of 2^e_g rounds into the subnormal range,
         # which errs by up to η ‖Φ‖ in the gradient. The absolute term covers it: every case of
         # the sweep passes in R1 and R3, while a term of η ‖Φ‖ / 2^e_g misses all of them.
-        @testset "an affine residual subnormal in units of λ, $T" for T in (Float32, Float64)
+        @testset "an affine residual subnormal in units of λ, $T" for T in REAL_ELTYPES
             η = nextfloat(zero(T))
             λ_e = T === Float64 ? 100 : 60
             misses = 0
@@ -3479,8 +3478,7 @@ end
         # r(y*) is small, Φᴴ r and λ y* cancel, and the check passes at every scale. A cubic term
         # c y₁³ with c = 2^k leaves a gradient of about ‖A‖ c y₁³ / 2, near a sixtieth of the
         # term ‖A‖² ‖y*‖, far above √ε of it, and misses at every scale.
-        @testset "an affine consistent residual, λ ≪ ‖Φ‖², k = $k, $T" for T in (
-                Float32, Float64),
+        @testset "an affine consistent residual, λ ≪ ‖Φ‖², k = $k, $T" for T in REAL_ELTYPES,
             k in (-40, 0, 40)
 
             A = ldexp(one(T), k) * SMatrix{3, 2, T}(3, 1, -2, 1, 0.5, 7)
@@ -3518,7 +3516,7 @@ end
         # λ = 1 and a = f 2^emax, emax the exponent of floatmax, gives y* = 0, a zero gradient
         # and 2^e_g = 2^emax, so ‖Φ‖² / 2^e_g = f² 2^emax overflows for f² ≥ 2 and multiplies
         # ‖y*‖ = 0. The check forms each product from significands and exponents, and passes.
-        @testset "an affine residual near floatmax, f = $f, $T" for T in (Float32, Float64),
+        @testset "an affine residual near floatmax, f = $f, $T" for T in REAL_ELTYPES,
             f in (1.0, 1.5, 1.99)
 
             a_m = T(f) * ldexp(one(T), exponent(floatmax(T)))
@@ -3540,16 +3538,15 @@ end
         end
 
         # A bound whose term overflows before √ε scales it. r = (2^-60 y + c (2^-60 y)³ - 2, z)
-        # with λ = 2^-120 gives y* = 2^60, ‖r(y*)‖ ≈ c and ‖Φ(y*)‖ ≈ 3 c 2^-60. For c = 2^126 in
-        # Float32 and c = 2^1022 in Float64, ‖Φ‖² ‖y*‖ / 2^e_g ≈ 4.5 c overflows, while √ε times
-        # the bracket is finite and far below the gradient ≈ 1.5 c: the cubic residual misses. The
-        # affine residual, c = 0, passes.
-        @testset "a cubic residual with a bound term above floatmax, $T" for (T, c_e) in (
-                (Float32, 126), (Float64, 1022)),
+        # with λ = 2^-120 gives y* = 2^60, ‖r(y*)‖ ≈ c and ‖Φ(y*)‖ ≈ 3 c 2^-60. For
+        # c = 2^(emax - 1), 2^126 in Float32 and 2^1022 in Float64, ‖Φ‖² ‖y*‖ / 2^e_g ≈ 4.5 c
+        # overflows, while √ε times the bracket is finite and far below the gradient ≈ 1.5 c: the
+        # cubic residual misses. The affine residual, c = 0, passes.
+        @testset "a cubic residual with a bound term above floatmax, $T" for T in REAL_ELTYPES,
             (cubic, miss) in ((true, true), (false, false))
 
             s_c = ldexp(one(T), -60)
-            c_c = cubic ? ldexp(one(T), c_e) : zero(T)
+            c_c = cubic ? ldexp(one(T), exponent(floatmax(T)) - 1) : zero(T)
             λ_c = ldexp(one(T), -120)
             prob_c = LeastSquaresProblem(
                 (x, p) -> SVector(s_c * x[1] + c_c * (s_c * x[1])^3 - 2, x[2]), 2)
