@@ -201,8 +201,8 @@ reads it for its refusals and keywords.
 A matrix-free linear solve outside a `Newton` calls the GMRES of a step directly:
 [`init_gmres_workspace`](@ref) allocates a [`GMRESWorkspace`](@ref) once, and each
 [`gmres_solve!`](@ref) solves one right-hand side through a caller's product `jvp_op!(Jv, v)` and
-right preconditioner, allocates nothing on an `Array`, and reports a [`GMRESInfo`](@ref). These
-names are exported, except `matrix_free`, `GMRESWorkspace`, `GMRESInfo`, `init_gmres_workspace`
+right preconditioner, and reports a [`GMRESInfo`](@ref). On an `Array` a solve allocates nothing
+where the product and the preconditioner allocate nothing. These names are exported, except `matrix_free`, `GMRESWorkspace`, `GMRESInfo`, `init_gmres_workspace`
 and `gmres_solve!`, which are public.
 
 ```@docs

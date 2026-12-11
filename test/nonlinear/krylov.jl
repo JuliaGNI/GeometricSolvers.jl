@@ -2784,4 +2784,10 @@ end
         @test preconditioned_allocations(ws, AllocatingProductOperator(S), P, b, β, tol,
             g.maxiter, g.restart; mgs = true) > 0
     end
+
+    # a restart below 1 would never end a cycle: the guard throws before any product
+    for r in (0, -1)
+        @test_throws r"^ArgumentError: gmres_solve! needs restart ≥ 1" gmres_solve!(
+            ws, op, P, b, β, tol, g.maxiter, r; mgs = true)
+    end
 end
