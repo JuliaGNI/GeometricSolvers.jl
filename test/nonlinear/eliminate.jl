@@ -3420,7 +3420,7 @@ end
         # An affine residual r = (a y - c, z) where λ sets the scale 2^e_g of the check and
         # c / 2^e_g is a few η: the residual in units of 2^e_g rounds into the subnormal range,
         # which errs by up to η ‖Φ‖ in the gradient. The absolute term covers it: every case of
-        # the sweep passes in R1 and R3, while all of them missed with a term of η ‖Φ‖ / 2^e_g.
+        # the sweep passes in R1 and R3, while a term of η ‖Φ‖ / 2^e_g misses all of them.
         @testset "an affine residual subnormal in units of λ, $T" for T in (Float32, Float64)
             η = nextfloat(zero(T))
             λ_e = T === Float64 ? 100 : 60
@@ -3449,7 +3449,7 @@ end
         # The same cubic residual at every scale s: r = (y + y³ / s² - 1.3 s, z) with λ = 1, a
         # Float64 problem on a Float32 factor. Its terms are normal Float64 numbers down to
         # s = 2^-300, so the check misses at every scale; an absolute term from the subnormal
-        # range of the factor type let it pass at s ≤ 2^-150.
+        # range of the factor type would let it pass at s ≤ 2^-150.
         @testset "a cubic residual on a Float32 factor, s = 2^$s_e" for s_e in (
             0, -50, -140, -150, -200, -300)
             s = ldexp(1.0, s_e)

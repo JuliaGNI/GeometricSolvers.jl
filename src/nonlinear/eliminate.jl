@@ -140,9 +140,9 @@ instead of counting as an inner failure, with the singular values above the defa
 singular value in the filter of a dense host factor, and the linear solve checks
 ``\\|\\Phi^H r + \\lambda y^*\\|_2 \\le \\sqrt{\\varepsilon}\\,(\\|\\Phi\\|_F \\|r\\|_2 + (\\|\\Phi\\|_F^2 + \\lambda)\\|y^*\\|_2)``
 with ``\\Phi = \\Phi(y^*)`` and ``r = r(y^*, z)``: the gradient of the ridge objective is small
-against its own terms, as rounding leaves it for an affine `r`, up to an absolute term of the
-order of the smallest subnormal of the working type for the rounding of subnormal values. With
-`inner_regularization = nothing` or `0`,
+against its own terms, as rounding leaves it for an affine `r`, up to an absolute term
+proportional to the smallest subnormal of the working type for the rounding of subnormal values.
+With `inner_regularization = nothing` or `0`,
 any inner solver failure or rank-deficient ``\\Phi`` increments `status.step_failures`, and the
 linear solve of `linear_inner = true` checks
 ``\\|\\Phi(y^*)^H r(y^*, z)\\|_2 \\le \\sqrt{\\varepsilon}\\max(1, \\|r(0, z)\\|_2)\\max(1, \\|\\Phi(y^*)\\|_F)``.
@@ -914,11 +914,11 @@ end
 # constants. For a non-affine `r`, `Φ(y*)` and `r(y*)` differ from the linear model that gave
 # `y*`, and the terms cancel only to that difference. The bound scales with `r`, `y` and `λ` as
 # the gradient does. Where a value is subnormal in the working type, its rounding errs by up to
-# `η = nextfloat(0)` absolutely, not by `ε` relatively: with `k = m + n` entries, the rounding of
-# `r / 2^e_g` adds at most `k η ‖Φ‖`, that of `y*` at most `k η (‖Φ‖² + λ) / 2^e_g`, and the
-# products and the sum add `k η` more. That term matters only where the gradient terms are near
-# the subnormal range. A factor of a coarser type scales `Φ` before it factors it, so its own
-# subnormal range adds nothing.
+# `η = nextfloat(0)` absolutely, not by `ε` relatively: with `k` entries in `r` and `y*`, the
+# rounding of `r / 2^e_g` adds at most `k η ‖Φ‖`, that of `y*` at most `k η (‖Φ‖² + λ) / 2^e_g`,
+# and the products and the sum add `k η` more. That term matters only where the gradient terms
+# are near the subnormal range. A factor of a coarser type scales `Φ` before it factors it, so
+# its own subnormal range adds nothing.
 @inline function _ridge_affinity_bound(
         ::Type{R}, nΦ::R, nr_g::R, ny::R, λ::R, e_g::Int, k::Int, fac) where {R <: Real}
     η = nextfloat(zero(R))
