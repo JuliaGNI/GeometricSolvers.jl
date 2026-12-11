@@ -905,7 +905,8 @@ end
 #
 #     ‖Φᴴ r + λ y*‖ ≤ √ε (‖Φ‖ ‖r‖ + (‖Φ‖² + λ) ‖y*‖),
 #
-# with `Φ = Φ(y*)`, `r = r(y*)`, `nr_g = ‖r‖ / 2^e_g`, Frobenius `nΦ` and `2^e_g ≥ (‖Φ‖ + λ) / 2`.
+# with `Φ = Φ(y*)`, `r = r(y*)`, `nr_g = ‖r‖ / 2^e_g`, Frobenius `nΦ`, and `2^e_g ≥ (‖Φ‖ + λ) / 2`
+# where that sum is finite, `2^e_g = 1` where it overflows.
 # For an affine `r = r(0) + Φ y` the gradient vanishes at the exact ridge solution. The SVD is
 # backward stable: it gives `y*` for a `Φ + δΦ`, `‖δΦ‖ = O(ε ‖Φ‖)`, and a filter with relative
 # error `O(ε)`, so `Φᴴ r + λ y* = -δΦᴴ r - Φᴴ δΦ y* + O(ε (‖Φ‖² + λ) ‖y*‖)`. Forming `r(y*)`,
@@ -919,9 +920,10 @@ end
 # and the products and the sum add `k η` more. That term matters only where the gradient terms
 # are near the subnormal range. A factor of a coarser type scales `Φ` before it factors it, so
 # its own subnormal range adds nothing. Each norm enters as the two factors of `_norm_factors`,
-# finite wherever the entries are, and each product of them is formed by `_prod_exp2`, so that a
-# term is `Inf` only where it exceeds `floatmax`, and a finite gradient then passes, and is
-# subnormal only where it is below `floatmin`.
+# finite wherever the entries are and at most `√(2 length)` times the norm, and each product of
+# them is formed by `_prod_exp2`, so that a term is `Inf` only where the exact product of its
+# factors exceeds `floatmax`, and a finite gradient then passes, and is subnormal only where that
+# product is below `floatmin`.
 @inline function _ridge_affinity_bound(
         ::Type{R}, nΦ::NTuple{2, R}, nr_g::NTuple{2, R}, ny::NTuple{2, R}, λ::R, e_g::Int,
         k::Int, fac) where {R <: Real}
@@ -933,11 +935,14 @@ end
 end
 
 # The norm `n = rnorm(a)` as two factors whose product bounds it: `(n, 1)` where `n` is finite,
-# and otherwise, where the norm of finite entries overflows, `(rmaxnorm(a), √length(a))`, at
-# most `√length(a)` times the norm.
+# and otherwise, where the norm of finite entries overflows, `(m, √(c length(a)))`, with `m` the
+# largest real or imaginary part of an entry and `c` 2 for a complex `a`, 1 for a real one. The
+# modulus of a complex entry can overflow where its parts do not, so `m` is no `rmaxnorm`. The
+# factors are finite wherever the entries are, and at most `√(c length(a))` times the norm.
 @inline function _norm_factors(n::R, a) where {R <: Real}
     isfinite(n) && return (n, one(R))
-    return (R(rmaxnorm(a)), sqrt(R(length(a))))
+    m = R(maximum(x -> max(abs(real(x)), abs(imag(x))), a))
+    return (m, sqrt(R(eltype(a) <: Complex ? 2 * length(a) : length(a))))
 end
 
 # `x₁ ⋯ xₙ 2^e` from the significands and the exponents of the `xᵢ` apart: for finite nonzero

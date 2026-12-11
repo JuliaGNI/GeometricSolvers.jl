@@ -3599,26 +3599,28 @@ end
         end
 
         # A residual of finite entries whose norm overflows, ‖Φ‖ small and 2^e_g = 1, with
-        # C = 0.75 floatmax and s = 2^-10. The residual r = (g(y), g(y), z) with
-        # g(y) = s y - 1 + C clamp(y / 128 - 2, 0, 1) and λ = 2^-19 gives y* = 2^9 on the
+        # C = 0.75 floatmax and s = 2^-10; for a complex T, C = 0.75 floatmax (1 + i), whose parts
+        # are finite and whose modulus overflows. The residual r = (g(y), g(y), z) with
+        # g(y) = s y - 1 + C clamp(Re y / 128 - 2, 0, 1) and λ = 2^-19 gives y* = 2^9 on the
         # plateau of the clamp: r(y*) ≈ (C, C), Φ(y*) = (s, s), and the gradient 2 s C is 1 / √ε
-        # times the bound √ε ‖Φ‖ ‖r‖, so the check misses. The norm enters as √3 C, finite. The
-        # affine g(y) = s y - C with λ = 2^-8 gives y* ≈ C / 2 and r(y*) ≈ (-C, -C), whose
-        # gradient terms cancel, and passes.
-        @testset "an overflowing ‖r(y*)‖, plateau = $plateau, $T" for T in REAL_ELTYPES,
+        # times the bound √ε ‖Φ‖ ‖r‖, so the check misses. The norm enters as √3 |C|, or as
+        # √6 0.75 floatmax for a complex T, finite. The affine g(y) = s y - C with λ = 2^-8 gives
+        # y* ≈ C / 2 and r(y*) ≈ (-C, -C), whose gradient terms cancel, and passes.
+        @testset "an overflowing ‖r(y*)‖, plateau = $plateau, $T" for T in ELTYPES,
             (plateau, miss) in ((true, true), (false, false))
 
-            s_r = ldexp(one(T), -10)
-            C_r = T(0.75) * floatmax(T)
-            λ_r = plateau ? ldexp(one(T), -19) : ldexp(one(T), -8)
-            g_r = plateau ? (y -> s_r * y - 1 + C_r * clamp(y / 128 - 2, 0, 1)) :
+            R = real(T)
+            s_r = ldexp(one(R), -10)
+            C_r = T(R(0.75) * floatmax(R) * (T <: Complex ? 1 + im : 1))
+            λ_r = plateau ? ldexp(one(R), -19) : ldexp(one(R), -8)
+            g_r = plateau ? (y -> s_r * y - 1 + C_r * clamp(real(y) / 128 - 2, 0, 1)) :
                   (y -> s_r * y - C_r)
             prob_r = LeastSquaresProblem((x, p) -> SVector(g_r(x[1]), g_r(x[1]), x[2]), 3)
             vp_r = VariableProjection(prob_r, (1,); outer = (2,), inner_regularization = λ_r)
             y_r, r_r, _, f_r, _ = GS._eliminate_vp_r1(vp_r, zero(SVector{1, T}),
-                SVector(zero(T)), nothing, one(T), SVector(1), SVector(2))
+                SVector(zero(T)), nothing, one(R), SVector(1), SVector(2))
             @test all(isfinite, r_r) && !isfinite(rnorm(r_r))
-            plateau && @test isapprox(y_r[1], T(512); rtol = sqrt(eps(T)))
+            plateau && @test isapprox(y_r[1], T(512); rtol = sqrt(eps(R)))
             @test f_r == miss
             vp_r3 = VariableProjection(
                 LeastSquaresProblem(
