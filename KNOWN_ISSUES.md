@@ -1008,7 +1008,8 @@
 ### K129 · `_pinv_adj_mul_r1` does not scale a subnormal `w` up, so the products `Vᴴ w` of the Golub–Pereyra Jacobian run on subnormal numbers
 
 - **location:** `src/nonlinear/eliminate.jl` `fac::StaticRectSVD{M, Ny, TF, L, LN, R},` and
-  `fac::StaticSVD{Ny, TF, R, L},` (`_pinv_adj_mul_r1` of `StaticRectSVD` and `StaticSVD`)
+  `src/nonlinear/eliminate.jl` `fac::StaticSVD{Ny, TF, R, L},` (`_pinv_adj_mul_r1` of
+  `StaticRectSVD` and `StaticSVD`)
 - **evidence:** with `A₀ = [4 1 0.5; 1 5 0.25; 0.5 0.25 3]`, `Φ = 2^k A₀` and
   `w = 2^k (1, -2, 0.5)`, `_pinv_adj_mul_r1(factorize!!(nothing, SVDFactorization(), Φ), Φ, w)`
   at `k = -1060` in `Float64` (`k = -135` in `Float32`) has a relative error against the
@@ -1174,7 +1175,8 @@
 ### K140 · `_pinv_adj_mul_r1` of a subnormal `Φ` and a normal `w` gives `NaN` where the true `(Φ⁺)ᴴ w` has entries above `floatmax`
 
 - **location:** `src/nonlinear/eliminate.jl` `fac::StaticRectSVD{M, Ny, TF, L, LN, R},` and
-  `fac::StaticSVD{Ny, TF, R, L},` (`_pinv_adj_mul_r1` of `StaticRectSVD` and `StaticSVD`)
+  `src/nonlinear/eliminate.jl` `fac::StaticSVD{Ny, TF, R, L},` (`_pinv_adj_mul_r1` of
+  `StaticRectSVD` and `StaticSVD`)
 - **evidence:**
 
   ```julia
@@ -1686,7 +1688,8 @@
 - **location:** `src/globalization/levenbergmarquardt.jl` `return LevenbergMarquardt{R, Val{s}}(`
   (`Val{s}` from the `Symbol` `scaling`), `src/nonlinear/eliminate.jl`
   `li, typeof(inner_options)}(` (`linear_inner` as the type parameter `LI`),
-  `typeof(linsolve), jm, li,` (`jacobian_mode` and `linear_inner` as `JM` and `LI`)
+  `src/nonlinear/eliminate.jl` `typeof(linsolve), jm, li,` (`jacobian_mode` and `linear_inner`
+  as `JM` and `LI`)
 - **evidence:** `Base.return_types` of `f(μ, s) = LevenbergMarquardt(Float64; μ₀ = μ,
   scaling = s)` on `(Float64, Symbol)` gives `LevenbergMarquardt{Float64, Val{_A}} where _A`;
   `BlockEliminated(prob, (1,); outer = (2,), linear_inner = li)` on `(Bool,)` gives
@@ -1724,10 +1727,11 @@
 
 - **location:** `src/nonlinear/eliminate.jl`
   `ws::BlockElimPrep{T, R}, elim::BlockEliminated{P, YI, ZI, EY, EZ, M, false` (`_eliminate_r3!`
-  starts from `ws.y_warm`, which the last inner solve wrote),
+  starts from `ws.y_warm`, which the last inner solve wrote), `src/nonlinear/eliminate.jl`
   `Fz::AbstractVector, oprob::_R3BlockOuterProb` (`residual!!` of the R3 outer problem, called
   once per trial); the R1 outer problem carries the `y` of the accepted point,
-  `y_curr = st.y_warm` and `elim, y_curr, st.fnorm_z_prev, st.Y, st.Z, st.E_y, st.E_z)`
+  `src/nonlinear/eliminate.jl` `y_curr = st.y_warm` and `src/nonlinear/eliminate.jl`
+  `elim, y_curr, st.fnorm_z_prev, st.Y, st.Z, st.E_y, st.E_z)`
 - **evidence:** inner equation `y + y³/3 − z = 0`, outer equation `atan(y − 1) = 0`,
   `BlockEliminated(prob, [1]; outer = [2])`, `Newton(; linsolve = QRFactorization(),
   globalization = LevenbergMarquardt(; μ₀ = 1e-10, μ_min = 1e-10))` from `y = y*(20)`, `z = 20`;
