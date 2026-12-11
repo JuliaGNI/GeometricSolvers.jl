@@ -948,8 +948,8 @@ end
 # `x₁ ⋯ xₙ 2^e` from the significands and the exponents of the `xᵢ` apart: for finite nonzero
 # `xᵢ` the product of the significands lies in `[2^-n, 1)`, so no partial product overflows or
 # underflows, and the result leaves the normal range only where the exact product does.
-@inline function _prod_exp2(e::Int, xs::Vararg{R, N}) where {R <: AbstractFloat, N}
-    parts = map(frexp, xs)
+@inline function _prod_exp2(e::Int, x::R, xs::R...) where {R <: AbstractFloat}
+    parts = map(frexp, (x, xs...))
     return ldexp2(prod(first, parts), e + sum(last, parts))
 end
 
