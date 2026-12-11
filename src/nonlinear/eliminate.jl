@@ -137,8 +137,12 @@ When `inner_regularization` is a positive real number, `linear_inner = true` and
 `linsolve isa SVDFactorization` are required; rank-deficient ``\\Phi`` is regularised smoothly
 instead of counting as an inner failure, with the singular values above the default cutoff of
 `SVDFactorization` (whatever its `rtol`) in the filter of a static or device factor and every
-singular value in the filter of a dense host factor, and inner affinity checks
-``\\|\\Phi(y^*)^H r(y^*, z) + \\lambda y^*\\|_2``. With `inner_regularization = nothing` or `0`,
+singular value in the filter of a dense host factor, and the linear solve checks
+``\\|\\Phi^H r + \\lambda y^*\\|_2 \\le \\sqrt{\\varepsilon}\\,(\\|\\Phi\\|_F \\|r\\|_2 + (\\|\\Phi\\|_F^2 + \\lambda)\\|y^*\\|_2)``
+with ``\\Phi = \\Phi(y^*)`` and ``r = r(y^*, z)``: the gradient of the ridge objective is small
+against its own terms, as rounding leaves it for an affine `r`, up to an absolute term
+proportional to the smallest subnormal of the working type for the rounding of subnormal values.
+With `inner_regularization = nothing` or `0`,
 any inner solver failure or rank-deficient ``\\Phi`` increments `status.step_failures`, and the
 linear solve of `linear_inner = true` checks
 ``\\|\\Phi(y^*)^H r(y^*, z)\\|_2 \\le \\sqrt{\\varepsilon}\\max(1, \\|r(0, z)\\|_2)\\max(1, \\|\\Phi(y^*)\\|_F)``.
@@ -876,9 +880,9 @@ end
 
 # `linear_inner = true` takes one linear solve from `y = 0`, which solves the inner block only when
 # it is affine in `y`. The inner residual at `y*` (for variable projection, the inner gradient
-# `Φ(y*)ᴴ r(y*)`, or `Φ(y*)ᴴ r(y*) + λ y*` with Tikhonov regularisation) is measured against this
-# floor, set by the inner residual at `y = 0` and the coarser of the working and factor precisions;
-# above it the elimination counts as an inner failure, and the solve goes on.
+# `Φ(y*)ᴴ r(y*)`) is measured against this floor, set by the inner residual at `y = 0`; above it
+# the elimination counts as an inner failure, and the solve goes on. With Tikhonov regularisation
+# the gradient `Φ(y*)ᴴ r(y*) + λ y*` is measured against `_ridge_affinity_bound` instead.
 @inline _factor_real_type(
     ::StaticRectSVD{M, Ny, TF, L, LN, RF}, ::Type{R}) where {M, Ny, TF, L, LN, RF, R} = RF
 @inline _factor_real_type(::StaticSVD{Ny, TF, RF, L}, ::Type{R}) where {
@@ -887,9 +891,71 @@ end
 @inline _factor_real_type(fac::DeviceSVD, ::Type{R}) where {R} = eltype(fac.S)
 @inline _factor_real_type(_, ::Type{R}) where {R} = R
 
-@inline function _linear_inner_floor(::Type{R}, fnorm0::R, fac = nothing) where {R <: Real}
+# √ε of the coarser of the working and factor precisions
+@inline function _inner_sqrt_eps(::Type{R}, fac = nothing) where {R <: Real}
     RF = _factor_real_type(fac, R)
-    return sqrt(max(eps(R), R(eps(RF)))) * max(one(R), fnorm0)
+    return sqrt(max(eps(R), R(eps(RF))))
+end
+
+@inline function _linear_inner_floor(::Type{R}, fnorm0::R) where {R <: Real}
+    return _inner_sqrt_eps(R) * max(one(R), fnorm0)
+end
+
+# The bound of the Tikhonov affinity check, in units of `2^e_g`:
+#
+#     ‖Φᴴ r + λ y*‖ ≤ √ε (‖Φ‖ ‖r‖ + (‖Φ‖² + λ) ‖y*‖),
+#
+# with `Φ = Φ(y*)`, `r = r(y*)`, `nr_g = ‖r‖ / 2^e_g`, Frobenius `nΦ`, and `2^e_g ≥ (‖Φ‖ + λ) / 2`
+# where that sum is finite, `2^e_g = 1` where it overflows.
+# For an affine `r = r(0) + Φ y` the gradient vanishes at the exact ridge solution. The SVD is
+# backward stable: it gives `y*` for a `Φ + δΦ`, `‖δΦ‖ = O(ε ‖Φ‖)`, and a filter with relative
+# error `O(ε)`, so `Φᴴ r + λ y* = -δΦᴴ r - Φᴴ δΦ y* + O(ε (‖Φ‖² + λ) ‖y*‖)`. Forming `r(y*)`,
+# with `‖r(0)‖ ≤ ‖r‖ + ‖Φ‖ ‖y*‖`, and the sum add `O(ε)` times the same terms. The computed
+# gradient is then `O(ε)` times the bracket if no product of `Φᴴ (r / 2^e_g)` overflows; `√ε`
+# covers the dimension constants. For a non-affine `r`, `Φ(y*)` and `r(y*)` differ from the
+# linear model that gave `y*`, and the terms cancel only to that difference. The bound scales
+# with `r`, `y` and `λ` as the gradient does. Where a value is subnormal in the working type,
+# its rounding errs by up to `η = nextfloat(0)` absolutely, not by `ε` relatively: with `k`
+# entries in `r` and `y*`, the rounding of `r / 2^e_g` adds at most `k η ‖Φ‖`, that of `y*` at
+# most `k η (‖Φ‖² + λ) / 2^e_g`, and the products and the sum add `k η` more. That term matters
+# only where the gradient terms are near the subnormal range. A factor of a coarser type scales
+# `Φ` before it factors it, so its own subnormal range adds nothing. Each norm enters as the two
+# factors of `_norm_factors`, finite wherever the entries are (in `Float16`, for fewer than about
+# 2^31 of them) and at most `√(2 length)` times the norm, and each product of them is formed by
+# `_prod_exp2`, so that a term is `Inf` only where the exact product of its factors exceeds
+# `floatmax`, and a finite gradient then passes, and is subnormal only where that product is
+# below `floatmin`.
+@inline function _ridge_affinity_bound(
+        ::Type{R}, nΦ::NTuple{2, R}, nr_g::NTuple{2, R}, ny::NTuple{2, R}, λ::R, e_g::Int,
+        k::Int, fac) where {R <: Real}
+    s = _inner_sqrt_eps(R, fac)
+    # the count in at least `Float32`: in `Float16` it overflows from 65520 on
+    kη = R(promote_type(R, Float32)(k) * nextfloat(zero(R)))
+    return _prod_exp2(0, s, nΦ..., nr_g...) + _prod_exp2(-e_g, s, nΦ..., nΦ..., ny...) +
+           _prod_exp2(-e_g, s, λ, ny...) + kη * (one(R) + ldexp2(λ, -e_g)) +
+           _prod_exp2(0, kη, nΦ...) + _prod_exp2(-e_g, kη, nΦ..., nΦ...)
+end
+
+# The norm `n = rnorm(a)` as two factors whose product bounds it: `(n, 1)` where `n` is finite,
+# and otherwise, where the norm of finite entries overflows, `(m, √(c length(a)))`, with `m` the
+# largest real or imaginary part of an entry and `c` 2 for a complex `a`, 1 for a real one. The
+# modulus of a complex entry can overflow where its parts do not, so `m` is no `rmaxnorm`. The
+# factors are at most `√(c length(a))` times the norm, and finite wherever the entries are and,
+# in `Float16`, `c length(a)` is below about 2^32. The root is taken in at least `Float32`, where
+# `c length(a)` is finite: in `Float16` it overflows from 65520 on.
+@inline function _norm_factors(n::R, a) where {R <: Real}
+    isfinite(n) && return (n, one(R))
+    m = R(maximum(x -> max(abs(real(x)), abs(imag(x))), a))
+    S = promote_type(R, Float32)
+    return (m, R(sqrt(S(eltype(a) <: Complex ? 2 * length(a) : length(a)))))
+end
+
+# `x₁ ⋯ xₙ 2^e` from the significands and the exponents of the `xᵢ` apart: for finite nonzero
+# `xᵢ` the product of the significands lies in `[2^-n, 1)`, so no partial product overflows or
+# underflows, and the result leaves the normal range only where the exact product does.
+@inline function _prod_exp2(e::Int, x::R, xs::R...) where {R <: AbstractFloat}
+    parts = map(frexp, (x, xs...))
+    return ldexp2(prod(first, parts), e + sum(last, parts))
 end
 
 @inline function _eliminate_r1(
@@ -1091,16 +1157,25 @@ end
     x_star = _scatter_yz_r1(y_star, z, Y, Z, Val(N))
     r_star = prob_in.F(x_star, p)
     Φ_star = _inner_jac_r1(backend, prob_in, x_star, p)[:, Y]
-    scale_g = use_reg ? max(one(R), R(rnorm(Φ_star)) + λ) : max(one(R), R(rnorm(Φ_star)))
+    nΦ = R(rnorm(Φ_star))
+    scale_g = use_reg ? max(one(R), nΦ + λ) : max(one(R), nΦ)
     # both terms of the gradient are formed divided by `2^e_g ≤ scale_g`, so that neither
     # overflows where the gradient in units of `scale_g` is finite
     e_g = isfinite(scale_g) ? exponent(scale_g) : 0
     r_g = map(a -> ldexp2(a, -e_g), r_star)
     grad_y = use_reg ? (adjoint(Φ_star) * r_g + ldexp2(T(λ), -e_g) * y_star) :
              (adjoint(Φ_star) * r_g)
-    floor_r0 = use_reg ? _linear_inner_floor(R, R(rnorm(r0)), fac_phi) :
-               _linear_inner_floor(R, R(rnorm(r0)))
-    inner_miss = !(R(rnorm(grad_y)) / ldexp2(scale_g, -e_g) <= floor_r0)
+    inner_miss = if use_reg
+        bound = _ridge_affinity_bound(R, _norm_factors(nΦ, Φ_star),
+            _norm_factors(R(rnorm(r_g)), r_g), _norm_factors(R(rnorm(y_star)), y_star), λ, e_g,
+            length(r_g) + Ny, fac_phi)
+        # an entry of `r(y*)` that overflows makes the bound infinite too, so the gradient must
+        # be finite
+        ng = R(rnorm(grad_y))
+        !(isfinite(ng) && ng <= bound)
+    else
+        !(R(rnorm(grad_y)) / ldexp2(scale_g, -e_g) <= _linear_inner_floor(R, R(rnorm(r0))))
+    end
     rank_fail = use_reg ? false : _is_rank_deficient(fac_phi, Ny)
     failed = (returncode(fac_phi) != SUCCESS) || rank_fail ||
              !all(isfinite, y_star) || inner_miss
@@ -2277,8 +2352,8 @@ function _eliminate_vp_r3!(
     else
         factorize!!(ws.fac_phi, ls_y, ws.Φ_mat)
     end
-    floor_r0 = use_reg ? _linear_inner_floor(R, R(rnorm(ws.r_buf)), fac_phi) :
-               _linear_inner_floor(R, R(rnorm(ws.r_buf)))
+    # read only without regularisation, before the solve
+    floor_r0 = use_reg ? zero(R) : _linear_inner_floor(R, R(rnorm(ws.r_buf)))
     if use_reg
         _tikhonov_solve_r3!(ws.dy_buf, fac_phi, ws.r_buf, λ)
     else
@@ -2291,8 +2366,8 @@ function _eliminate_vp_r3!(
     failed = returncode(fac_phi) != SUCCESS || rank_fail || !all(isfinite, ws.y_warm)
     _inner_jac_r3!(ws.J_buf, ws.inner_prep, prob_in, ws.x_buf, p)
     _extract_submat!(ws.Φ_mat, ws.J_buf, ws.M_h, ws.Y_h, ws.M_d, ws.Y_d)
-    scale_g = use_reg ? max(one(R), R(rnorm(ws.Φ_mat)) + λ) :
-              max(one(R), R(rnorm(ws.Φ_mat)))
+    nΦ = R(rnorm(ws.Φ_mat))
+    scale_g = use_reg ? max(one(R), nΦ + λ) : max(one(R), nΦ)
     # both terms of the gradient are formed divided by `2^e_g ≤ scale_g` in the scratch column,
     # so that neither overflows where the gradient in units of `scale_g` is finite
     e_g = isfinite(scale_g) ? exponent(scale_g) : 0
@@ -2301,7 +2376,19 @@ function _eliminate_vp_r3!(
     if use_reg
         ws.w_vec .+= ldexp2(T(λ), -e_g) .* ws.y_warm
     end
-    if failed || !(R(rnorm(ws.w_vec)) / ldexp2(scale_g, -e_g) <= floor_r0)
+    inner_miss = if use_reg
+        bound = _ridge_affinity_bound(R, _norm_factors(nΦ, ws.Φ_mat),
+            _norm_factors(R(rnorm(ws.col_m)), ws.col_m),
+            _norm_factors(R(rnorm(ws.y_warm)), ws.y_warm), λ, e_g, length(ws.col_m) + ny,
+            fac_phi)
+        # an entry of `r(y*)` that overflows makes the bound infinite too, so the gradient must
+        # be finite
+        ng = R(rnorm(ws.w_vec))
+        !(isfinite(ng) && ng <= bound)
+    else
+        !(R(rnorm(ws.w_vec)) / ldexp2(scale_g, -e_g) <= floor_r0)
+    end
+    if failed || inner_miss
         ws.inner_failures += one(Int32)
     end
     ws.last_inner_iters = 1

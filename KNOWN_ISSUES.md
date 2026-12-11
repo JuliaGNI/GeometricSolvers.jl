@@ -1960,17 +1960,19 @@
 - **kind:** defect
 - **found:** #187
 
-### K199 · The affinity check of a regularised linear inner solve accepts a far-off `y*` where `λ` is much larger than `‖Φ‖`
+### K200 · The linear inner solve of `VariableProjection` misses an affine residual whose `‖Φ(y*)‖` overflows when a product `Φᴴ r` overflows
 
-- **location:** `src/nonlinear/eliminate.jl`, `_eliminate_vp_r1` and `_eliminate_vp_r3!` (the
-  check `‖Φ(y*)ᴴ r(y*, z) + λ y*‖ / max(1, ‖Φ(y*)‖ + λ) ≤ √ε max(1, ‖r(0, z)‖)`)
-- **evidence:** The gradient is divided by a scale that grows with `λ`, and the floor grows with
-  `‖r(0, z)‖`, so for a large `λ` and a large residual the check passes a `y*` that is far from
-  the minimiser. For `r = (y + 2^40 y³ - 2^100, z)` with `inner_regularization = 2^100`, in
-  `Float64`, `y* = 1.0` passes: the gradient in units of the scale is about `3 · 2^40`, against a
-  floor of about `2^88`. The ridge objective is `1.6e60` at `y* = 1` and `1.4e42` at `y = 2^20`.
-  In `Float32`, the same case missed only because the gradient overflowed. A cubic term of
-  `2^99` misses in both types (Julia 1.13.4). The choice of the scale and of the floor is a
-  design decision of the check.
+- **location:** `src/nonlinear/eliminate.jl` (`_eliminate_vp_r1` and `_eliminate_vp_r3!`, the
+  power of two `2^e_g` of the affinity check, with and without `inner_regularization`)
+- **evidence:** The check forms the gradient `Φᴴ r + λ y*` divided by `2^e_g ≤ max(1, ‖Φ‖ + λ)`.
+  Where `‖Φ(y*)‖ + λ` overflows, `e_g` is 0, so the products of `Φᴴ r` are formed unscaled. The
+  affine, inconsistent residual `r = (M y - b, M y + b, z)` in `Float32` with
+  `M = 1.5 · 2^127`, `b = 4` and `z = 0` gives `y* = 0` and `r(y*) = (-4, 4, 0)`. Its exact
+  gradient is `-M b + M b = 0`, but the computed products are `-Inf` and `Inf`, and their sum is
+  `NaN`. The check then reports an inner failure: R1 gives `failed = true` and R3 gives
+  `inner_failures = 1`, with `inner_regularization = 1` and with `nothing`. With `b = 1/8` the
+  products stay finite and both paths pass. `main` at df91f05 gives the same verdicts (Julia
+  1.13.5). The Tikhonov bound itself is not at fault: its term `k η ‖Φ‖² / 2^e_g`, in units of
+  `2^e_g`, is `k η ‖Φ‖²` absolutely, whatever `e_g` is.
 - **kind:** defect
-- **found:** #187
+- **found:** #188
