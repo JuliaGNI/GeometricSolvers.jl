@@ -54,11 +54,12 @@ so that a compat-only bump can be told apart from an interface change.
   as a finite bound at most `√(2n)` times larger, for `n` entries (in `Float16` up to about `2³²`
   real or `2³¹` complex entries), so that a term overflows only where its exact value, times these
   factors, exceeds `floatmax`. For an affine `r`, the backward stability of the SVD bounds the
-  computed gradient by `O(ε)` times this bracket, and `√ε` leaves room for the dimension constants.
-  The bound scales with `r`, `y` and `λ` as the gradient does. An absolute term proportional to
-  `nextfloat(0)` of the working type covers the rounding of subnormal values, and a gradient that
-  is not finite misses. The unregularised path (`inner_regularization` `nothing` or zero) is
-  unchanged.
+  computed gradient by `O(ε)` times this bracket where no product in `Φᴴ r` overflows, and `√ε`
+  leaves room for the dimension constants. Where such a product overflows, the gradient is not
+  finite and the check misses (K200). The bound scales with `r`, `y` and `λ` as the gradient
+  does. An absolute term proportional to `nextfloat(0)` of the working type covers the rounding of
+  subnormal values, and a gradient that is not finite misses. The unregularised path
+  (`inner_regularization` `nothing` or zero) is unchanged.
   - **Who is affected:** a caller with `inner_regularization > 0` whose inner residual is not
     affine in `y`. Such a solve can now report the inner miss in `status.step_failures` where the
     old bound accepted it. Affine residuals still pass, with `λ` far above `‖Φ‖` and a large

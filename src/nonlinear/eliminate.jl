@@ -911,19 +911,20 @@ end
 # backward stable: it gives `y*` for a `Φ + δΦ`, `‖δΦ‖ = O(ε ‖Φ‖)`, and a filter with relative
 # error `O(ε)`, so `Φᴴ r + λ y* = -δΦᴴ r - Φᴴ δΦ y* + O(ε (‖Φ‖² + λ) ‖y*‖)`. Forming `r(y*)`,
 # with `‖r(0)‖ ≤ ‖r‖ + ‖Φ‖ ‖y*‖`, and the sum add `O(ε)` times the same terms. The computed
-# gradient is then `O(ε)` times the bracket, and the factor `√ε` leaves room for the dimension
-# constants. For a non-affine `r`, `Φ(y*)` and `r(y*)` differ from the linear model that gave
-# `y*`, and the terms cancel only to that difference. The bound scales with `r`, `y` and `λ` as
-# the gradient does. Where a value is subnormal in the working type, its rounding errs by up to
-# `η = nextfloat(0)` absolutely, not by `ε` relatively: with `k` entries in `r` and `y*`, the
-# rounding of `r / 2^e_g` adds at most `k η ‖Φ‖`, that of `y*` at most `k η (‖Φ‖² + λ) / 2^e_g`,
-# and the products and the sum add `k η` more. That term matters only where the gradient terms
-# are near the subnormal range. A factor of a coarser type scales `Φ` before it factors it, so
-# its own subnormal range adds nothing. Each norm enters as the two factors of `_norm_factors`,
-# finite wherever the entries are (in `Float16`, for fewer than about 2^31 of them) and at most
-# `√(2 length)` times the norm, and each product of them is formed by `_prod_exp2`, so that a
-# term is `Inf` only where the exact product of its factors exceeds `floatmax`, and a finite
-# gradient then passes, and is subnormal only where that product is below `floatmin`.
+# gradient is then `O(ε)` times the bracket where no product in `Φᴴ r` overflows, and `√ε`
+# covers the dimension constants. For a non-affine `r`, `Φ(y*)` and `r(y*)` differ from the
+# linear model that gave `y*`, and the terms cancel only to that difference. The bound scales
+# with `r`, `y` and `λ` as the gradient does. Where a value is subnormal in the working type,
+# its rounding errs by up to `η = nextfloat(0)` absolutely, not by `ε` relatively: with `k`
+# entries in `r` and `y*`, the rounding of `r / 2^e_g` adds at most `k η ‖Φ‖`, that of `y*` at
+# most `k η (‖Φ‖² + λ) / 2^e_g`, and the products and the sum add `k η` more. That term matters
+# only where the gradient terms are near the subnormal range. A factor of a coarser type scales
+# `Φ` before it factors it, so its own subnormal range adds nothing. Each norm enters as the two
+# factors of `_norm_factors`, finite wherever the entries are (in `Float16`, for fewer than about
+# 2^31 of them) and at most `√(2 length)` times the norm, and each product of them is formed by
+# `_prod_exp2`, so that a term is `Inf` only where the exact product of its factors exceeds
+# `floatmax`, and a finite gradient then passes, and is subnormal only where that product is
+# below `floatmin`.
 @inline function _ridge_affinity_bound(
         ::Type{R}, nΦ::NTuple{2, R}, nr_g::NTuple{2, R}, ny::NTuple{2, R}, λ::R, e_g::Int,
         k::Int, fac) where {R <: Real}
