@@ -1007,7 +1007,8 @@
 
 ### K129 · `_pinv_adj_mul_r1` does not scale a subnormal `w` up, so the products `Vᴴ w` of the Golub–Pereyra Jacobian run on subnormal numbers
 
-- **location:** `src/nonlinear/eliminate.jl:557` and `:580` (`_pinv_adj_mul_r1` of
+- **location:** `src/nonlinear/eliminate.jl` `fac::StaticRectSVD{M, Ny, TF, L, LN, R},` and
+  `src/nonlinear/eliminate.jl` `fac::StaticSVD{Ny, TF, R, L},` (`_pinv_adj_mul_r1` of
   `StaticRectSVD` and `StaticSVD`)
 - **evidence:** with `A₀ = [4 1 0.5; 1 5 0.25; 0.5 0.25 3]`, `Φ = 2^k A₀` and
   `w = 2^k (1, -2, 0.5)`, `_pinv_adj_mul_r1(factorize!!(nothing, SVDFactorization(), Φ), Φ, w)`
@@ -1026,14 +1027,16 @@
 
 ### K130 · The R3 `_pinv_adj_mul_r3!` of a `DenseSVD` in `Float32` of a `Float64` matrix near `2^-130` gives `NaN`
 
-- **location:** `src/nonlinear/eliminate.jl:1350` (`_pinv_adj_mul_r3!` of `DenseSVD`)
+- **location:** `src/nonlinear/eliminate.jl` `fac::DenseSVD, w::AbstractVector{T}) where {T}`
+  (`_pinv_adj_mul_r3!` of `DenseSVD`)
 - **evidence:** the method forms `scale = ldexp(one(R), -fac.scale_exponent)` with
   `R = real(eltype(fac.tmp))`, `Float32` for `SVDFactorization(Float32)`. For
   `Φ = 2^-130 A₀` in `Float64`, `A₀ = [4 1 0.5; 1 5 0.25; 0.5 0.25 3]`, the factor has
   `scale_exponent = -128`, `2^128` is `Inf` in `Float32`, and
   `_pinv_adj_mul_r3!(out, factorize!!(init_linear(m, nothing, w), m, Φ), w)` with
   `w = 2^-130 (1, -2, 0.5)` gives `[NaN, -Inf, NaN]`, on `bf08120` and on `091997c`
-  (Julia 1.13.4). The `DeviceSVD` method at `:1311` forms the same product; that it gives `NaN`
+  (Julia 1.13.4). The `DeviceSVD` method at `src/nonlinear/eliminate.jl`
+  `fac::DeviceSVD, w::AbstractVector{T}) where {T}` forms the same product; that it gives `NaN`
   is not verified.
 - **kind:** defect
 - **found:** 2026-11-25
@@ -1171,7 +1174,8 @@
 
 ### K140 · `_pinv_adj_mul_r1` of a subnormal `Φ` and a normal `w` gives `NaN` where the true `(Φ⁺)ᴴ w` has entries above `floatmax`
 
-- **location:** `src/nonlinear/eliminate.jl:557` and `:580` (`_pinv_adj_mul_r1` of
+- **location:** `src/nonlinear/eliminate.jl` `fac::StaticRectSVD{M, Ny, TF, L, LN, R},` and
+  `src/nonlinear/eliminate.jl` `fac::StaticSVD{Ny, TF, R, L},` (`_pinv_adj_mul_r1` of
   `StaticRectSVD` and `StaticSVD`)
 - **evidence:**
 
@@ -1681,9 +1685,11 @@
 
 ### K180 · `LevenbergMarquardt`, `BlockEliminated` and `VariableProjection` with a `Symbol` or `Bool` choice known only at run time do not infer a concrete type
 
-- **location:** `src/globalization/levenbergmarquardt.jl:113-114` (`Val{s}` from the `Symbol`
-  `scaling`), `src/nonlinear/eliminate.jl:282-286` (`linear_inner` as the type parameter `LI`),
-  `:304-308` (`jacobian_mode` and `linear_inner` as `JM` and `LI`)
+- **location:** `src/globalization/levenbergmarquardt.jl` `return LevenbergMarquardt{R, Val{s}}(`
+  (`Val{s}` from the `Symbol` `scaling`), `src/nonlinear/eliminate.jl`
+  `li, typeof(inner_options)}(` (`linear_inner` as the type parameter `LI`),
+  `src/nonlinear/eliminate.jl` `typeof(linsolve), jm, li,` (`jacobian_mode` and `linear_inner`
+  as `JM` and `LI`)
 - **evidence:** `Base.return_types` of `f(μ, s) = LevenbergMarquardt(Float64; μ₀ = μ,
   scaling = s)` on `(Float64, Symbol)` gives `LevenbergMarquardt{Float64, Val{_A}} where _A`;
   `BlockEliminated(prob, (1,); outer = (2,), linear_inner = li)` on `(Bool,)` gives
@@ -1719,10 +1725,13 @@
 
 ### K182 · On an array iterate, the inner solve of `BlockEliminated` at an outer trial after a rejected one starts from the inner iterate of the rejected trial, where a static iterate starts from that of the accepted point
 
-- **location:** `src/nonlinear/eliminate.jl:1775-1778` (`_eliminate_r3!` starts from
-  `ws.y_warm`, which the last inner solve wrote), `:2221-2227` (`residual!!` of the R3 outer
-  problem, called once per trial); the R1 outer problem carries the `y` of the accepted point,
-  `:2662` and `:2671-2672`
+- **location:** `src/nonlinear/eliminate.jl`
+  `ws::BlockElimPrep{T, R}, elim::BlockEliminated{P, YI, ZI, EY, EZ, M, false` (`_eliminate_r3!`
+  starts from `ws.y_warm`, which the last inner solve wrote), `src/nonlinear/eliminate.jl`
+  `Fz::AbstractVector, oprob::_R3BlockOuterProb` (`residual!!` of the R3 outer problem, called
+  once per trial); the R1 outer problem carries the `y` of the accepted point,
+  `src/nonlinear/eliminate.jl` `y_curr = st.y_warm` and `src/nonlinear/eliminate.jl`
+  `elim, y_curr, st.fnorm_z_prev, st.Y, st.Z, st.E_y, st.E_z)`
 - **evidence:** inner equation `y + y³/3 − z = 0`, outer equation `atan(y − 1) = 0`,
   `BlockEliminated(prob, [1]; outer = [2])`, `Newton(; linsolve = QRFactorization(),
   globalization = LevenbergMarquardt(; μ₀ = 1e-10, μ_min = 1e-10))` from `y = y*(20)`, `z = 20`;
@@ -1884,7 +1893,9 @@
 
 ### K194 · On Julia 1.14, `VariableProjection` and `BlockEliminated` with the default `jacobian_mode` and `linear_inner` do not infer a concrete type
 
-- **location:** `test/nonlinear/eliminate.jl:452` (`@inferred ctor(…)`, in the testset at `:434`)
+- **location:** `test/nonlinear/eliminate.jl`
+  `vp = @inferred ctor(prob_ls, idx((1, 2)), idx((3,)), m)` (`@inferred ctor(…)`, in the testset
+  `"The constructors infer a concrete type from runtime arguments"`)
 - **evidence:** On the `pre` job (run 47914689961, job 146961251980) and locally with
   `julia +1.14` (1.14.0-beta2), `@inferred vp_default(prob_ls, idx((1, 2)), idx((3,)), m)`
   raises "return type `VariableProjection{…, :kaufman, true, …}` does not match inferred return
@@ -1959,20 +1970,3 @@
   loss as the price of the bound.
 - **kind:** defect
 - **found:** #187
-
-### K200 · The linear inner solve of `VariableProjection` misses an affine residual whose `‖Φ(y*)‖` overflows when a product `Φᴴ r` overflows
-
-- **location:** `src/nonlinear/eliminate.jl` (`_eliminate_vp_r1` and `_eliminate_vp_r3!`, the
-  power of two `2^e_g` of the affinity check, with and without `inner_regularization`)
-- **evidence:** The check forms the gradient `Φᴴ r + λ y*` divided by `2^e_g ≤ max(1, ‖Φ‖ + λ)`.
-  Where `‖Φ(y*)‖ + λ` overflows, `e_g` is 0, so the products of `Φᴴ r` are formed unscaled. The
-  affine, inconsistent residual `r = (M y - b, M y + b, z)` in `Float32` with
-  `M = 1.5 · 2^127`, `b = 4` and `z = 0` gives `y* = 0` and `r(y*) = (-4, 4, 0)`. Its exact
-  gradient is `-M b + M b = 0`, but the computed products are `-Inf` and `Inf`, and their sum is
-  `NaN`. The check then reports an inner failure: R1 gives `failed = true` and R3 gives
-  `inner_failures = 1`, with `inner_regularization = 1` and with `nothing`. With `b = 1/8` the
-  products stay finite and both paths pass. `main` at df91f05 gives the same verdicts (Julia
-  1.13.5). The Tikhonov bound itself is not at fault: its term `k η ‖Φ‖² / 2^e_g`, in units of
-  `2^e_g`, is `k η ‖Φ‖²` absolutely, whatever `e_g` is.
-- **kind:** defect
-- **found:** #188
