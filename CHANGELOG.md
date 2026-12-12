@@ -30,8 +30,6 @@ so that a compat-only bump can be told apart from an interface change.
   ran no Arnoldi step and restarted without end; only the `GMRES` constructor checked the value,
   and a direct call does not pass through it. The guard runs before any product.
 
-### Bug Fixes
-
 - **The linear inner solve of `VariableProjection(linear_inner = true)` no longer reports an inner
   failure for an affine residual whose `‖Φ(y*)‖` overflows (K200).** The affinity check forms the
   gradient `Φᴴ r` (plus `λ y*` with `inner_regularization = λ > 0`) in units of a power of two
