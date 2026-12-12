@@ -9,7 +9,26 @@ so that a compat-only bump can be told apart from an interface change.
 
 ## [Unreleased]
 
+### New Features
+
+- **`GMRESWorkspace`, `GMRESInfo`, `init_gmres_workspace` and `gmres_solve!` are public.**
+  Downstream packages call `gmres_solve!` directly for matrix-free linear solves outside a
+  `Newton`, with their own product and right preconditioner. These names are not exported; reach
+  them as `GeometricSolvers.name`. Their docstrings now state the contract of a direct call: the
+  solve starts from `d = 0`, `ws.d` holds the direction and the next call overwrites it,
+  `apply_preconditioner!` writes `M⁻¹ v` in place, `GMRESInfo.iterations` counts the Arnoldi
+  products only, and `GMRESInfo.resnorm` is the Givens estimate of the last cycle except on a
+  basis stored in another type, where it is the true residual. The API page lists them under the
+  matrix-free Krylov solves instead of the internals. A new test solves a complex system with a
+  dense skew-Hermitian part, `N = 16` and `N = 128`, in `Float32` and `Float64`, through these names
+  with a callable-struct operator and a diagonal right preconditioner, and checks that a warm
+  solve allocates nothing.
+
 ### Bug Fixes
+
+- **`gmres_solve!` throws `ArgumentError` for `restart < 1`.** A direct call with `restart ≤ 0`
+  ran no Arnoldi step and restarted without end; only the `GMRES` constructor checked the value,
+  and a direct call does not pass through it. The guard runs before any product.
 
 - **The linear inner solve of `VariableProjection(linear_inner = true)` no longer reports an inner
   failure for an affine residual whose `‖Φ(y*)‖` overflows (K200).** The affinity check forms the

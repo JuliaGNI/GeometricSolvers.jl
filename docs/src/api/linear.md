@@ -196,8 +196,14 @@ is quasi-minimal, and with `memory` at least the iteration count its iterate is 
 unrestarted `GMRES` with modified Gram–Schmidt. Both take the forcing terms and the right
 preconditioner of `GMRES`, the line searches and [`Static`](@ref), and no [`DogLeg`](@ref).
 [`matrix_free`](@ref) is the trait that marks a linear method of this section, and a `Newton`
-reads it for its refusals and keywords. These names are exported, except `matrix_free`, which is
-public.
+reads it for its refusals and keywords.
+
+A matrix-free linear solve outside a `Newton` calls the GMRES of a step directly:
+[`init_gmres_workspace`](@ref) allocates a [`GMRESWorkspace`](@ref) once, and each
+[`gmres_solve!`](@ref) solves one right-hand side through a caller's product `jvp_op!(Jv, v)` and
+right preconditioner, and reports a [`GMRESInfo`](@ref). On an `Array` a solve allocates nothing
+where the product and the preconditioner allocate nothing. These names are exported, except `matrix_free`, `GMRESWorkspace`, `GMRESInfo`, `init_gmres_workspace`
+and `gmres_solve!`, which are public.
 
 ```@docs
 GMRES
@@ -205,6 +211,10 @@ MINRESQLP
 BiCGStab
 DQGMRES
 matrix_free
+GMRESWorkspace
+init_gmres_workspace
+GMRESInfo
+gmres_solve!
 AbstractForcingTerm
 EisenstatWalkerChoice2
 EisenstatWalkerChoice1

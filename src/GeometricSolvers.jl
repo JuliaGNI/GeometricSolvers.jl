@@ -69,6 +69,7 @@ public solve!!, sciml_retcode, certify, needs_jacobian
 public continuation_steps
 public matrix_free
 public fallback_member
+public GMRESWorkspace, GMRESInfo, init_gmres_workspace, gmres_solve!
 
 include("base/returncodes.jl")
 include("base/status.jl")
