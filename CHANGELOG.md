@@ -7,6 +7,28 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [Unreleased]
+
+### Bug Fixes
+
+- **The linear inner solve of `VariableProjection(linear_inner = true)` no longer reports an inner
+  failure for an affine residual whose `‖Φ(y*)‖` overflows (K200).** The affinity check forms the
+  gradient `Φᴴ r` (plus `λ y*` with `inner_regularization = λ > 0`) in units of a power of two
+  `2ᵉ` near `max(1, ‖Φ‖_F + λ)`. Where that sum overflowed, `2ᵉ` was 1, so the products of
+  `Φᴴ r` were formed unscaled: for `r = (M y − 4, M y + 4, z)` with `M = 1.5 · 2¹²⁷` in `Float32`,
+  the exact gradient at `y* = 0` is `−4M + 4M = 0`, but the computed products were `−Inf` and
+  `Inf`, their sum `NaN`, and the check missed. Now a norm of finite entries above `floatmax`
+  enters through the largest real or imaginary part of an entry times `√n`, or `√(2n)` for complex
+  entries, for `n` entries, as in the Tikhonov bound, so `2ᵉ` follows `‖Φ‖_F` up to that factor.
+  The check without regularisation compares `‖Φᴴ r‖ / max(1, ‖Φ‖_F)` with
+  `√ε max(1, ‖r(0, z)‖)`, and its divisor is also formed in units of `2ᵉ`: it stays finite where
+  `‖Φ‖_F` overflows, and can then be up to `√(2n)` times `‖Φ‖_F`. Before, a finite gradient
+  divided by the overflowed `‖Φ‖_F` was zero, and such a gradient passed whatever its size.
+  - **Who is affected:** a caller whose inner Jacobian `Φ(y*)` has a Frobenius norm above
+    `floatmax`. An affine residual there now passes, with and without regularisation, and a
+    residual that is not affine still misses.
+
+
 ## [0.1.7] — 2026-12-11
 
 ### New Features
