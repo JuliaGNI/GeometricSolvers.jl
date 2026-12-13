@@ -48,6 +48,12 @@ struct HoldsUnionAll
     plan::TypeVarField
 end
 
+# A field of an array type with no element type: the walk unwraps `Vector{T} where T` to the
+# body `Vector{T}`, whose `eltype` throws on the free `T`
+struct HoldsArrayUnionAll
+    v::Vector
+end
+
 # A tuple field type with a `Vararg` of duals
 struct HoldsVarargDuals
     t::Tuple{Vararg{ForwardDiff.Dual{ImplicitTestTagA, Float64, 1}}}
@@ -1041,6 +1047,12 @@ end
     d = ForwardDiff.Dual{ImplicitTestTagA}(4.0, 1.0)
     p = (d, HoldsUnionAll(TypeVarField{Int, Float64}(1.0)))
     @test GeometricSolvers.validate_dual_types(Float64, typeof(p)) === D
+
+    # the body of an array `UnionAll` holds no dual, and a concrete dual array still does
+    @test !GeometricSolvers._has_dual_in_type(Tuple{Vector})
+    @test !GeometricSolvers._has_dual_in_type(HoldsArrayUnionAll)
+    @test GeometricSolvers.has_dual_type(Tuple{HoldsArrayUnionAll, D}) === true
+    @test GeometricSolvers._has_dual_in_type(Tuple{HoldsArrayUnionAll, Vector{D}})
 
     @test GeometricSolvers._has_dual_in_type(Tuple{Vararg{D}})
     @test GeometricSolvers._has_dual_in_type(HoldsVarargDuals)

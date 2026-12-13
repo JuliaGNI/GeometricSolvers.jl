@@ -30,6 +30,9 @@ function _collect_dual_types!(duals::Vector{DataType}, T, seen::IdSet{Any})
         end
         return nothing
     elseif T <: AbstractArray
+        # `Vector{T}`, the body of `Vector{T} where T`: `eltype` throws on a free type variable,
+        # and a free element type holds no dual
+        Base.has_free_typevars(T) && return nothing
         E = eltype(T)
         E isa Type && E !== T && _collect_dual_types!(duals, E, seen)
         return nothing
