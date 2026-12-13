@@ -30,10 +30,14 @@ function _collect_dual_types!(duals::Vector{DataType}, T, seen::IdSet{Any})
         end
         return nothing
     elseif T <: AbstractArray
-        # `Vector{T}`, the body of `Vector{T} where T`: `eltype` throws on a free type variable,
-        # and a free element type holds no dual
-        Base.has_free_typevars(T) && return nothing
-        E = eltype(T)
+        # the element type is the first parameter of the `AbstractArray` supertype. `eltype` can
+        # throw where it is free, as in `Vector{T}`, the body of `Vector{T} where T`; a free element
+        # type is a `TypeVar` and holds no dual, and a free dimension, as in `Array{D, N}`, hides none
+        A = T
+        while A.name.wrapper !== AbstractArray
+            A = supertype(A)
+        end
+        E = A.parameters[1]
         E isa Type && E !== T && _collect_dual_types!(duals, E, seen)
         return nothing
     elseif T <: Tuple

@@ -15,8 +15,10 @@ so that a compat-only bump can be told apart from an interface change.
   `UndefVarError: E not defined in static parameter matching`.** The walk that looks for
   `ForwardDiff.Dual` types in the parameters unwrapped a field type such as `Vector` (that is,
   `Vector{T} where T`) to its body and called `eltype` on it, which throws for the free `T`. It now
-  skips such an array type: a free element type holds no dual. A variational integrator of
-  NonlinearIntegrators met it on a two-degree-of-freedom problem.
+  reads the element type as the first parameter of the array's `AbstractArray` supertype: a free
+  element type holds no dual, and an array type with a free dimension and a dual element type, such
+  as a field `a::Array{T}` of a parameter struct with `T` a `Dual`, is still detected. A
+  variational integrator of NonlinearIntegrators met it on a two-degree-of-freedom problem.
 
 ## [0.1.8] — 2026-12-12
 

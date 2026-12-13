@@ -1053,6 +1053,11 @@ end
     @test !GeometricSolvers._has_dual_in_type(HoldsArrayUnionAll)
     @test GeometricSolvers.has_dual_type(Tuple{HoldsArrayUnionAll, D}) === true
     @test GeometricSolvers._has_dual_in_type(Tuple{HoldsArrayUnionAll, Vector{D}})
+    # a free dimension leaves the element type of the body defined
+    @test GeometricSolvers._has_dual_in_type(Tuple{Array{D}})
+    @test GeometricSolvers._has_dual_in_type(Tuple{SVector{N, D} where {N}})
+    @test GeometricSolvers._has_dual_in_type(Tuple{Array{Complex{D}}})
+    @test !GeometricSolvers._has_dual_in_type(Tuple{AbstractVector{<:ForwardDiff.Dual}})
 
     @test GeometricSolvers._has_dual_in_type(Tuple{Vararg{D}})
     @test GeometricSolvers._has_dual_in_type(HoldsVarargDuals)
