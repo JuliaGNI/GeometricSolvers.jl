@@ -7,6 +7,19 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [Unreleased]
+
+### Bug Fixes
+
+- **A solve whose parameters hold an array type with no element type no longer throws
+  `UndefVarError: E not defined in static parameter matching`.** The walk that looks for
+  `ForwardDiff.Dual` types in the parameters unwrapped a field type such as `Vector` (that is,
+  `Vector{T} where T`) to its body and called `eltype` on it, which throws for the free `T`. It now
+  reads the element type as the first parameter of the array's `AbstractArray` supertype: a free
+  element type holds no dual, and an array type with a free dimension and a dual element type, such
+  as a field `a::Array{T}` of a parameter struct with `T` a `Dual`, is still detected. A
+  variational integrator of NonlinearIntegrators met it on a two-degree-of-freedom problem.
+
 ## [0.1.8] — 2026-12-12
 
 ### New Features
