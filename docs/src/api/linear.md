@@ -121,13 +121,15 @@ five dense factorisations above, `solve!(solver, b)` returns the solution and a
 the same buffers on an array. A square system takes every factorisation, an `m × n` system with `m > n` the least-squares solution through QR and SVD, and
 one with `m < n` the minimum-norm solution through the SVD of `Aᴴ`, or a QR of `Aᴴ` on a static
 matrix and a host array. The status carries the numerical rank of an SVD. These names are
-exported.
+exported. [`linear_solver_type`](@ref) gives the type of the solver of a square host matrix from
+the method and the element type alone; it is public and reached as `GeometricSolvers.linear_solver_type`.
 
 ```@docs
 LinearProblem
 LinearSolver
 LinearStatus
 refactorize!!
+linear_solver_type
 ```
 
 ## Matrix-free Krylov solves

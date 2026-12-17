@@ -495,7 +495,7 @@ function init_linear(m::LUFactorization, ::Nothing, x::AbstractVector{T}) where 
     factors = similar(x, F, n, n)
     ipiv = Vector{BlasInt}(undef, n)
     rhs = F === T ? nothing : similar(x, F, n)
-    return DenseLU(factors, ipiv, rhs, 0, 0)
+    return checked_host_factor(m, x, DenseLU(factors, ipiv, rhs, 0, 0))
 end
 
 function init_linear(
@@ -517,7 +517,7 @@ function init_linear(m::QRFactorization, ::Nothing, x::AbstractVector{T}) where 
     τ = similar(x, F, n)
     work = similar(x, F, qr_work_length(factors, τ))
     rhs = F === T ? nothing : similar(x, F, n)
-    return DenseQR(factors, τ, work, rhs, 0, 0)
+    return checked_host_factor(m, x, DenseQR(factors, τ, work, rhs, 0, 0))
 end
 
 function init_linear(
@@ -545,7 +545,8 @@ function init_linear(
     work = similar(x, F, svd_work_length(factors, S, U, VT, rwork))
     tmp = similar(x, F, n)
     rhs = F === T ? nothing : similar(x, F, n)
-    return DenseSVD(factors, U, S, VT, work, rwork, tmp, rhs, 0, 0, 0)
+    fac = DenseSVD(factors, U, S, VT, work, rwork, tmp, rhs, 0, 0, 0)
+    return checked_host_factor(m, x, fac)
 end
 
 function init_linear(
@@ -573,7 +574,7 @@ function init_linear(
     ipiv = Vector{BlasInt}(undef, n)
     work = similar(x, F, ldlt_work_length(factors, ipiv))
     rhs = F === T ? nothing : similar(x, F, n)
-    return DenseLDLT(factors, ipiv, work, rhs, 0, 0, true)
+    return checked_host_factor(m, x, DenseLDLT(factors, ipiv, work, rhs, 0, 0, true))
 end
 
 function init_linear(
@@ -593,7 +594,7 @@ function init_linear(
     n = length(x)
     factors = similar(x, F, n, n)
     rhs = F === T ? nothing : similar(x, F, n)
-    return DenseCholesky(factors, rhs, 0, 0)
+    return checked_host_factor(m, x, DenseCholesky(factors, rhs, 0, 0))
 end
 
 function init_linear(
@@ -605,6 +606,38 @@ function init_linear(
     status = similar(x, Int32, 2)
     return DeviceCholesky(factors, rhs, 0, 0, status)
 end
+
+# The type of the square factor that `init_linear(method, nothing, x)` builds on an `x::Vector{T}`,
+# which `linear_solver_type` reads. `checked_host_factor` asserts it on every such factor, so that
+# the two cannot differ; inference decides the assertion, which costs nothing at run time.
+function host_factor_type(m::LUFactorization, ::Type{T}) where {T <: Number}
+    F = factor_eltype(m, T)
+    return DenseLU{Matrix{F}, Vector{BlasInt}, host_rhs_type(F, T)}
+end
+function host_factor_type(m::QRFactorization, ::Type{T}) where {T <: Number}
+    F = factor_eltype(m, T)
+    return DenseQR{Matrix{F}, Vector{F}, Vector{F}, host_rhs_type(F, T)}
+end
+function host_factor_type(m::SVDFactorization, ::Type{T}) where {T <: Number}
+    F = factor_eltype(m, T)
+    R = real(F)
+    V = host_rhs_type(F, T)
+    return DenseSVD{Matrix{F}, Vector{R}, Vector{F}, Vector{R}, Vector{F}, V}
+end
+function host_factor_type(m::LDLTFactorization, ::Type{T}) where {T <: Number}
+    F = factor_eltype(m, T)
+    return DenseLDLT{Matrix{F}, Vector{BlasInt}, Vector{F}, host_rhs_type(F, T)}
+end
+function host_factor_type(m::CholeskyFactorization, ::Type{T}) where {T <: Number}
+    F = factor_eltype(m, T)
+    return DenseCholesky{Matrix{F}, host_rhs_type(F, T)}
+end
+
+# The right-hand-side buffer of a factor in `F` for the working element type `T`.
+host_rhs_type(::Type{F}, ::Type{T}) where {F, T} = F === T ? Nothing : Vector{F}
+
+@inline checked_host_factor(m, ::Vector{T}, fac) where {T} = fac::host_factor_type(m, T)
+@inline checked_host_factor(m, ::AbstractVector, fac) = fac
 
 const AnyStaticFactor = Union{StaticLU, StaticQR, StaticSVD, StaticLDLT, StaticCholesky}
 const AnyDenseFactor = Union{DenseLU, DenseQR, DenseSVD, DenseLDLT, DenseCholesky}

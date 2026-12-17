@@ -7,6 +7,21 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [Unreleased] — targeting 0.1.10
+
+### New Features
+
+- **`linear_solver_type(method, T)` is public: the type of the `LinearSolver` that
+  `init(LinearProblem(A), method)` returns for a square `A::Matrix{T}`.** A downstream package can
+  now give a field that holds such a solver a concrete type before any matrix exists, without
+  rebuilding the type parameters of `LinearSolver` and of the dense factors itself, which is where
+  a mixed precision such as `LUFactorization(Float32)` on a `Float64` matrix gave a wrong
+  right-hand-side buffer type. The factor part of the type is asserted by every square dense factor
+  that `init_linear` builds on a host `Vector`, so that the function and the constructor cannot
+  differ. The name is not exported; reach it as `GeometricSolvers.linear_solver_type`. It covers
+  the five dense factorisations, with and without a factorisation precision; a rectangular matrix,
+  a static matrix and a device array are not covered.
+
 ## [0.1.9] — 2026-12-13
 
 ### Bug Fixes

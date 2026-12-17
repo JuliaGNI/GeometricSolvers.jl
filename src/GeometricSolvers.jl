@@ -68,6 +68,7 @@ export BatchParams, BatchSummary, BatchEliminated, DepositedMoments, batch_summa
 public solve!!, sciml_retcode, certify, needs_jacobian
 public continuation_steps
 public matrix_free
+public linear_solver_type
 public fallback_member
 public GMRESWorkspace, GMRESInfo, init_gmres_workspace, gmres_solve!
 
