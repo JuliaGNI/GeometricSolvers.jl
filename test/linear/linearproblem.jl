@@ -931,3 +931,52 @@ end
     @test_throws r"^MethodError: no method matching factorize!!\(::GeometricSolvers\.DenseSVD" init(
         LinearProblem(wellcond(BigFloat, 3, 3)), SVDFactorization())
 end
+
+# Every method in its working precision and in a factorisation precision of `Float32` and
+# `Float64`, which is narrower, equal or wider than `T`. The host SVD of a `BigFloat` factor has no
+# method, so `init` builds no such solver.
+const FACTORISATIONS = (
+    LUFactorization, QRFactorization, SVDFactorization, LDLTFactorization,
+    CholeskyFactorization)
+const TYPED_METHODS = (SQUARE..., map(M -> M(Float32), FACTORISATIONS)...,
+    map(M -> M(Float64), FACTORISATIONS)...)
+
+@testset "linear_solver_type: $T, $method" for T in (Float64, Float32, ComplexF64, BigFloat),
+    method in TYPED_METHODS
+
+    factor_eltype(method, T) === BigFloat && method isa SVDFactorization && continue
+    ST = @inferred GeometricSolvers.linear_solver_type(method, T)
+    @test isconcretetype(ST)
+    for n in (1, 4)
+        solver = init(LinearProblem(square_matrix(T, n, method)), method)
+        @test typeof(solver) === ST
+    end
+    F = factor_eltype(method, T)
+    @test fieldtype(fieldtype(ST, :factor), :rhs) === (F === T ? Nothing : Vector{F})
+end
+
+@testset "linear_solver_type: the public name and the refusals of init" begin
+    @test Base.ispublic(GeometricSolvers, :linear_solver_type)
+    @test !Base.isexported(GeometricSolvers, :linear_solver_type)
+    bytes = allocations(GeometricSolvers.linear_solver_type, LUFactorization(Float32), Float64)
+    @test bytes == 0
+    @test_throws ArgumentError(
+        "a LinearProblem is solved by a dense factorisation, got GMRES") GeometricSolvers.linear_solver_type(
+        GMRES(), Float64)
+    @test_throws ArgumentError(
+        "a precision marker has no factorisation; give the precision as a float type") GeometricSolvers.linear_solver_type(
+        LUFactorization(TF32()), Float32)
+end
+
+# The assertion of `init_linear`: a factor on a host `Vector` of another type than
+# `host_factor_type` states raises a `TypeError`, and a factor on another host vector is not
+# checked.
+@testset "linear_solver_type: the factor of init_linear is asserted" begin
+    x = zeros(4)
+    fac64 = GeometricSolvers.init_linear(LUFactorization(), nothing, x)
+    @test_throws r"^TypeError: in typeassert, expected GeometricSolvers\.DenseLU\{Matrix\{Float32\}" GeometricSolvers.checked_host_factor(
+        LUFactorization(Float32), x, fac64)
+    v = view(zeros(5), 1:4)
+    fac = GeometricSolvers.init_linear(LUFactorization(), nothing, v)
+    @test fac isa GeometricSolvers.DenseLU
+end

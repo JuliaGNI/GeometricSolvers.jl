@@ -152,6 +152,37 @@ const DenseFactorMethod = Union{LUFactorization, QRFactorization, SVDFactorizati
     LDLTFactorization, CholeskyFactorization}
 const SquareFactorMethod = Union{LUFactorization, LDLTFactorization, CholeskyFactorization}
 
+"""
+    linear_solver_type(method, T)
+
+The type of the [`LinearSolver`](@ref) that `init(LinearProblem(A), method)` returns for a square
+host matrix `A::Matrix{T}`, of any order. It is computed from the types alone, so that a caller can
+give a field that holds such a solver a concrete type before any matrix exists.
+`method` and `T` are those that `init` takes, a factorisation precision included: the factors take
+the element type `factor_eltype(method, T)`. A method that `init` refuses raises the same
+`ArgumentError`; a method that `init` takes but cannot factorise with, such as
+`SVDFactorization()` of a `BigFloat` matrix, still has a type. The type does not hold for a
+rectangular matrix, a static matrix or a device array.
+
+The factor part of the type is the one that `init_linear` asserts on every factor that it builds
+on a host `Vector`, so that the two cannot differ.
+
+# Examples
+
+```jldoctest
+julia> A = [2.0 1.0; 1.0 3.0];
+
+julia> typeof(init(LinearProblem(A), LUFactorization(Float32))) ===
+       GeometricSolvers.linear_solver_type(LUFactorization(Float32), Float64)
+true
+```
+"""
+function linear_solver_type(method, ::Type{T}) where {T <: Number}
+    check_linear_method(method)
+    F = host_factor_type(method, T)
+    return LinearSolver{T, false, typeof(method), F, Vector{T}, Nothing}
+end
+
 function init(prob::LinearProblem, method)
     check_linear_method(method)
     A = prob.A
