@@ -941,7 +941,8 @@ const FACTORISATIONS = (
 const TYPED_METHODS = (SQUARE..., map(M -> M(Float32), FACTORISATIONS)...,
     map(M -> M(Float64), FACTORISATIONS)...)
 
-@testset "linear_solver_type: $T, $method" for T in (Float64, Float32, ComplexF64, BigFloat),
+@testset "linear_solver_type: $T, $method" for T in (
+        filter(T -> T !== ComplexF32, ELTYPES)..., BigFloat),
     method in TYPED_METHODS
 
     factor_eltype(method, T) === BigFloat && method isa SVDFactorization && continue
