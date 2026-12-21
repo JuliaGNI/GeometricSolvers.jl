@@ -34,6 +34,7 @@ const TESTS = [
     ],
     "quality" => [
         "Aqua Quality Assurance" => "quality/aqua.jl",
+        "ExplicitImports" => "quality/explicit_imports.jl",
         "JET Static Analysis" => "quality/jet.jl",
         "Element-type matrix" => "quality/matrix.jl"
     ],
