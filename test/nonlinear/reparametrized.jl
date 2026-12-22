@@ -1091,9 +1091,9 @@ end
 
     if Base.JLOptions().check_bounds != 1
         # skipped where a run forces `--check-bounds=yes`
-        @test allocations(a -> solve(rep_nl, a, Newton()), y0) == 0
-        @test allocations(a -> solve(rep_nl_ad, a, Newton()), y0) == 0
-        @test allocations(a -> solve(rep_stat, a, Newton()), y0) == 0
+        @test allocations(solve, rep_nl, y0, Newton()) == 0
+        @test allocations(solve, rep_nl_ad, y0, Newton()) == 0
+        @test allocations(solve, rep_stat, y0, Newton()) == 0
 
         for rep_r3 in (
             Reparametrized(NonlinearProblem(f_polar_target!), g_polar!, dg_polar!),
@@ -1104,7 +1104,8 @@ end
             y0_r3 = [1.5, 0.5]
             solver_r3 = init(rep_r3, copy(y0_r3), Newton())
             y_in = copy(y0_r3)
-            @test allocations(a -> (copyto!(a, y0_r3); solve!(solver_r3, a)), y_in) == 0
+            @test allocations(
+                (s, y, y₀) -> (copyto!(y, y₀); solve!(s, y)), solver_r3, y_in, y0_r3) == 0
         end
     end
 end

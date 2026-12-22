@@ -527,3 +527,67 @@ end
         @test isempty(ldiv!!(zeros(T, 0), fac0, zeros(T, 0)))
     end
 end
+
+function _ma_alloc(sink::Base.RefValue{Any})
+    sink[] = Vector{Float64}(undef, 4)
+    return nothing
+end
+
+function _ma_spike(calls::Base.RefValue{Int}, sink::Base.RefValue{Any}, spike_at::Int)
+    k = calls[] + 1
+    calls[] = k
+    if k == spike_at
+        sink[] = Vector{Float64}(undef, 4)
+    end
+    return nothing
+end
+
+function _ma_kw(sink::Base.RefValue{Any}; alloc::Bool)
+    if alloc
+        sink[] = Vector{Float64}(undef, 4)
+    end
+    return nothing
+end
+
+function _ma_kw_n(sink::Base.RefValue{Any}; n::Int)
+    if n > 0
+        sink[] = Vector{Float64}(undef, n)
+    end
+    return nothing
+end
+
+@testset "min_allocated helper" begin
+    sink = Ref{Any}(nothing)
+    calls = Ref(0)
+
+    # Positive controls with caller-visible escaping heap allocations.
+    @test min_allocated(_ma_alloc, sink) > 0
+    @test min_allocated(collect, [1.0, 2.0]) > 0
+
+    # Warm-up call runs once before `n` measured readings (default 5, positional `n = 3`).
+    calls[] = 0
+    @test min_allocated(_ma_spike, calls, sink, 1) == 0
+    @test calls[] == 6
+
+    calls[] = 0
+    @test min_allocated(3, _ma_spike, calls, sink, 1) == 0
+    @test calls[] == 4
+
+    # Interior spike (reading 2 of 5) and final-reading spikes (call `n + 1`).
+    calls[] = 0
+    @test min_allocated(_ma_spike, calls, sink, 3) == 0
+
+    calls[] = 0
+    @test min_allocated(_ma_spike, calls, sink, 6) == 0
+
+    calls[] = 0
+    @test min_allocated(3, _ma_spike, calls, sink, 4) == 0
+
+    # Keyword forwarding controls allocation and positional `n` does not collide with `; n`.
+    @test min_allocated(_ma_kw, sink; alloc = false) == 0
+    @test min_allocated(_ma_kw, sink; alloc = true) > 0
+    @test min_allocated(3, _ma_kw, sink; alloc = false) == 0
+    @test min_allocated(3, _ma_kw, sink; alloc = true) > 0
+    @test min_allocated(3, _ma_kw_n, sink; n = 0) == 0
+    @test min_allocated(3, _ma_kw_n, sink; n = 4) > 0
+end

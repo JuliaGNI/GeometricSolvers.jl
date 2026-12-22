@@ -142,17 +142,55 @@ function _r1_solve_alloc_probe(state, prob, x, method, opts)
     return min_allocated(solve!!, state, prob, x, method, nothing, opts)
 end
 
+function _restore_r3_anderson_state!(st, x, Fx, snap)
+    copyto!(x, snap.x)
+    copyto!(Fx, snap.Fx)
+    copyto!(st.x_prev, snap.x_prev)
+    copyto!(st.w_prev, snap.w_prev)
+    copyto!(st.x_best, snap.x_best)
+    copyto!(st.Fx_best, snap.Fx_best)
+    copyto!(st.ΔX, snap.ΔX)
+    copyto!(st.ΔW, snap.ΔW)
+    copyto!(st.ages, snap.ages)
+    copyto!(st.work.col_idx, snap.col_idx)
+    return nothing
+end
+
+function _r3_step_once(st, method, prob, x, Fx, snap)
+    _restore_r3_anderson_state!(st, x, Fx, snap)
+    return step!!(st, method, prob, x, Fx, nothing)
+end
+
 function _r3_step_alloc_probe(state, method, prob, x, Fx)
     _, _, st1, _ = step!!(state, method, prob, x, Fx, nothing)
     _, _, st2, info2 = step!!(st1, method, prob, x, Fx, nothing)
     @test st2.depth >= 1
     @test info2.failures == 0
-    x_save = copy(x)
-    Fx_save = copy(Fx)
-    return min_allocated(
-        (s, m, pr, y, ys, Fy, Fys) -> (copyto!(y, ys); copyto!(Fy, Fys);
-            step!!(s, m, pr, y, Fy, nothing)),
-        st2, method, prob, x, x_save, Fx, Fx_save)
+    snap = (
+        x = copy(x),
+        Fx = copy(Fx),
+        x_prev = copy(st2.x_prev),
+        w_prev = copy(st2.w_prev),
+        x_best = copy(st2.x_best),
+        Fx_best = copy(st2.Fx_best),
+        ΔX = copy(st2.ΔX),
+        ΔW = copy(st2.ΔW),
+        ages = copy(st2.ages),
+        col_idx = copy(st2.work.col_idx)
+    )
+    # Calls 2..6 must execute the same accelerated multisecant step as call 1 rather than
+    # hitting the degenerate-newest restart with `‖x - x_prev‖ == 0`.
+    results = map(1:6) do _
+        _restore_r3_anderson_state!(st2, x, Fx, snap)
+        dx_n = rnorm(x .- st2.x_prev)
+        _, _, st_out, info_out = step!!(st2, method, prob, x, Fx, nothing)
+        return (dx_n, st_out.depth, st_out.current_depth, info_out.failures,
+            info_out.fnorm, info_out.stepnorm, copy(st_out.ages), copy(st_out.work.col_idx))
+    end
+    @test results[1][1] > 0
+    @test results[1][2] >= 1
+    @test all(r -> r == results[1], results[2:6])
+    return min_allocated(_r3_step_once, st2, method, prob, x, Fx, snap)
 end
 
 function _r3_solve_alloc_probe(solver, x_work, x0)

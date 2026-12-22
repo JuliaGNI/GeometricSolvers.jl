@@ -1970,3 +1970,17 @@
   loss as the price of the bound.
 - **kind:** defect
 - **found:** #187
+
+### K201 · `_r3_broyden_step_alloc_probe` measures only step 1 (`!state.has_prev`) and never exercises an accelerated Broyden multisecant step
+
+- **location:** `test/composition/broyden.jl` `@test _r3_broyden_step_alloc_probe(` and
+  `function _r3_broyden_step_alloc_probe(`
+- **evidence:** `st_alloc = start!!(...)` leaves `st_alloc.has_prev == false`, and `step!!` returns
+  a new `AndersonState` without mutating `st_alloc.has_prev`. Running six calls of `step!!` on
+  `st_alloc` with `Broyden(4)` on `NonlinearProblem(Scaled())` (`n = 2`, `x₀ = [0.5, 1.5]`,
+  `p = [2.0, 2.0]`, Julia 1.13.5) produces `(in_has_prev = false, out_has_prev = true,
+  out_depth = 0)` on all six calls, so every reading takes the `!state.has_prev` branch of
+  `step_multisecant!!` and never reaches the accelerated Broyden weight solve or history update.
+  `_r3_broyden_solve_alloc_probe` runs a full solve and covers subsequent steps.
+- **kind:** missing test
+- **found:** 2026-12-22

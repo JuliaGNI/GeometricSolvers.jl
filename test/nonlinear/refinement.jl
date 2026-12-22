@@ -999,7 +999,7 @@ end
     end
 end
 
-@testset "Complex mixed-precision refinement, KA @kernel, two-size @allocated, and JET" begin
+@testset "Complex mixed-precision refinement, KA @kernel, two-size zero allocations, and JET" begin
     x_star = SVector{2, Float64}(1.0, 2.0)
     opts = Options(Float64; f_abstol = 1e-12, f_reltol = 0.0)
     for T in ELTYPES
@@ -1073,7 +1073,7 @@ end
         @test alloc_qn32 == 0
     end
 
-    # Two-size (N₁ = 4, N₂ = 8) R3 @allocated solve!(solver, x) check.
+    # Two-size (N₁ = 4, N₂ = 8) R3 allocation check for solve!(solver, x).
     function make_nd_prob(N::Int)
         function f_nd!(F, x, _)
             @inbounds for i in 1:N
