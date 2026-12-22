@@ -404,6 +404,7 @@ end
 
     # R3 `solve!(solver)` and `solve!(solver, x, p)` allocate 0 bytes on `Array` after warm-up,
     # with the iterate reset before each call so every measured reading runs the same solve.
+    # `Newton()` converges to `SUCCESS`; `Picard()` exercises the `NONFINITE` exit on `prob_r3`.
     prob_r3 = NonlinearProblem((F, y, q) -> (@. F = y * y - q; F))
     x₀_r3 = T[T(3), T(5)]
     p_r3 = T[T(4), T(9)]

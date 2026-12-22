@@ -1130,8 +1130,9 @@
 - **location:** `test/nonlinear/krylov.jl` `# the keywords configure a GMRES, and no other linear method takes them`
 - **evidence:** the comment reads "the keywords configure a GMRES, and no other linear method takes
   them". `MINRESQLP` takes `forcing`, and `BiCGStab` and `DQGMRES` take both
-  (`src/nonlinear/newton.jl:340–343`, `with_forcing`). The comment was already false at `9023f76`,
-  for `MINRESQLP`. The two `@test_throws` below it use the default `LUFactorization()` and hold.
+  (`src/nonlinear/newton.jl` `if forcing !== nothing || preconditioner !== nothing`, `with_forcing`).
+  The comment was already false at `9023f76`, for `MINRESQLP`. The two `@test_throws` below it use
+  the default `LUFactorization()` and hold.
 - **kind:** docs
 - **found:** 2026-11-26
 
@@ -1880,7 +1881,8 @@
 
 ### K193 · On Julia 1.14, `ldiv!!` of a singular dense QR factor raises `SingularException` instead of returning a non-finite step
 
-- **location:** `test/linear/dense.jl` `@test !all(isfinite, ldiv!!(zeros(T, n), fac, ones(T, n)))` and `@test !all(isfinite, ldiv!!(zeros(T, n), fac_z, ones(T, n)))`
+- **location:** `test/linear/dense.jl` `@test !all(isfinite, ldiv!!(zeros(T, n), fac, ones(T, n)))`
+  and `test/linear/dense.jl` `@test !all(isfinite, ldiv!!(zeros(T, n), fac_z, ones(T, n)))`
 - **evidence:** On the `pre` job (Julia 1.14.0-beta2, run 47914689961, job 146961251980),
   `!all(isfinite, ldiv!!(zeros(T, n), fac, ones(T, n)))` for a `QRFactorization` factor with an
   exact zero on the diagonal of `R` ends in `Error During Test`: "matrix is singular;
@@ -1974,7 +1976,7 @@
 ### K201 · `_r3_broyden_step_alloc_probe` measures only step 1 (`!state.has_prev`) and never exercises an accelerated Broyden multisecant step
 
 - **location:** `test/composition/broyden.jl` `@test _r3_broyden_step_alloc_probe(` and
-  `function _r3_broyden_step_alloc_probe(`
+  `test/composition/broyden.jl` `function _r3_broyden_step_alloc_probe(`
 - **evidence:** `st_alloc = start!!(...)` leaves `st_alloc.has_prev == false`, and `step!!` returns
   a new `AndersonState` without mutating `st_alloc.has_prev`. Running six calls of `step!!` on
   `st_alloc` with `Broyden(4)` on `NonlinearProblem(Scaled())` (`n = 2`, `x₀ = [0.5, 1.5]`,
