@@ -7,6 +7,17 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [Unreleased]
+
+### Changed
+
+- **Added `ExplicitImports.jl` quality checks in `test/quality/explicit_imports.jl`.** The
+  `quality` test group now runs `test_explicit_imports` on `GeometricSolvers` and on the four
+  extensions whose trigger packages are in `test/Project.toml` (`IntervalArithmetic`, `Metal`,
+  `SparseMatrixColorings`, and `Sparspak`), enforcing no implicit imports, no stale imports, and
+  explicit owner-annotated allowlists for non-public names.
+
+
 ## [0.1.10] — 2026-12-17
 
 ### New Features
