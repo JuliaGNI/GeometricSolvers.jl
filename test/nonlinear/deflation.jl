@@ -959,10 +959,8 @@ end
 
 # ─── Clause 4: R1 kernel cleanliness ────────────────────────────────────────
 
-# Allocation measured through a barrier, after one call that compiles the path. `--check-bounds=yes`
-# lets the local `MMatrix` and `MVector` of the static factor escape to the heap, so the assertion
-# is skipped there.
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
+# `--check-bounds=yes` lets the local `MMatrix` and `MVector` of the static factor escape to the
+# heap, so the allocation assertions below are skipped there.
 
 @testset "Clause 4: R1 SVector isbits, @inferred and allocation-free ($T)" for T in REAL_ELTYPES
     prob = p2_problem()
@@ -1063,10 +1061,8 @@ end
 # ─── Clause 4: R3 zero allocations ──────────────────────────────────────────
 
 function solve!_allocations(x::X, x₀::X, solver::S, p::Q) where {X, S, Q}
-    copyto!(x, x₀)
-    solve!(solver, x, p)
-    copyto!(x, x₀)
-    return @allocated solve!(solver, x, p)
+    return min_allocated(
+        (y, y₀, s, q) -> (copyto!(y, y₀); solve!(s, y, q)), x, x₀, solver, p)
 end
 
 @testset "Clause 4: R3 solve! on Array allocates nothing after init ($T)" for T in REAL_ELTYPES

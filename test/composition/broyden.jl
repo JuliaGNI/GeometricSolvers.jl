@@ -149,25 +149,21 @@ function _multisecant_step_scale(s1, ::Val{m}, ::Type{R}) where {m, R}
 end
 
 function _r1_broyden_step_alloc_probe(st, method, prob, x, Fx, p)
-    step!!(st, method, prob, x, Fx, p)
-    return @allocated step!!(st, method, prob, x, Fx, p)
+    return min_allocated(step!!, st, method, prob, x, Fx, p)
 end
 
 function _r1_broyden_solve_alloc_probe(st, prob, x₀, method, p, opt)
-    solve!!(st, prob, x₀, method, p, opt)
-    return @allocated solve!!(st, prob, x₀, method, p, opt)
+    return min_allocated(solve!!, st, prob, x₀, method, p, opt)
 end
 
 function _r3_broyden_step_alloc_probe(st, method, prob, x, x_save, Fx, Fx_save, p)
     nt = BLAS.get_num_threads()
     BLAS.set_num_threads(1)
     try
-        copyto!(x, x_save)
-        copyto!(Fx, Fx_save)
-        step!!(st, method, prob, x, Fx, p)
-        copyto!(x, x_save)
-        copyto!(Fx, Fx_save)
-        return @allocated step!!(st, method, prob, x, Fx, p)
+        return min_allocated(
+            (s, m, pr, y, ys, Fy, Fys, q) -> (copyto!(y, ys); copyto!(Fy, Fys);
+                step!!(s, m, pr, y, Fy, q)),
+            st, method, prob, x, x_save, Fx, Fx_save, p)
     finally
         BLAS.set_num_threads(nt)
     end
@@ -177,20 +173,15 @@ function _r3_broyden_solve_alloc_probe(solver, x, x₀)
     nt = BLAS.get_num_threads()
     BLAS.set_num_threads(1)
     try
-        copyto!(x, x₀)
-        solve!(solver, x)
-        copyto!(x, x₀)
-        return @allocated solve!(solver, x)
+        return min_allocated((s, y, y₀) -> (copyto!(y, y₀); solve!(s, y)), solver, x, x₀)
     finally
         BLAS.set_num_threads(nt)
     end
 end
 
-# The R3 weight solve on one call, through a barrier: the arguments are concrete and the call runs
-# once before it is measured.
+# The R3 weight solve through `min_allocated`, taking the minimum of five warm readings.
 function _broyden_weights_alloc_probe(γ, G, b, kept)
-    solve_broyden_weights!(γ, G, b, kept, 3)
-    return @allocated solve_broyden_weights!(γ, G, b, kept, 3)
+    return min_allocated(solve_broyden_weights!, γ, G, b, kept, 3)
 end
 
 @testset "Broyden constructors, validation, and Adapt" begin

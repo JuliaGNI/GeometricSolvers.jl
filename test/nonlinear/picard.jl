@@ -82,8 +82,6 @@ end
 end
 
 @testset "the Picard state of a value iterate is isbits and allocation-free, $T" for T in ELTYPES
-    allocations(f::F, a::A, b::B, c::C, d::D) where {F, A, B, C, D} = (f(a, b, c, d);
-        @allocated f(a, b, c, d))
     prob = NonlinearProblem((y, q) -> y .* y .- q)
     m = Adapt.adapt(ToReal{real(T)}(), Picard())
     for x in (SVector{2, T}(3, 5), T(3))

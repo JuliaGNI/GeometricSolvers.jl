@@ -32,15 +32,12 @@ allowscalar(false)
 
 # ─── The problems ────────────────────────────────────────────────────────────
 
-# The product of a matrix as a callable struct, and an allocation count through a function
-# barrier that calls the function once before it measures.
+# The product of a matrix as a callable struct.
 struct MatrixOperator{M}
     A::M
 end
 
 (o::MatrixOperator)(y, v) = mul!(y, o.A, v)
-
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
 
 # A counter of the products of a `JVPFunction`.
 mutable struct ProductCount

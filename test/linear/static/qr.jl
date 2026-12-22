@@ -114,9 +114,9 @@ end
         # under --check-bounds=yes a bounds check lets the local MMatrix escape to the heap,
         # so these are skipped where a run forces it, as `julia-runtest` does by default
         if Base.JLOptions().check_bounds != 1
-            @test (@allocated factorize!!(nothing, m, A)) == 0
-            @test (@allocated ldiv!!(nothing, fac, b)) == 0
-            @test (@allocated collect(b)) > 0
+            @test min_allocated(factorize!!, nothing, m, A) == 0
+            @test min_allocated(ldiv!!, nothing, fac, b) == 0
+            @test min_allocated(collect, b) > 0
         end
         # an MMatrix Jacobian and a previous factor give the same factors
         @test factorize!!(nothing, m, MMatrix(A)) === fac

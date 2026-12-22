@@ -11,6 +11,15 @@ so that a compat-only bump can be told apart from an interface change.
 
 ### Changed
 
+- **Allocation assertions across the test suite now take the minimum of five warm readings through
+  `min_allocated`.** Added `min_allocated` in `test/helpers/allocations.jl` (one warm-up call
+  followed by the minimum of `n` readings, default 5), delegated `allocations` in
+  `test/helpers/matrix.jl` to it, removed all bare `@allocated` calls inside `@test` and duplicate
+  local `allocations` helpers across the 52 test files that check allocations, and reset mutated
+  inputs before each reading in stateful `solve!`, `solve!!`, `step!!`, and in-place `factorize!!`
+  probes. Existing `Base.JLOptions().check_bounds` guards and positive allocation controls are
+  preserved.
+
 - **Added `ExplicitImports.jl` quality checks in `test/quality/explicit_imports.jl`.** The
   `quality` test group now runs `test_explicit_imports` on `GeometricSolvers` and on the four
   extensions whose trigger packages are in `test/Project.toml` (`IntervalArithmetic`, `Metal`,

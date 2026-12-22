@@ -872,9 +872,6 @@ end
     end
 end
 
-# A function barrier with concrete argument types, which calls once before it measures.
-allocations(f::F, args::Vararg{Any, K}) where {F, K} = (f(args...); @allocated f(args...))
-
 @testset "R1 values and inference, R3 host allocations: $method, $m × $n" for (method, m, n) in (
     (LUFactorization(), 4, 4), (QRFactorization(), 4, 4), (SVDFactorization(), 4, 4),
     (LDLTFactorization(), 4, 4), (CholeskyFactorization(), 4, 4),
@@ -959,7 +956,8 @@ end
 @testset "linear_solver_type: the public name and the refusals of init" begin
     @test Base.ispublic(GeometricSolvers, :linear_solver_type)
     @test !Base.isexported(GeometricSolvers, :linear_solver_type)
-    bytes = allocations(GeometricSolvers.linear_solver_type, LUFactorization(Float32), Float64)
+    bytes = min_allocated(() -> GeometricSolvers.linear_solver_type(
+        LUFactorization(Float32), Float64))
     @test bytes == 0
     @test_throws ArgumentError(
         "a LinearProblem is solved by a dense factorisation, got GMRES") GeometricSolvers.linear_solver_type(

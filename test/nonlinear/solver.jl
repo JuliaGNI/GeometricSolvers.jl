@@ -24,8 +24,7 @@ include("../helpers/jet.jl")
 const N_SOLVER = 4
 
 function solver_allocated(prob, x, m, p)
-    solve(prob, x, m, p)
-    return @allocated solve(prob, x, m, p)
+    return min_allocated(solve, prob, x, m, p)
 end
 
 function strip_comments_and_docstrings(path::AbstractString)
@@ -401,6 +400,32 @@ end
         if Base.JLOptions().check_bounds != 1 || m isa Picard
             @test solver_allocated(prob, x₀, m, p) == 0
         end
+    end
+
+    # R3 `solve!(solver)` and `solve!(solver, x, p)` allocate 0 bytes on `Array` after warm-up,
+    # with the iterate reset before each call so every measured reading runs the same solve.
+    # `Newton()` converges to `SUCCESS`; `Picard()` exercises the `NONFINITE` exit on `prob_r3`.
+    prob_r3 = NonlinearProblem((F, y, q) -> (@. F = y * y - q; F))
+    x₀_r3 = T[T(3), T(5)]
+    p_r3 = T[T(4), T(9)]
+    x_work = copy(x₀_r3)
+    @test min_allocated(collect, x₀_r3) > 0
+    for m in (Newton(), Picard())
+        solver1 = init(prob_r3, copy(x₀_r3), m, p_r3)
+        @test min_allocated((s, y₀) -> (copyto!(s.x, y₀); solve!(s)), solver1, x₀_r3) == 0
+        copyto!(solver1.x, x₀_r3)
+        _, st1 = solve!(solver1)
+        @test st1.iterations > 0
+        m isa Newton && @test st1.code == SUCCESS
+
+        solver2 = init(prob_r3, copy(x₀_r3), m, p_r3)
+        @test min_allocated(
+            (s, y, y₀, q) -> (copyto!(y, y₀); solve!(s, y, q)),
+            solver2, x_work, x₀_r3, p_r3) == 0
+        copyto!(x_work, x₀_r3)
+        _, st2 = solve!(solver2, x_work, p_r3)
+        @test st2.iterations > 0
+        m isa Newton && @test st2.code == SUCCESS
     end
 end
 

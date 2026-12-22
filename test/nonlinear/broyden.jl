@@ -688,8 +688,6 @@ end
     @test all(x -> isapprox(x, x_host; rtol = 8 * eps(T)), xs)
 end
 
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-
 @testset "the R1 solve with the update is inferred and allocation-free, and the R3 solve allocates nothing, $T" for T in REAL_ELTYPES
     A, _, b, x₀ = linear_system(T)
     As, bs = SMatrix{3, 3}(A), SVector{3}(b)

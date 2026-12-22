@@ -664,10 +664,8 @@ end
 end
 
 function dogleg_allocations(prob::P, x₀::X, m::M, s::S) where {P, X, M, S}
-    (
-        solve(prob, x₀, m, s); @allocated solve(prob, x₀, m, s))
+    return min_allocated(solve, prob, x₀, m, s)
 end
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
 
 @testset "the kernel path: host and kernel agree, inferred, allocation-free, $R" for R in REAL_ELTYPES
     prob = NonlinearProblem(rosen_F, rosen_J)

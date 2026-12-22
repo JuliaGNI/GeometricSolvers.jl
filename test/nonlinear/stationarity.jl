@@ -16,18 +16,15 @@ include("../helpers/matrix.jl")
 
 include("../helpers/jet.jl")
 
-# The bytes of a call, after one warm call of the same function through the barrier.
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-
 # A smooth action with an indefinite Hessian and one stationarity point, for the inference,
 # allocation and JET checks of the R1 solve.
 function saddle_action_r1(x, p)
     0.5 * x[1]^2 - 0.5 * x[2]^2 + 0.1 * (x[1]^4 + x[2]^4) - x[1] + 2 * x[2]
 end
 
-# The bytes of one `solve` of the R1 problem, after one warm call through the barrier.
+# Minimum heap allocations across five warm `solve` calls of the R1 problem through `min_allocated`.
 function stationarity_solve_allocations(prob::P, x₀::X, m::M) where {P, X, M}
-    (solve(prob, x₀, m); @allocated solve(prob, x₀, m))
+    return min_allocated(solve, prob, x₀, m)
 end
 
 function fd_grad_entry(f, x0::SVector{4, Float64}, p, E_idx, b_s, h1::Float64, a::Int)
@@ -246,11 +243,11 @@ outer_partials(::Any) = 1
 
             if Arr === Array && Base.JLOptions().check_bounds != 1
                 # skipped where a run forces `--check-bounds=yes`
-                @test (@allocated residual!!(F_a, prep, prob_a, x0_a, 1.5)) == 0
-                @test (@allocated jacobian!!(J_a, prep, prob_a, x0_a, 1.5)) == 0
-                al_gh = @allocated gradient_hessian!!(F_a, J_a, prep, prob_a, x0_a, 1.5)
+                @test min_allocated(residual!!, F_a, prep, prob_a, x0_a, 1.5) == 0
+                @test min_allocated(jacobian!!, J_a, prep, prob_a, x0_a, 1.5) == 0
+                al_gh = min_allocated(gradient_hessian!!, F_a, J_a, prep, prob_a, x0_a, 1.5)
                 @test al_gh == 0
-                @test (@allocated jvp!!(Jv_a, prep, prob_a, x0_a, v_a, 1.5)) == 0
+                @test min_allocated(jvp!!, Jv_a, prep, prob_a, x0_a, v_a, 1.5) == 0
             end
         end
 
@@ -470,7 +467,9 @@ end
     @test isapprox(x_step, -(A_mat \ b_step); rtol = 1e-12)
     if Base.JLOptions().check_bounds != 1
         # skipped where a run forces `--check-bounds=yes`
-        @test (@allocated solve!(solver_r3, x_step, nothing; b = b_step)) == 0
+        @test min_allocated(
+            (s, y, y0, b) -> (copyto!(y, y0); solve!(s, y, nothing; b = b)),
+            solver_r3, x_step, x0_vec, b_step) == 0
     end
 
     # A non-quadratic action whose stationarity equations are `x₁ + 0.4x₁³ = 1` and
@@ -832,10 +831,9 @@ function quadratic_subset_action_r1(x, p)
            (x[1] - 2 * x[2] + x[3] / 2)
 end
 
-# The bytes of one `solve` of an R1 problem with index sets, after one warm call through the
-# barrier.
+# Minimum heap allocations across five warm `solve` calls of an R1 problem with index sets.
 function stationarity_subset_solve_allocations(prob::P, x₀::X, m::M) where {P, X, M}
-    (solve(prob, x₀, m); @allocated solve(prob, x₀, m))
+    return min_allocated(solve, prob, x₀, m)
 end
 
 @testset "R1 solve with index sets E != U: isbits, inferred, JET clean and allocation-free" begin

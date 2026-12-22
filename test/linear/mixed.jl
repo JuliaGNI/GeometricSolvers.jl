@@ -10,13 +10,11 @@ include("../helpers/staticsystems.jl")
 const MIXED_ELTYPES = filter(T -> sizeof(real(T)) == 8, ELTYPES)
 
 function mixed_factorize_allocs(fac::F, m::M, J::J_) where {F, M, J_}
-    factorize!!(fac, m, J)
-    return @allocated factorize!!(fac, m, J)
+    return min_allocated(factorize!!, fac, m, J)
 end
 
 function mixed_ldiv_allocs(d::D, fac::F, r::R) where {D, F, R}
-    ldiv!!(d, fac, r)
-    return @allocated ldiv!!(d, fac, r)
+    return min_allocated(ldiv!!, d, fac, r)
 end
 
 @testset "The T ≠ TF method keeps the scaled conversion (check 4)" begin

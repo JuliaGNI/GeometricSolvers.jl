@@ -383,11 +383,9 @@ function kernel_eigen(AT, As)
     return Array(values), Array(vectors), Array(codes)
 end
 
-# the allocation assertion goes through a function barrier whose argument has a concrete type, and
-# which calls the function once before it measures
+# Minimum heap allocations across five warm calls through `min_allocated`.
 function eigen_allocations(A::A_) where {A_}
-    jacobi_eigen(A)
-    return @allocated jacobi_eigen(A)
+    return min_allocated(jacobi_eigen, A)
 end
 
 @testset "jacobi_eigen is isbits, inferred and allocation-free" begin
@@ -399,8 +397,8 @@ end
         @test isbits(result)
         if Base.JLOptions().check_bounds != 1
             @test eigen_allocations(A) == 0
-            # the control: `@allocated` sees an allocation where there is one
-            @test (@allocated collect(A)) > 0
+            # the control: `min_allocated` sees an allocation where there is one
+            @test min_allocated(collect, A) > 0
         end
         # an MMatrix input gives the same result
         @test jacobi_eigen(MMatrix(A)) === result

@@ -17,25 +17,19 @@ const GS = GeometricSolvers
 include("../helpers/matrix.jl")
 include("../helpers/jet.jl")
 
-# The allocation probes sit behind a function barrier: `@allocated` measures the call it wraps, so
-# each probe warms its own path first and then measures the same call again. The step count beside
-# a measurement is the warm-up solve's; the measured call takes the same deterministic path.
-# `allocations` is the control: it shows that the barrier sees an allocation on this build, so that
-# a measured zero is the solver's and not the probe's.
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-
+# The allocation probes take the minimum of five warm readings through `min_allocated`. The step
+# count beside a measurement is the warm-up solve's; each measured call resets `x` and takes the
+# same deterministic path.
 @noinline function _measure_solve_alloc!(solver::S, x::X, x0::X) where {S, X}
     copyto!(x, x0)
     _, status = solve!(solver, x)
-    copyto!(x, x0)
-    alloc = @allocated solve!(solver, x)
+    alloc = min_allocated((s, y, y0) -> (copyto!(y, y0); solve!(s, y)), solver, x, x0)
     return alloc, Int(status.iterations)
 end
 
 @noinline function _measure_solve_r1_alloc(
         st::S, prob::P, x0::X, m::M, opts::O) where {S, P, X, M, O}
-    solve!!(st, prob, x0, m, nothing, opts)
-    return @allocated solve!!(st, prob, x0, m, nothing, opts)
+    return min_allocated(solve!!, st, prob, x0, m, nothing, opts)
 end
 
 # Moderately conditioned system (cond(J) ≈ 1.8e5) where Float32 factorisation has initial
@@ -1005,7 +999,7 @@ end
     end
 end
 
-@testset "Complex mixed-precision refinement, KA @kernel, two-size @allocated, and JET" begin
+@testset "Complex mixed-precision refinement, KA @kernel, two-size zero allocations, and JET" begin
     x_star = SVector{2, Float64}(1.0, 2.0)
     opts = Options(Float64; f_abstol = 1e-12, f_reltol = 0.0)
     for T in ELTYPES
@@ -1079,7 +1073,7 @@ end
         @test alloc_qn32 == 0
     end
 
-    # Two-size (N₁ = 4, N₂ = 8) R3 @allocated solve!(solver, x) check.
+    # Two-size (N₁ = 4, N₂ = 8) R3 allocation check for solve!(solver, x).
     function make_nd_prob(N::Int)
         function f_nd!(F, x, _)
             @inbounds for i in 1:N

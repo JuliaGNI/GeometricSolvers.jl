@@ -667,10 +667,7 @@ _r2_scalar_problem() = NonlinearProblem(_r2_scalar_res, _r2_scalar_jac)
         @test counts.SUCCESS == 2
     end
 
-    @testset "Type stability (@inferred), allocations (@allocated == 0), and JET (@test_opt)" begin
-        allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-        allocations(f::F, a::A, b::B) where {F, A, B} = (f(a, b); @allocated f(a, b))
-
+    @testset "Type stability (@inferred), zero allocations, and JET (@test_opt)" begin
         prob = _r2_coupled_problem()
         X = [SVector(2.0, 1.0), SVector(1.5, 0.8)]
         S = Vector{SolverStatus{Float64}}(undef, 2)

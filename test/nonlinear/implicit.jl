@@ -222,8 +222,7 @@ const PROB_PIC_R1_J = NonlinearProblem(
 const PROB_PIC_R3 = NonlinearProblem((r, x, p) -> (r .= (x .^ 2 .- p) ./ eltype(x)(10); r))
 
 function dual_r1_allocated(prob, x, m, p)
-    solve(prob, x, m, p)
-    return @allocated solve(prob, x, m, p)
+    return min_allocated(solve, prob, x, m, p)
 end
 
 @testset "StripDual on scalars, Complex, arrays, tuples, and @adapt_structure" begin

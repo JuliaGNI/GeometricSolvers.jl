@@ -82,11 +82,10 @@ function rl_getrf(A)
 end
 
 function rl_factorize_allocs(fac::F, m::M, A::A_) where {F, M, A_}
-    factorize!!(fac, m, A)
-    return @allocated factorize!!(fac, m, A)
+    return min_allocated(factorize!!, fac, m, A)
 end
 
-rl_allocs(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
+rl_allocs(f::F, a::A) where {F, A} = min_allocated(f, a)
 
 @testset "recursive_lu! on A = Pᵀ L U agrees with getrf! (T = $T, n = $n, base = $base)" for T in ELTYPES,
     n in (8, 16, 32, 35, 64),

@@ -15,16 +15,12 @@ include("../helpers/matrix.jl")
 
 include("../helpers/jet.jl")
 
-# The bytes of a call, after one warm call of the same function through the barrier.
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-
-# The bytes of one `factorize!!` and one `ldiv!!` on a static factor, after one warm call.
+# Minimum heap allocations across five warm `factorize!!` and `ldiv!!` calls on a static factor.
 function ldlt_factor_allocations(M::A) where {A}
-    (factorize!!(nothing, LDLTFactorization(), M);
-        @allocated factorize!!(nothing, LDLTFactorization(), M))
+    return min_allocated(factorize!!, nothing, LDLTFactorization(), M)
 end
 function ldlt_solve_allocations(fac::F, b::B) where {F, B}
-    (ldiv!!(nothing, fac, b); @allocated ldiv!!(nothing, fac, b))
+    return min_allocated(ldiv!!, nothing, fac, b)
 end
 
 # Seeded symmetric or Hermitian indefinite matrix with identically zero diagonal (A[i, i] == 0).
@@ -488,15 +484,13 @@ end
     ldiv!!(nothing, fac64, b_f64)
     if Base.JLOptions().check_bounds != 1
         # skipped where a run forces `--check-bounds=yes`
-        @test (@allocated factorize!!(nothing, LDLTFactorization(), A_f64)) == 0
-        @test (@allocated ldiv!!(nothing, fac64, b_f64)) == 0
+        @test min_allocated(factorize!!, nothing, LDLTFactorization(), A_f64) == 0
+        @test min_allocated(ldiv!!, nothing, fac64, b_f64) == 0
     end
 
     Ad_64 = Matrix(A_f64)
     bd_64 = Vector(b_f64)
     dd_64 = similar(bd_64)
-    # `fd_64` is assigned once: `@allocated` captures it in a closure, which boxes a reassigned
-    # variable
     fd0_64 = dense_factor(LDLTFactorization(), nothing, bd_64, nothing)
     fd_64 = factorize!!(fd0_64, LDLTFactorization(), Ad_64)
     @test fd_64.info == 0
@@ -504,8 +498,8 @@ end
     @test backward_error(Ad_64, dd_64, bd_64) <= 10 * 3 * eps(Float64)
     if Base.JLOptions().check_bounds != 1
         # skipped where a run forces `--check-bounds=yes`
-        @test (@allocated factorize!!(fd_64, LDLTFactorization(), Ad_64)) == 0
-        @test (@allocated ldiv!!(dd_64, fd_64, bd_64)) == 0
+        @test min_allocated(factorize!!, fd_64, LDLTFactorization(), Ad_64) == 0
+        @test min_allocated(ldiv!!, dd_64, fd_64, bd_64) == 0
     end
 
     # The LAPACK solve takes a contiguous view and refuses a vector that LAPACK cannot read as

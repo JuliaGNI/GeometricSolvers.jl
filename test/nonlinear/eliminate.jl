@@ -28,9 +28,6 @@ include("../helpers/jet.jl")
 
 allowscalar(false)
 
-# Allocation measured through a barrier, after one call that compiles the path.
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-
 # --- Test fixtures ---
 
 # 4-unknown system parameterised by `p`:

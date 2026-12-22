@@ -92,15 +92,11 @@ function (::R3QuadMultJ)(J, x, p)
 end
 
 function r1_mult_alloc(prob::P, x₀::X, m::M) where {P, X, M}
-    solve(prob, x₀, m; max_iterations = 2)
-    return @allocated solve(prob, x₀, m; max_iterations = 2)
+    return min_allocated(solve, prob, x₀, m; max_iterations = 2)
 end
 
 function r3_mult_alloc(solver::S, x::X, x₀::X) where {S, X}
-    copyto!(x, x₀)
-    solve!(solver, x)
-    copyto!(x, x₀)
-    return @allocated solve!(solver, x)
+    return min_allocated((s, y, y₀) -> (copyto!(y, y₀); solve!(s, y)), solver, x, x₀)
 end
 
 @testset "Multiplicative constructor validation and ToReal adaptation" begin

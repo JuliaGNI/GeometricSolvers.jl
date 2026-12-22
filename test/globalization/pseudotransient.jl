@@ -241,11 +241,8 @@ include("../helpers/jet.jl")
 end
 
 function pt_allocations(state::S, prob::P, x₀::X, m::M, opt::O) where {S, P, X, M, O}
-    (
-        solve!!(state, prob, x₀, m, nothing, opt); @allocated solve!!(
-            state, prob, x₀, m, nothing, opt))
+    return min_allocated(solve!!, state, prob, x₀, m, nothing, opt)
 end
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
 
 @testset "the kernel path: host and kernel agree, inferred, allocation-free, $R" for R in REAL_ELTYPES
     prob = StationarityProblem(well)

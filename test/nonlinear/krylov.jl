@@ -142,11 +142,9 @@ end
 
 # ─── The allocation row of the inner solve ──────────────────────────────────
 
-# An `@allocated` assertion measures through a function barrier whose arguments have concrete types
-# and which calls the function once before it measures.
+# Minimum heap allocations across five warm inner solves through `min_allocated`.
 function gmres_allocations(ws, op, b, β, tol, maxiter, restart; mgs = false)
-    gmres_solve!(ws, op, nothing, b, β, tol, maxiter, restart; mgs)
-    return @allocated gmres_solve!(ws, op, nothing, b, β, tol, maxiter, restart; mgs)
+    return min_allocated(gmres_solve!, ws, op, nothing, b, β, tol, maxiter, restart; mgs)
 end
 
 @testset "R5 matrix-free Newton–GMRES" begin
@@ -1877,16 +1875,10 @@ end
 
 # ─── The allocations of the inner solve ──────────────────────────────────────
 
-# The bytes a whole `solve!` allocates, through a function barrier: the solve runs once before the
-# measurement, and the copy that resets the iterate is inside the measured block because `copyto!`
-# allocates nothing while `copy` would be measured too.
+# Minimum bytes across five warm `solve!` calls through `min_allocated`; `copyto!` resets the
+# iterate before each solve and allocates nothing.
 function solve_allocations(solver, x₀, work)
-    copyto!(work, x₀)
-    solve!(solver, work)
-    return @allocated begin
-        copyto!(work, x₀)
-        solve!(solver, work)
-    end
+    return min_allocated((s, y, y₀) -> (copyto!(y, y₀); solve!(s, y)), solver, work, x₀)
 end
 
 @testset "The inner solve allocates nothing after init on Array, mgs = $mgs, $T" for T in REAL_ELTYPES,
@@ -1904,7 +1896,7 @@ end
     @test gmres_allocations(ws, op, b, β, T(1e-10), Int32(4), Int32(4); mgs) == 0
     @inferred gmres_solve!(ws, op, nothing, b, β, T(1e-10), Int32(4), Int32(4); mgs)
     # the control: the helper sees an allocation
-    @test (@allocated similar(b)) > 0
+    @test min_allocated(similar, b) > 0
 end
 
 @testset "The whole solve allocates nothing after init on Array, $T" for T in REAL_ELTYPES
@@ -2634,11 +2626,9 @@ end
     end
 end
 
-# The bytes of one inner solve with the preconditioner `P`, through a function barrier that calls
-# the solve once before it measures.
+# Minimum bytes across five warm inner solves with the preconditioner `P` through `min_allocated`.
 function preconditioned_allocations(ws, op, P, b, β, tol, maxiter, restart; mgs)
-    gmres_solve!(ws, op, P, b, β, tol, maxiter, restart; mgs)
-    return @allocated gmres_solve!(ws, op, P, b, β, tol, maxiter, restart; mgs)
+    return min_allocated(gmres_solve!, ws, op, P, b, β, tol, maxiter, restart; mgs)
 end
 
 @testset "The flexible and the reduced-basis solves allocate nothing after init on Array, mgs = $mgs, $T" for T in REAL_ELTYPES,

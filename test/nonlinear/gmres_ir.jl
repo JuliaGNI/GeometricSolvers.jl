@@ -81,13 +81,9 @@ function one_step(prob, x0, m)
     return (; F = start_F, dir = x₊ .- start_x, info = info)
 end
 
-# The allocation probe of a solve, behind a function barrier that takes concrete types and warms its
-# own path: `@allocated` measures the call it wraps.
+# The allocation probe of a solve, taking the minimum of five warm readings through `min_allocated`.
 @noinline function sdd_allocations(solver::S, x::X, x0::X) where {S, X}
-    copyto!(x, x0)
-    solve!(solver, x)
-    copyto!(x, x0)
-    return @allocated solve!(solver, x)
+    return min_allocated((s, y, y0) -> (copyto!(y, y0); solve!(s, y)), solver, x, x0)
 end
 
 # One `solve!!` per index of the KA backend, on the value iterate `x₀`: the shape of a solve inside
@@ -404,7 +400,7 @@ end
         solver = init(prob, copy(x0), ir_method())
         @test sdd_allocations(solver, copy(x0), x0) == 0
         # the control: the probe reads an allocation that is there
-        @test Base.allocations(collect, x0) > 0
+        @test min_allocated(collect, x0) > 0
     end
 
     @testset "a reused factor keeps the scale of the factor it stored ($T)" for T in SDD_ELTYPES

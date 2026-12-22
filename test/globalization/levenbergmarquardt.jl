@@ -38,10 +38,6 @@ include("../helpers/jet.jl")
 
 allowscalar(false)
 
-# An allocation measurement through a function barrier, which calls the function once before it
-# measures, and `allocations(collect, x)` is the control that shows the helper sees an allocation.
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-
 # A linear method that counts its factorisations, so that a test can see how many times a step
 # factorises `J`: the SVD step factorises once per outer step, however many trials it rejects.
 # Every other call is the wrapped method's.
@@ -943,22 +939,15 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
                 linsolve = ls, globalization = LevenbergMarquardt()))
             _, st_r3 = solve!(solver)
             @test st_r3.code == SUCCESS
-            solver.x .= [2.0, 2.0]
-            prob_r3.F(solver.state.Fx, solver.x, nothing)
-            solver.state = start!!(
-                solver.state, solver.method, solver.prob, solver.x, solver.state.Fx,
-                nothing, rnorm(solver.state.Fx))
-            step!!(solver.state, solver.method, solver.prob, solver.x, solver.state.Fx,
-                nothing)
-            solver.x .= [2.0, 2.0]
-            prob_r3.F(solver.state.Fx, solver.x, nothing)
-            solver.state = start!!(
-                solver.state, solver.method, solver.prob, solver.x, solver.state.Fx,
-                nothing, rnorm(solver.state.Fx))
-            args = (solver.state, solver.method, solver.prob, solver.x, solver.state.Fx)
+            x0_r3 = [2.0, 2.0]
             if Base.JLOptions().check_bounds != 1
-                @test allocations(
-                    t -> step!!(t[1], t[2], t[3], t[4], t[5], nothing), args) == 0
+                @test min_allocated(solver, prob_r3, x0_r3) do s, pr, x0_
+                    copyto!(s.x, x0_)
+                    pr.F(s.state.Fx, s.x, nothing)
+                    st_step = start!!(
+                        s.state, s.method, pr, s.x, s.state.Fx, nothing, rnorm(s.state.Fx))
+                    return step!!(st_step, s.method, pr, s.x, s.state.Fx, nothing)
+                end == 0
             end
         end
 

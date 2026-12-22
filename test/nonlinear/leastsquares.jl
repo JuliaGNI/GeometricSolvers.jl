@@ -433,15 +433,14 @@ end
 # ─── Dense and device rectangular QR and SVD ─────────────────────────────────
 
 # `factorize!!` of a mutable matrix writes its factors into that matrix, so a measured call needs
-# the matrix restored first: the barrier's warm-up call does that copy, and the measured one does
-# the same work again.
+# the matrix restored first: the warm-up and each measured call do the same work.
 function factorize_fresh!!(fac, method, A, A_src)
     copyto!(A, A_src)
     return factorize!!(fac, method, A)
 end
 
 # A measured `solve!(solver)` runs from the initial iterate every time, so the barrier restores it
-# into the solver before the call: the warm-up call does the same work as the measured one.
+# into the solver before the call: the warm-up and each measured call do the same work.
 function solve_from_start!(solver, x0)
     copyto!(solver.x, x0)
     return solve!(solver)

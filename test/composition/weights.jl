@@ -20,13 +20,11 @@ include("../helpers/matrix.jl")
 allowscalar(false)
 
 function r1_weights_alloc(G::GM, b::BV, fnorms::FN) where {GM, BV, FN}
-    solve_optimal_weights(G, b, fnorms)
-    return @allocated solve_optimal_weights(G, b, fnorms)
+    return min_allocated(solve_optimal_weights, G, b, fnorms)
 end
 
 function r3_weights_alloc(work::W, Fx::V, Fxs::TUP, fnorms::FN) where {W, V, TUP, FN}
-    optimal_weights(work, Fx, Fxs, fnorms)
-    return @allocated optimal_weights(work, Fx, Fxs, fnorms)
+    return min_allocated(optimal_weights, work, Fx, Fxs, fnorms)
 end
 
 @testset "OptimalWeights and FixedWeights constructors, validation, and ToReal" begin

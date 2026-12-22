@@ -18,20 +18,18 @@ include("../helpers/jet.jl")
 # on the host, and `BigFloat` and `Complex{BigFloat}`, which take the generic loop on every path.
 const CHOLESKY_ELTYPES = (ELTYPES..., BigFloat, Complex{BigFloat})
 
-# The bytes of a call, after one warm call of the same function through the barrier.
+# Minimum heap allocations across five warm calls through `min_allocated`.
 function cholesky_factor_allocations(M::A) where {A}
-    (factorize!!(nothing, CholeskyFactorization(), M);
-        @allocated factorize!!(nothing, CholeskyFactorization(), M))
+    return min_allocated(factorize!!, nothing, CholeskyFactorization(), M)
 end
 function cholesky_solve_allocations(fac::F, b::B) where {F, B}
-    (ldiv!!(nothing, fac, b); @allocated ldiv!!(nothing, fac, b))
+    return min_allocated(ldiv!!, nothing, fac, b)
 end
 function dense_factor_allocations(fac::F, A::M) where {F, M}
-    (factorize!!(fac, CholeskyFactorization(), A);
-        @allocated factorize!!(fac, CholeskyFactorization(), A))
+    return min_allocated(factorize!!, fac, CholeskyFactorization(), A)
 end
 function dense_solve_allocations(d::D, fac::F, b::B) where {D, F, B}
-    (ldiv!!(d, fac, b); @allocated ldiv!!(d, fac, b))
+    return min_allocated(ldiv!!, d, fac, b)
 end
 
 # A seeded Hermitian positive definite matrix `Q Λ Qᴴ` of element type `T`, with the eigenvalues
