@@ -64,9 +64,6 @@ function GeometricSolvers.factorize!!(fac::DenseLU, ::CountingLU, J::AbstractMat
     return factorize!!(fac, LUFactorization(), J)
 end
 
-# The bytes of a call `f(a)`, after one warm call through the barrier.
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-
 # A `solve!` of `solver` from `x₀` into `x`, at the parameters `p`.
 struct SolveFrom{X, S, Q}
     x₀::X

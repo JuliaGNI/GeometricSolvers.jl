@@ -1541,8 +1541,6 @@ midpoint!(y, x, p) = (y .= midpoint_residual(SVector{2}(x), p); y)
     @test dropped.outer_state.rule.age == 0
 end
 
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-
 @testset "the R1 solve with keep_factor and roundoff is inferred and allocation-free, $T" for T in REAL_ELTYPES
     prob = NonlinearProblem(midpoint_residual)
     q₀ = SVector{2, T}(1, 0)

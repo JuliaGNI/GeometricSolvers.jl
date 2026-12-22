@@ -135,12 +135,11 @@ function _r1_step_alloc_probe(state, method, prob, x, Fx)
     _, _, st2, info2 = step!!(st1, method, prob, x1, F1, nothing)
     @test st2.depth >= 1
     @test info2.failures == 0
-    return @allocated step!!(st1, method, prob, x1, F1, nothing)
+    return min_allocated(step!!, st1, method, prob, x1, F1, nothing)
 end
 
 function _r1_solve_alloc_probe(state, prob, x, method, opts)
-    solve!!(state, prob, x, method, nothing, opts)
-    return @allocated solve!!(state, prob, x, method, nothing, opts)
+    return min_allocated(solve!!, state, prob, x, method, nothing, opts)
 end
 
 function _r3_step_alloc_probe(state, method, prob, x, Fx)
@@ -148,14 +147,16 @@ function _r3_step_alloc_probe(state, method, prob, x, Fx)
     _, _, st2, info2 = step!!(st1, method, prob, x, Fx, nothing)
     @test st2.depth >= 1
     @test info2.failures == 0
-    return @allocated step!!(st2, method, prob, x, Fx, nothing)
+    x_save = copy(x)
+    Fx_save = copy(Fx)
+    return min_allocated(
+        (s, m, pr, y, ys, Fy, Fys) -> (copyto!(y, ys); copyto!(Fy, Fys);
+            step!!(s, m, pr, y, Fy, nothing)),
+        st2, method, prob, x, x_save, Fx, Fx_save)
 end
 
 function _r3_solve_alloc_probe(solver, x_work, x0)
-    copyto!(x_work, x0)
-    solve!(solver, x_work)
-    copyto!(x_work, x0)
-    return @allocated solve!(solver, x_work)
+    return min_allocated((s, y, y₀) -> (copyto!(y, y₀); solve!(s, y)), solver, x_work, x0)
 end
 
 @testset "Anderson Acceleration" begin

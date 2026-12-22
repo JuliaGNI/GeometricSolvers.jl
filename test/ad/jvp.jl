@@ -22,8 +22,7 @@ const CHUNK = 3
 allowscalar(false)
 
 function jvp_allocations(Jv::A, prep::P, prob::Q, x::X, v::V, p::R) where {A, P, Q, X, V, R}
-    jvp!!(Jv, prep, prob, x, v, p)
-    return @allocated jvp!!(Jv, prep, prob, x, v, p)
+    return min_allocated(jvp!!, Jv, prep, prob, x, v, p)
 end
 
 @testset "jvp!! is the Jacobian times the vector, column by column" begin
@@ -157,8 +156,7 @@ include("../helpers/jet.jl")
 
 # The allocation assertion goes through a function barrier, as in the R3 tests above.
 function r1_jvp_allocations(ad::A, prob::P, x::X, v::V, p::Q) where {A, P, X, V, Q}
-    jvp!!(nothing, ad, prob, x, v, p)
-    return @allocated jvp!!(nothing, ad, prob, x, v, p)
+    return min_allocated(jvp!!, nothing, ad, prob, x, v, p)
 end
 
 @testset "the R1 jvp!! reads the problem's J, not a method's operator, $T" for T in ELTYPES

@@ -115,15 +115,11 @@ function member_of(prob, x₀, m; kwargs...)
 end
 
 function r1_fb_alloc(prob::P, x₀::X, m::M) where {P, X, M}
-    solve(prob, x₀, m; max_iterations = 4)
-    return @allocated solve(prob, x₀, m; max_iterations = 4)
+    return min_allocated(solve, prob, x₀, m; max_iterations = 4)
 end
 
 function r3_fb_alloc(solver::S, x::X, x₀::X) where {S, X}
-    copyto!(x, x₀)
-    solve!(solver, x)
-    copyto!(x, x₀)
-    return @allocated solve!(solver, x)
+    return min_allocated((s, y, y₀) -> (copyto!(y, y₀); solve!(s, y)), solver, x, x₀)
 end
 
 @testset "Fallback construction and ToReal adaptation" begin

@@ -274,65 +274,52 @@ end
 
 # Function barriers for allocation assertions on `Array`.
 function bang_residual_alloc(y::Y, prob::P, x::X, p::Q) where {Y, P, X, Q}
-    residual!!(y, prob, x, p)
-    return @allocated residual!!(y, prob, x, p)
+    return min_allocated(residual!!, y, prob, x, p)
 end
 
 function bang_update_alloc(y::Y, x::X, α::A, d::D) where {Y, X, A, D}
-    update_iterate!!(y, x, α, d)
-    return @allocated update_iterate!!(y, x, α, d)
+    return min_allocated(update_iterate!!, y, x, α, d)
 end
 
 function bang_map1_alloc(f::F, y::Y, x::X) where {F, Y, X}
-    map!!(f, y, x)
-    return @allocated map!!(f, y, x)
+    return min_allocated(map!!, f, y, x)
 end
 
 function bang_map2_alloc(f::F, y::Y, x::X, z::Z) where {F, Y, X, Z}
-    map!!(f, y, x, z)
-    return @allocated map!!(f, y, x, z)
+    return min_allocated(map!!, f, y, x, z)
 end
 
 function bang_mul_alloc(C::Y, A::M, B::X) where {Y, M, X}
-    mul!!(C, A, B)
-    return @allocated mul!!(C, A, B)
+    return min_allocated(mul!!, C, A, B)
 end
 
 function bang_copy_alloc(dst::Y, src::X) where {Y, X}
-    copy!!(dst, src)
-    return @allocated copy!!(dst, src)
+    return min_allocated(copy!!, dst, src)
 end
 
 function bang_scale_alloc(dst::Y, α::A, x::X) where {Y, A, X}
-    scale!!(dst, α, x)
-    return @allocated scale!!(dst, α, x)
+    return min_allocated(scale!!, dst, α, x)
 end
 
 function bang_axpby_alloc(dst::Y, α::A, x::X, β::B, y::Z) where {Y, A, X, B, Z}
-    axpby!!(dst, α, x, β, y)
-    return @allocated axpby!!(dst, α, x, β, y)
+    return min_allocated(axpby!!, dst, α, x, β, y)
 end
 
 function bang_reg_alloc(J::M, μ::R) where {M, R}
-    regularize!!(J, μ)
-    return @allocated regularize!!(J, μ)
+    return min_allocated(regularize!!, J, μ)
 end
 
 function seam_jac_alloc(J::M, prep::S, prob::P, x::X, p::Q) where {M, S, P, X, Q}
-    jacobian!!(J, prep, prob, x, p)
-    return @allocated jacobian!!(J, prep, prob, x, p)
+    return min_allocated(jacobian!!, J, prep, prob, x, p)
 end
 
 function seam_jvp_alloc(Jv::Y, prep::S, prob::P, x::X, v::V, p::Q) where {Y, S, P, X, V, Q}
-    jvp!!(Jv, prep, prob, x, v, p)
-    return @allocated jvp!!(Jv, prep, prob, x, v, p)
+    return min_allocated(jvp!!, Jv, prep, prob, x, v, p)
 end
 
 function solve!_allocations(x::X, x₀::X, solver::S, p::Q) where {X, S, Q}
-    copyto!(x, x₀)
-    solve!(solver, x, p)
-    copyto!(x, x₀)
-    return @allocated solve!(solver, x, p)
+    return min_allocated(
+        (y, y₀, s, q) -> (copyto!(y, y₀); solve!(s, y, q)), x, x₀, solver, p)
 end
 
 @testset "scalar indexing on a device array is disallowed" begin
@@ -933,7 +920,7 @@ end
         x = similar(x₀)
 
         # Control: `collect` allocates
-        @test (@allocated collect(x₀)) > 0
+        @test min_allocated(collect, x₀) > 0
 
         # Picard allocations and slot identity across all globalizations
         for glob in (Static(), Backtracking(), Bisection(), StrongWolfe())

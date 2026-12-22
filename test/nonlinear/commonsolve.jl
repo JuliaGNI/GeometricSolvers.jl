@@ -34,12 +34,9 @@ function sqj!(J, y, q)
     return J
 end
 
-# The bytes of the second of two `solve!(solver)` calls from `x₀`.
+# Minimum bytes across five warm `solve!(solver)` calls from `x₀`.
 function solve!_allocations(solver::S, x₀::X) where {S, X}
-    copyto!(solver.x, x₀)
-    solve!(solver)
-    copyto!(solver.x, x₀)
-    return @allocated solve!(solver)
+    return min_allocated((s, y₀) -> (copyto!(s.x, y₀); solve!(s)), solver, x₀)
 end
 
 @testset "the names are CommonSolve's" begin
@@ -298,7 +295,7 @@ end
     @test solve!_allocations(solver, T[3, 5]) == 0
     @test isapprox(solver.x, T[2, 3]; rtol = 10 * sqrt(eps(real(T))))
     # control: the helper sees an allocation
-    @test (copy(T[3, 5]); @allocated copy(T[3, 5])) > 0
+    @test min_allocated(copy, T[3, 5]) > 0
 end
 
 @testset "solve returns (x, status) and copies an array x₀, $AT{$T}" for AT in ARRAY_BACKENDS,

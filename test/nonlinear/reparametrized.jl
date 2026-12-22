@@ -26,9 +26,6 @@ include("../helpers/jet.jl")
 
 allowscalar(false)
 
-# Allocation measured through a barrier, after one call that compiles the path.
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-
 # Polar chart x = g(r, θ) = (r cos θ, r sin θ) and its analytic Jacobian G(r, θ).
 g_polar(y, p) = SVector(y[1] * cos(y[2]), y[1] * sin(y[2]))
 
@@ -1104,10 +1101,10 @@ end
             Reparametrized(StationarityProblem(action_polar_r3), g_polar!, dg_polar!),
             Reparametrized(StationarityProblem(action_polar_r3), g_polar!)
         )
-            solver_r3 = init(rep_r3, [1.5, 0.5], Newton())
-            solve!(solver_r3, [1.5, 0.5])
-            y_in = [1.5, 0.5]
-            @test allocations(a -> solve!(solver_r3, a), y_in) == 0
+            y0_r3 = [1.5, 0.5]
+            solver_r3 = init(rep_r3, copy(y0_r3), Newton())
+            y_in = copy(y0_r3)
+            @test allocations(a -> (copyto!(a, y0_r3); solve!(solver_r3, a)), y_in) == 0
         end
     end
 end

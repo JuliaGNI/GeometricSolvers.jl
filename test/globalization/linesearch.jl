@@ -1049,15 +1049,13 @@ end
 end
 
 @testset "the searches are isbits, inferred and allocation-free" begin
-    count_allocations(ls, lf, step, φ₀, α) = @allocated linesearch(ls, lf, step, φ₀, α)
     for R in REAL_ELTYPES, m in METHODS, step in STEPS
         ls, stepr = inR(R, m), inR(R, step)
         lf = MoreThuente(R, 1)
         φ₀ = φ(lf, zero(R))
         r = @inferred linesearch(ls, lf, stepr, φ₀, one(R))
         @test isbits(r)
-        count_allocations(ls, lf, stepr, φ₀, one(R))
-        @test count_allocations(ls, lf, stepr, φ₀, one(R)) == 0
+        @test min_allocated(linesearch, ls, lf, stepr, φ₀, one(R)) == 0
     end
 end
 

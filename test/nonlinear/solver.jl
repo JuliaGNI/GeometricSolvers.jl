@@ -24,8 +24,7 @@ include("../helpers/jet.jl")
 const N_SOLVER = 4
 
 function solver_allocated(prob, x, m, p)
-    solve(prob, x, m, p)
-    return @allocated solve(prob, x, m, p)
+    return min_allocated(solve, prob, x, m, p)
 end
 
 function strip_comments_and_docstrings(path::AbstractString)

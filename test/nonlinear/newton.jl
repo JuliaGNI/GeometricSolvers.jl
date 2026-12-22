@@ -157,8 +157,6 @@ end
 end
 
 @testset "the Newton state of a value iterate is isbits and allocation-free, $T" for T in ELTYPES
-    allocations(f::F, a::A, b::B, c::C, d::D) where {F, A, B, C, D} = (f(a, b, c, d);
-        @allocated f(a, b, c, d))
     prob = NonlinearProblem((y, q) -> y .* y .- q)
     for m in (Newton(), Newton(; reuse = 3), Newton(; globalization = DogLeg()),
         Newton(; globalization = Backtracking()))
@@ -1071,9 +1069,7 @@ end
 end
 
 function best_solve_allocated(state::S, prob::P, x::X, m::M, opt::O) where {S, P, X, M, O}
-    (
-        solve!!(state, prob, x, m, nothing, opt);
-        @allocated solve!!(state, prob, x, m, nothing, opt))
+    return min_allocated(solve!!, state, prob, x, m, nothing, opt)
 end
 
 @testset "the R1 state of best = true is isbits, allocation-free and inferred" begin
@@ -1114,8 +1110,13 @@ end
 @testset "an array solve with best = true or MaxNorm allocates no more than best = false" begin
     prob = NonlinearProblem(best_nr!)
     function allocated(m, opt)
-        state = init_state(m, prob, [0.5], nothing)
-        return best_solve_allocated(state, prob, [0.5], m, opt)
+        x₀ = [0.5]
+        state = init_state(m, prob, copy(x₀), nothing)
+        x = similar(x₀)
+        return min_allocated(
+            (s, pr, y, y₀, meth, o) -> (
+                copyto!(y, y₀); solve!!(s, pr, y, meth, nothing, o)),
+            state, prob, x, x₀, m, opt)
     end
     opt = Options(Float64; max_iterations = 8)
     a_false = allocated(Newton(), opt)

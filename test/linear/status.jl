@@ -436,9 +436,6 @@ end
     end
 end
 
-# A function barrier with concrete argument types, which calls once before it measures.
-allocations(f::F, args::Vararg{Any, K}) where {F, K} = (f(args...); @allocated f(args...))
-
 @testset "the isbits static kernels allocate nothing" begin
     # under --check-bounds=yes a bounds check lets the local MMatrix escape to the heap, so these
     # are skipped where a run forces it

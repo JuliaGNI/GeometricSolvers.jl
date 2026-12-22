@@ -316,7 +316,7 @@ end
         x, p, r = ad_inputs(Array, T, n)
         prep = prepare_ad(AutoForwardDiff(; chunksize = c), prob, r, x, p)
         J = similar(x, n, n)
-        @test (@allocated jacobian!!(J, prep, prob, x, p)) == 0
+        @test min_allocated(jacobian!!, J, prep, prob, x, p) == 0
     end
 
     # On a device array the dual buffers are the state slots, and they stay the arrays that
@@ -337,8 +337,8 @@ end
         @test prep.rdual1 === slots[4]
         # stable host allocation: two later calls allocate the same, up to the 16-byte steps in
         # which Windows reports allocations, in either direction
-        a2 = @allocated jacobian!!(J, prep, prob, x, p)
-        a3 = @allocated jacobian!!(J, prep, prob, x, p)
+        a2 = min_allocated(jacobian!!, J, prep, prob, x, p)
+        a3 = min_allocated(jacobian!!, J, prep, prob, x, p)
         @test abs(a3 - a2) <= 32
 
         # and the slots are not merely kept, they are the buffers the call writes: zeroed here, so

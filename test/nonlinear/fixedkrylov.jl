@@ -759,10 +759,6 @@ end
 
 # ─── Allocations and inference ───────────────────────────────────────────────
 
-# An `@allocated` assertion measures through a function barrier whose arguments have concrete types
-# and which calls the function once before it measures.
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-
 # The diagonal operator `J v = d .* v` of a solve, a struct and not a closure.
 struct DiagonalOperator{D}
     d::D

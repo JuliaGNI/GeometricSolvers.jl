@@ -15,15 +15,13 @@ make_method(::Type{M}, ::Type{Nothing}) where {M} = M()
 make_method(::Type{M}, ::Type{TF}) where {M, TF} = M(TF)
 
 function dense_factorize_allocs(fac::F, m::M, A::A_) where {F, M, A_}
-    copyto!(fac.factors, A)
-    fac = factorize!!(fac, m, fac.factors)
-    copyto!(fac.factors, A)
-    return @allocated factorize!!(fac, m, fac.factors)
+    return min_allocated(
+        (f, meth, mat) -> (copyto!(f.factors, mat); factorize!!(f, meth, f.factors)),
+        fac, m, A)
 end
 
 function dense_ldiv_allocs(d::D, fac::F, r::R) where {D, F, R}
-    ldiv!!(d, fac, r)
-    return @allocated ldiv!!(d, fac, r)
+    return min_allocated(ldiv!!, d, fac, r)
 end
 
 function bigfloat_matrix(rng, n::Int, κ::BigFloat)

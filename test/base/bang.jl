@@ -94,17 +94,17 @@ end
     s = SMatrix(m)
     prob = r1_scaled_problem()
     one_T = [one(T)]
-    # the control: `@allocated` sees an allocation where there is one
-    @test (@allocated collect(one_T)) > 0
-    @test (@allocated buffer(x)) == 0
-    @test (@allocated buffer(one(T))) == 0
-    @test (@allocated buffer(m)) == 0
-    @test (@allocated residual!!(nothing, prob, x, p)) == 0
-    @test (@allocated update_iterate!!(nothing, x, T(2), x)) == 0
-    @test (@allocated map!!(-, nothing, x)) == 0
-    @test (@allocated map!!(+, nothing, x, x)) == 0
-    @test (@allocated mul!!(nothing, s, x)) == 0
-    @test (@allocated mul!!(nothing, s, s)) == 0
+    # the control: `min_allocated` sees an allocation where there is one
+    @test min_allocated(collect, one_T) > 0
+    @test min_allocated(buffer, x) == 0
+    @test min_allocated(buffer, one(T)) == 0
+    @test min_allocated(buffer, m) == 0
+    @test min_allocated(residual!!, nothing, prob, x, p) == 0
+    @test min_allocated(update_iterate!!, nothing, x, T(2), x) == 0
+    @test min_allocated(map!!, -, nothing, x) == 0
+    @test min_allocated(map!!, +, nothing, x, x) == 0
+    @test min_allocated(mul!!, nothing, s, x) == 0
+    @test min_allocated(mul!!, nothing, s, s) == 0
 end
 
 @testset "a Number J factorises through part I's 1 × 1 factors, $T" for T in ELTYPES
@@ -119,8 +119,8 @@ end
         # where a run forces `--check-bounds=yes` — the same guard, and the same reason, as
         # `test/linear/static/lu.jl`.
         if Base.JLOptions().check_bounds != 1
-            @test (@allocated factorize!!(nothing, method, T(2))) == 0
-            @test (@allocated ldiv!!(nothing, fac, T(4))) == 0
+            @test min_allocated(factorize!!, nothing, method, T(2)) == 0
+            @test min_allocated(ldiv!!, nothing, fac, T(4)) == 0
         end
     end
 

@@ -1127,7 +1127,7 @@
 
 ### K137 · A comment in the GMRES tests says that no linear method other than `GMRES` takes the `forcing` and `preconditioner` keywords of `Newton`
 
-- **location:** `test/nonlinear/krylov.jl:1523`
+- **location:** `test/nonlinear/krylov.jl` `# the keywords configure a GMRES, and no other linear method takes them`
 - **evidence:** the comment reads "the keywords configure a GMRES, and no other linear method takes
   them". `MINRESQLP` takes `forcing`, and `BiCGStab` and `DQGMRES` take both
   (`src/nonlinear/newton.jl:340–343`, `with_forcing`). The comment was already false at `9023f76`,
@@ -1880,7 +1880,7 @@
 
 ### K193 · On Julia 1.14, `ldiv!!` of a singular dense QR factor raises `SingularException` instead of returning a non-finite step
 
-- **location:** `test/linear/dense.jl:297` and `:305`
+- **location:** `test/linear/dense.jl` `@test !all(isfinite, ldiv!!(zeros(T, n), fac, ones(T, n)))` and `@test !all(isfinite, ldiv!!(zeros(T, n), fac_z, ones(T, n)))`
 - **evidence:** On the `pre` job (Julia 1.14.0-beta2, run 47914689961, job 146961251980),
   `!all(isfinite, ldiv!!(zeros(T, n), fac, ones(T, n)))` for a `QRFactorization` factor with an
   exact zero on the diagonal of `R` ends in `Error During Test`: "matrix is singular;

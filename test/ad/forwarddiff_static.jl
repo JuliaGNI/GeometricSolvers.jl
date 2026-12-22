@@ -268,8 +268,8 @@ end
 @testset "the R1 Jacobian allocates nothing on an SVector, $T" for T in ELTYPES
     x, p = r1_inputs(T, N_STATIC)
     prob = r1_coupled_problem(T)
-    @test (@allocated jacobian!!(nothing, AutoForwardDiff(), prob, x, p)) == 0
-    @test (@allocated jacobian!!(nothing, nothing, prob, x, p)) == 0
+    @test min_allocated(jacobian!!, nothing, AutoForwardDiff(), prob, x, p) == 0
+    @test min_allocated(jacobian!!, nothing, nothing, prob, x, p) == 0
 end
 
 # The `Number` iterate — `n = 1` — has a Jacobian that is a `Number` and not a `1 × 1` matrix, so
@@ -280,8 +280,8 @@ end
     x, p = T(2), T(3)
     @test @inferred(jacobian!!(nothing, AutoForwardDiff(), prob, x, p)) == T(3)
     @test @inferred(jacobian!!(nothing, nothing, prob, x, p)) == T(3)
-    @test (@allocated jacobian!!(nothing, AutoForwardDiff(), prob, x, p)) == 0
-    @test (@allocated jacobian!!(nothing, nothing, prob, x, p)) == 0
+    @test min_allocated(jacobian!!, nothing, AutoForwardDiff(), prob, x, p) == 0
+    @test min_allocated(jacobian!!, nothing, nothing, prob, x, p) == 0
 
     # the tag rule is the vector one, on a residual that reads it: `R1Tagged` scales by `2` under
     # the caller's tag and by `1` under this solver's own

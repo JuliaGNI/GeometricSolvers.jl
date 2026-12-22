@@ -482,9 +482,6 @@ end
     @test_throws r"^DomainError with -1\.0" itp((x, _) -> sqrt(x), (-1.0, 1.0))
 end
 
-# The bytes of a warm call, measured behind a function barrier with concrete argument types.
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-
 struct ShiftedCubic end
 (::ShiftedCubic)(x, p) = x^3 - 2x - p
 

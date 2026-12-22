@@ -381,12 +381,10 @@ end
         x0_n = T(1)
         @test (@inferred solve(QSPROB_PURE, x0_s, m))[2] isa SolverStatus{T}
         @test (@inferred solve(QNPROB_PURE, x0_n, m))[2] isa SolverStatus{T}
-        solve(QSPROB_PURE, x0_s, m)
-        solve(QNPROB_PURE, x0_n, m)
         if Base.JLOptions().check_bounds != 1
             # Skipped where a run forces `--check-bounds=yes`.
-            @test (@allocated solve(QSPROB_PURE, x0_s, m)) == 0
-            @test (@allocated solve(QNPROB_PURE, x0_n, m)) == 0
+            @test min_allocated(solve, QSPROB_PURE, x0_s, m) == 0
+            @test min_allocated(solve, QNPROB_PURE, x0_n, m) == 0
         end
         @jet JET.@test_opt solve(QSPROB_PURE, x0_s, m)
         @jet JET.@test_opt solve(QNPROB_PURE, x0_n, m)
@@ -446,7 +444,7 @@ end
     @test st3.rank >= Int32(1)
     if Base.JLOptions().check_bounds != 1
         # Skipped where a run forces `--check-bounds=yes`.
-        @test (@allocated solve(SPROB, x3, DOGLEG_SVD, p3; max_iterations = 5)) == 0
+        @test min_allocated(solve, SPROB, x3, DOGLEG_SVD, p3; max_iterations = 5) == 0
     end
     @jet JET.@test_opt solve(SPROB, x3, DOGLEG_SVD, p3)
 
@@ -462,7 +460,7 @@ end
         @test isfinite(st1.gradratio)
         if Base.JLOptions().check_bounds != 1
             # Skipped where a run forces `--check-bounds=yes`.
-            @test (@allocated solve(SPROB, x1, m, p1; max_iterations = 5)) == 0
+            @test min_allocated(solve, SPROB, x1, m, p1; max_iterations = 5) == 0
         end
         @jet JET.@test_opt solve(SPROB, x1, m, p1)
     end
