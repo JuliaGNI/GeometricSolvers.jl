@@ -44,13 +44,31 @@ jobs:
                     - ubuntu-latest
         steps:
             - uses: actions/checkout@v7
-            - uses: julia-actions/setup-julia@v3
+            # As in `test` of CI.yml: where `min` resolves to the release that `1` runs, it skips the
+            # cache and test steps, and the job succeeds.
+            - id: latest
+              if: matrix.version == 'min'
+              uses: julia-actions/setup-julia@v3
+              with:
+                  version: "1"
+            - id: julia
+              uses: julia-actions/setup-julia@v3
               with:
                   version: ${{ matrix.version }}
+            - name: Skip duplicate min run
+              if: matrix.version == 'min' && steps.julia.outputs.julia-version != '' && steps.julia.outputs.julia-version == steps.latest.outputs.julia-version
+              shell: bash
+              env:
+                  MIN_VERSION: ${{ steps.julia.outputs.julia-version }}
+                  LATEST_VERSION: ${{ steps.latest.outputs.julia-version }}
+              run: |
+                  echo "::notice::Skipping duplicate min run: min ($MIN_VERSION) matches Julia 1 ($LATEST_VERSION)."
             - uses: julia-actions/cache@v3
+              if: matrix.version != 'min' || steps.julia.outputs.julia-version == '' || steps.julia.outputs.julia-version != steps.latest.outputs.julia-version
             # Not julia-actions/julia-runtest, which runs `test/Project.toml`: this suite is its
             # own environment, with the package itself through `[sources]`.
             - name: Run the SciML tests
+              if: matrix.version != 'min' || steps.julia.outputs.julia-version == '' || steps.julia.outputs.julia-version != steps.latest.outputs.julia-version
               run: |
                   julia --color=yes --startup-file=no --project=test/sciml -e '
                       using Pkg
