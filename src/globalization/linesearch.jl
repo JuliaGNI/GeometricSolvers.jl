@@ -183,8 +183,9 @@ caller's ceiling on the step. A trial step that is not positive or not finite is
 and one below the step floor [`smallest_step`](@ref) is raised to it, except by
 [`StrongWolfe`](@ref) with `approximate = true`. No line function needs a residual.
 
-The nonlinear solvers of this package pass one of three internal step kinds as `step` instead:
-[`ExactStep`](@ref), [`InexactStep{R}`](@ref InexactStep) or [`MeasuredSlope`](@ref).
+A nonlinear solver of this package that does not have the slope passes one of three internal step
+kinds as `step` instead: [`ExactStep`](@ref), [`InexactStep{R}`](@ref InexactStep) or
+[`MeasuredSlope`](@ref).
 
 A non-positive or `NaN` `αmax` is a caller error. The search then evaluates nothing and returns
 `LINESEARCH_FAILED` with the trial step, bounded by the ceiling of the method.
