@@ -57,14 +57,34 @@ jobs:
                     - macos-15
         steps:
             - uses: actions/checkout@v7
-            - uses: julia-actions/setup-julia@v3
+            # As in `test` of CI.yml: where `min` resolves to the release that `1` runs, it skips the
+            # cache, build, check and test steps. The job still succeeds, because its name is a
+            # required check.
+            - id: latest
+              if: matrix.version == 'min'
+              uses: julia-actions/setup-julia@v3
+              with:
+                  version: "1"
+            - id: julia
+              uses: julia-actions/setup-julia@v3
               with:
                   version: ${{ matrix.version }}
+            - name: Skip duplicate min run
+              if: matrix.version == 'min' && steps.julia.outputs.julia-version != '' && steps.julia.outputs.julia-version == steps.latest.outputs.julia-version
+              shell: bash
+              env:
+                  MIN_VERSION: ${{ steps.julia.outputs.julia-version }}
+                  LATEST_VERSION: ${{ steps.latest.outputs.julia-version }}
+              run: |
+                  echo "::notice::Skipping duplicate min run: min ($MIN_VERSION) matches Julia 1 ($LATEST_VERSION)."
             - uses: julia-actions/cache@v3
+              if: matrix.version != 'min' || steps.julia.outputs.julia-version == '' || steps.julia.outputs.julia-version != steps.latest.outputs.julia-version
             - uses: julia-actions/julia-buildpkg@v1
+              if: matrix.version != 'min' || steps.julia.outputs.julia-version == '' || steps.julia.outputs.julia-version != steps.latest.outputs.julia-version
             # The test environment is not instantiated here, so the check adds Metal, at the bound
             # of Project.toml, where Metal is a weak dependency, to a temporary environment.
             - name: Check that Metal is functional
+              if: matrix.version != 'min' || steps.julia.outputs.julia-version == '' || steps.julia.outputs.julia-version != steps.latest.outputs.julia-version
               shell: julia --color=yes {0}
               run: |
                   import Pkg, TOML
@@ -75,6 +95,7 @@ jobs:
                   Metal.functional() || error("Metal is not functional on this runner, so the metal group would only skip")
                   println("Metal device: ", Metal.device())
             - uses: julia-actions/julia-runtest@v1
+              if: matrix.version != 'min' || steps.julia.outputs.julia-version == '' || steps.julia.outputs.julia-version != steps.latest.outputs.julia-version
               with:
                   test_args: metal
                   check_bounds: auto
