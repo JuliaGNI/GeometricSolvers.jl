@@ -1518,7 +1518,8 @@ end
     @test_throws ArgumentError Newton(; linsolve = GMRES(), refinement = Refinement())
     @test_throws ArgumentError Newton(;
         linsolve = GMRES(), globalization = LevenbergMarquardt())
-    # the keywords configure a GMRES, and no other linear method takes them
+    # the keywords configure GMRES, BiCGStab or DQGMRES (and `forcing` configures MINRESQLP);
+    # the default `LUFactorization()` takes neither
     @test_throws ArgumentError Newton(; forcing = FixedForcing(0.1))
     @test_throws ArgumentError Newton(; preconditioner = I)
     m = Newton(;

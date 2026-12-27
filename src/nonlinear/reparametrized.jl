@@ -833,6 +833,13 @@ struct DenseReparamState{ST, WS}
     ws::WS
 end
 
+@inline function drop_factor!!(s::StaticReparamState, m)
+    return StaticReparamState(drop_factor!!(s.inner, m))
+end
+@inline function drop_factor!!(s::DenseReparamState, m)
+    return DenseReparamState(drop_factor!!(s.inner, m), s.ws)
+end
+
 @inline function _init_reparam_r1(m, reparam::Reparametrized, y₀::StaticOrNumber, p)
     _check_chart_indices(reparam.prob, y₀)
     m_r = Adapt.adapt(ToReal{real(eltype(y₀))}(), m)
@@ -944,7 +951,8 @@ end
 
 function _solve_reparametrized_solver!(
         solver::ReparametrizedSolver{T, P, M, O, S, Y, X, Q},
-        y = solver.y, p = solver.p) where {T, P, M, O, S, Y, X, Q}
+        y = solver.y, p = solver.p;
+        refactorize::Bool = false) where {T, P, M, O, S, Y, X, Q}
     eltype(y) === T && length(y) == solver.n || throw(ArgumentError(
         "`solve!` needs an iterate like the template given to `init`, of length " *
         "$(solver.n) and element type $T; got length $(length(y)) and " *
@@ -955,6 +963,7 @@ function _solve_reparametrized_solver!(
     p isa Q || throw(ArgumentError(
         "`solve!` needs parameters of type $Q, like those given to `init`; " *
         "got type $(typeof(p))"))
+    refactorize && (solver.state = drop_factor!!(solver.state, solver.method))
     solver.y = y
     solver.p = p
     st = solver.state
@@ -1070,10 +1079,10 @@ function solve(reparam::Reparametrized, y₀, m = Newton(), p = nothing;
     return _solve_reparametrized(_with_datum(reparam, b), y₀, m, p, options, kw)
 end
 
-function solve!(solver::ReparametrizedSolver)
-    return _solve_reparametrized_solver!(solver)
+function solve!(solver::ReparametrizedSolver; refactorize::Bool = false)
+    return _solve_reparametrized_solver!(solver; refactorize)
 end
 
-function solve!(solver::ReparametrizedSolver, y, p = solver.p)
-    return _solve_reparametrized_solver!(solver, y, p)
+function solve!(solver::ReparametrizedSolver, y, p = solver.p; refactorize::Bool = false)
+    return _solve_reparametrized_solver!(solver, y, p; refactorize)
 end

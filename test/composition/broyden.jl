@@ -156,14 +156,56 @@ function _r1_broyden_solve_alloc_probe(st, prob, x₀, method, p, opt)
     return min_allocated(solve!!, st, prob, x₀, method, p, opt)
 end
 
-function _r3_broyden_step_alloc_probe(st, method, prob, x, x_save, Fx, Fx_save, p)
+function _restore_r3_broyden_state!(st, x, Fx, snap)
+    copyto!(x, snap.x)
+    copyto!(Fx, snap.Fx)
+    copyto!(st.x_prev, snap.x_prev)
+    copyto!(st.w_prev, snap.w_prev)
+    copyto!(st.x_best, snap.x_best)
+    copyto!(st.Fx_best, snap.Fx_best)
+    copyto!(st.ΔX, snap.ΔX)
+    copyto!(st.ΔW, snap.ΔW)
+    copyto!(st.ages, snap.ages)
+    copyto!(st.work.col_idx, snap.col_idx)
+    return nothing
+end
+
+function _r3_broyden_step_once(st, method, prob, x, Fx, p, snap)
+    _restore_r3_broyden_state!(st, x, Fx, snap)
+    return step!!(st, method, prob, x, Fx, p)
+end
+
+function _r3_broyden_step_alloc_probe(st, method, prob, x, Fx, p)
+    snap = (
+        x = copy(x),
+        Fx = copy(Fx),
+        x_prev = copy(st.x_prev),
+        w_prev = copy(st.w_prev),
+        x_best = copy(st.x_best),
+        Fx_best = copy(st.Fx_best),
+        ΔX = copy(st.ΔX),
+        ΔW = copy(st.ΔW),
+        ages = copy(st.ages),
+        col_idx = copy(st.work.col_idx)
+    )
     nt = BLAS.get_num_threads()
     BLAS.set_num_threads(1)
     try
-        return min_allocated(
-            (s, m, pr, y, ys, Fy, Fys, q) -> (copyto!(y, ys); copyto!(Fy, Fys);
-                step!!(s, m, pr, y, Fy, q)),
-            st, method, prob, x, x_save, Fx, Fx_save, p)
+        # Calls 1 and 2 must execute the same accelerated multisecant step (depth >= 1, no
+        # restart) rather than hitting step 1 or the degenerate-newest restart with
+        # `‖x - x_prev‖ == 0`.
+        results = map(1:2) do _
+            _restore_r3_broyden_state!(st, x, Fx, snap)
+            dx_n = rnorm(x .- st.x_prev)
+            _, _, st_out, info_out = step!!(st, method, prob, x, Fx, p)
+            return (dx_n, st_out.depth, st_out.current_depth, info_out.failures,
+                info_out.fnorm, info_out.stepnorm, copy(st_out.ages), copy(st_out.work.col_idx))
+        end
+        @test results[1][1] > 0
+        @test results[1][2] >= 1
+        @test results[1][4] == 0
+        @test results[2] == results[1]
+        return min_allocated(_r3_broyden_step_once, st, method, prob, x, Fx, p, snap)
     finally
         BLAS.set_num_threads(nt)
     end
@@ -1415,11 +1457,13 @@ end
                         st_alloc, method_br, prob_alloc, x₀, Fx_alloc, p_alloc, rnorm(Fx_alloc))
                     x_work = copy(x₀)
                     Fx_work = copy(Fx_alloc)
+                    _, _, st_alloc, _ = step!!(
+                        st_alloc, method_br, prob_alloc, x_work, Fx_work, p_alloc)
+                    @test st_alloc.has_prev
                     if Base.JLOptions().check_bounds != 1
                         # Skipped where a run forces --check-bounds=yes.
                         @test _r3_broyden_step_alloc_probe(
-                            st_alloc, method_br, prob_alloc, x_work, x₀, Fx_work, Fx_alloc,
-                            p_alloc) == 0
+                            st_alloc, method_br, prob_alloc, x_work, Fx_work, p_alloc) == 0
                         solver_alloc = init(prob_alloc, copy(x₀), method_br, p_alloc)
                         @test _r3_broyden_solve_alloc_probe(solver_alloc, x_work, x₀) == 0
                     end

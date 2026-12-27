@@ -405,8 +405,9 @@ end
     io = IOBuffer()
     print_summary(io, cells, iterates)
     summary = String(take!(io))
+    width = max(33, maximum(length(first(c)) for c in STANDARD_COLUMNS) + 1)
     for (column, _) in STANDARD_COLUMNS
-        line = only(filter(startswith(column * " "), split(summary, "\n")))
+        line = only(filter(startswith(rpad(column, width)), split(summary, "\n")))
         for T in string.(REAL_ELTYPES)
             n = count(c -> (c.column, c.eltype, c.code) == (column, T, "SUCCESS"), cells)
             @test occursin(Regex("\\s$n/67,"), line)

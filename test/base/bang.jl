@@ -83,8 +83,8 @@ end
 
 # A value iterate of a `Number` or an `SVector` is `isbits`, so the compiler keeps the result in
 # registers; an `MVector` is a value too, but `x + α d` and `map` on a mutable array return a new
-# mutable array, which the heap holds, so nothing is asserted about its cost (`KNOWN_ISSUES.md`
-# K7). The value-returning calls of this testset are asserted for a value iterate of the working
+# mutable array, which the heap holds, so nothing is asserted about its cost (issue #199). The
+# value-returning calls of this testset are asserted for a value iterate of the working
 # element type, where the result is `isbits`, and `buffer` is asserted for a static matrix as
 # well, because it returns no array at all and so cannot allocate whatever the bounds-check flag
 # is.

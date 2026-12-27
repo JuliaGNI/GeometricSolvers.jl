@@ -2591,7 +2591,7 @@ end
 # applied to each coefficient by `ldexp2`. The bound has a second term because `w` is not scaled up:
 # at a subnormal `k` the products `Vᴴ w` run on subnormal numbers and keep only
 # `k - exponent(nextfloat(zero(R)))` bits, a relative error of up to
-# `2^(exponent(nextfloat(zero(R))) - k)` (K129 in `KNOWN_ISSUES.md`).
+# `2^(exponent(nextfloat(zero(R))) - k)` (issue #250).
 @testset "(Φ⁺)ᴴ w from a static SVD at every scale exponent, $T" for T in ELTYPES
     R = real(T)
     A₀ = [4.0 1.0 0.5; 1.0 5.0 0.25; 0.5 0.25 3.0]

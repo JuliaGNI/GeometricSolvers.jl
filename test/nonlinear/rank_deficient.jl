@@ -117,6 +117,30 @@ end
         @test !isempty(KINDS)
         @test all(k -> k === ExactStep(), KINDS)
     end
+    @testset "the rank-1 system with SVDFactorization($TF) at T = $T, $(nameof(S))" for T in REAL_ELTYPES,
+        TF in filter(!=(T), REAL_ELTYPES), S in STORAGES
+
+        prob, x0 = sphere(S, T)
+        empty!(KINDS)
+        _, status = solve(prob, x0,
+            Newton(; linsolve = SVDFactorization(TF),
+                globalization = Recording(Static(one(T)))))
+        @test status.code === SUCCESS
+        @test status.rank == 1
+        @test !isempty(KINDS)
+        @test all(k -> k === MeasuredSlope(), KINDS)
+    end
+    # Control: a wider factor precision on a full-rank system takes ExactStep.
+    @testset "the full-rank system with wider SVDFactorization(Float64) at T = Float32, $(nameof(S))" for S in STORAGES
+        prob, x0 = root(S, Float32)
+        empty!(KINDS)
+        _, status = solve(prob, x0,
+            Newton(; linsolve = SVDFactorization(Float64),
+                globalization = Recording(Static(1.0f0))))
+        @test status.code === SUCCESS
+        @test !isempty(KINDS)
+        @test all(k -> k === ExactStep(), KINDS)
+    end
 end
 
 # `F ≡ (1, 1)` with the analytic `J ≡ 0`: the SVD factor has rank 0 and `SUCCESS`, its step is

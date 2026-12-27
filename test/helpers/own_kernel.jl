@@ -29,14 +29,15 @@ using GeometricSolvers: ka_cholesky_backsolve!, ka_lu_backsolve!, ka_qr_backsolv
 # feeds.
 function cuda_well_conditioned(T::Type, n::Int, seed::Integer = 0x5eed)
     rng = Xoshiro(seed + n)
+    S = T <: Complex ? ComplexF64 : Float64
     if n <= 256
-        A = randn(rng, T, n, n) + T(2 * n) * Matrix{T}(I, n, n)
+        A = T.(randn(rng, S, n, n)) + T(2 * n) * Matrix{T}(I, n, n)
     else
         A = Matrix{T}(Diagonal(fill(T(4), n)))
-        A[1:16, 1:16] .+= randn(rng, T, 16, 16) .* real(T)(0.05)
-        A[(n - 15):n, (n - 15):n] .+= randn(rng, T, 16, 16) .* real(T)(0.05)
+        A[1:16, 1:16] .+= T.(randn(rng, S, 16, 16)) .* real(T)(0.05)
+        A[(n - 15):n, (n - 15):n] .+= T.(randn(rng, S, 16, 16)) .* real(T)(0.05)
     end
-    b = randn(rng, T, n)
+    b = T.(randn(rng, S, n))
     return A, b
 end
 
@@ -67,9 +68,10 @@ end
 # Cholesky agreement tests.
 function cuda_hpd(::Type{T}, n::Int, seed::Integer = 0xc401) where {T}
     rng = Xoshiro(seed + n)
-    G = randn(rng, T, n, n)
+    S = T <: Complex ? ComplexF64 : Float64
+    G = T.(randn(rng, S, n, n))
     A = G * G' / n + Matrix{T}(I, n, n)
-    return (A + A') / 2, randn(rng, T, n)
+    return (A + A') / 2, T.(randn(rng, S, n))
 end
 
 # The `src/` kernel that solves with the factors of `fac`, in the factor element type `F`: the

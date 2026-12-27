@@ -31,8 +31,7 @@ const N_AD = 7
 # and Enzyme's static activity analysis cannot prove that a constant array broadcast into an
 # active result is non-differentiable. That is a property of Enzyme's analysis and not of this
 # package — the same residuals differentiate through ForwardDiff — and the documented remedy is
-# runtime activity, so that is what the back end carries here. Recorded as an issue of its own
-# in `KNOWN_ISSUES.md`.
+# runtime activity, so that is what the back end carries here (issue #198).
 const BACKEND = AutoEnzyme(; mode = Enzyme.set_runtime_activity(Enzyme.Forward))
 
 @testset "AutoEnzyme, forward mode with runtime activity, through DifferentiationInterface" begin
