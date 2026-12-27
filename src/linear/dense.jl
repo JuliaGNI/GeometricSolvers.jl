@@ -222,6 +222,11 @@ const DenseFactor{A} = Union{
 # that solution times `2^(k + t - e)`.
 function ldiv!!(d::AbstractVector{T}, fac::DenseFactor{<:AbstractMatrix{T}},
         r::AbstractVector{T}) where {T <: Number}
+    m, n = size(fac.factors)
+    length(r) == m || throw(DimensionMismatch(
+        "r has length $(length(r)), the factor ($m, $n)"))
+    length(d) == n || throw(DimensionMismatch(
+        "d has length $(length(d)), the factor ($m, $n)"))
     k = rhs_exponent(r, fac.scale_exponent)
     t = if length(r) == length(d)
         if iszero(k)

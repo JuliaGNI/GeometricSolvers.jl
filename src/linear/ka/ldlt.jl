@@ -394,6 +394,8 @@ end
 function ka_ldlt_backsolve!(A::AbstractGPUArray, ipiv::AbstractVector{Int32},
         d::AbstractVector, herm::Bool)
     n = length(d)
+    n == size(A, 1) || throw(DimensionMismatch(
+        "d has length $n, the LDLT factor $(size(A))"))
     n == 0 && return d
     backend = get_backend(A)
     ka_ldlt_backsolve_kernel!(backend, KA_LDLT_WORKGROUP)(

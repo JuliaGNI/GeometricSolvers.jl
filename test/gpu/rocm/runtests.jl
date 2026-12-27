@@ -451,9 +451,10 @@ if AMDGPU.functional()
             ROCArray(T[4 0; 0 9]))
         @test returncode(fac2) === SUCCESS
         for k in (0, 1, 3)
-            msg = Regex("^DimensionMismatch: d has length $k, the Cholesky factor \\(2, 2\\)")
-            @test_throws msg ldiv!!(ROCArray(ones(T, k)), fac2, ROCArray(ones(T, k)))
-            @test_throws msg backsolve!(fac2, ROCArray(ones(T, k)))
+            msg_r = Regex("^DimensionMismatch: r has length $k, the factor \\(2, 2\\)")
+            msg_d = Regex("^DimensionMismatch: d has length $k, the Cholesky factor \\(2, 2\\)")
+            @test_throws msg_r ldiv!!(ROCArray(ones(T, k)), fac2, ROCArray(ones(T, k)))
+            @test_throws msg_d backsolve!(fac2, ROCArray(ones(T, k)))
         end
     end
 

@@ -610,6 +610,11 @@ function gmres_solve!(ws::GMRESWorkspace{T, R}, jvp_op!, P, b, bnorm, tol, maxit
     used = Int32(0)
     arnoldi = Int32(0)
     resnorm = R(bnorm)
+    if !isfinite(resnorm)
+        fill!(ws.d, zero(T))
+        ws.arnoldi = arnoldi
+        return ws.d, GMRESInfo{R}(used, resnorm, R(bnorm), false, false)
+    end
     converged = resnorm <= atol
     breakdown = false
     while !converged && used < maxiter

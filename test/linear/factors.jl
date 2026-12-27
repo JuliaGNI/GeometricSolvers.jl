@@ -1,6 +1,7 @@
 using ForwardDiff: ForwardDiff
 using GeometricSolvers
-using GeometricSolvers: dense_factor, factorize!!, ldiv!!, returncode, StaticLU, StaticQR
+using GeometricSolvers: dense_factor, factor_eltype, factorize!!, ldiv!!, returncode,
+                        singular_values, StaticLU, StaticQR, StaticSVD
 using LinearAlgebra: cond, norm
 using StaticArrays: SMatrix, SVector
 using Test
@@ -444,11 +445,30 @@ end
     @test count(l -> occursin("double", l), ir) == 0
 end
 
-@testset "a 0 × 0 matrix sets no scale in the static SVD" begin
-    # the exponent of the empty matrix runs no reduction over its entries; the static SVD of it
-    # throws later, at `σ[1]` (K127 of `KNOWN_ISSUES.md`)
-    @test GeometricSolvers.svd_exponent(SMatrix{0, 0, Float64}()) == 0
-    @test GeometricSolvers.svd_exponent(SMatrix{0, 0, ComplexF32}()) == 0
+@testset "a 0 × 0 matrix in the static SVD ($T)" for T in ELTYPES
+    J0 = SMatrix{0, 0, T}()
+    @test GeometricSolvers.svd_exponent(J0) == 0
+
+    fac = @inferred factorize!!(nothing, SVDFactorization(), J0)
+    @test fac isa StaticSVD{0, T, real(T), 0}
+    @test returncode(fac) === SUCCESS
+    @test fac.info == 0
+    @test fac.rank == 0
+    @test fac.scale_exponent == 0
+    @test isempty(singular_values(fac))
+    @test ldiv!!(nothing, fac, SVector{0, T}()) === SVector{0, T}()
+
+    if sizeof(real(T)) == 8
+        m32 = SVDFactorization(Float32)
+        fac32 = @inferred factorize!!(nothing, m32, J0)
+        F32 = factor_eltype(m32, T)
+        @test fac32 isa StaticSVD{0, F32, Float32, 0}
+        @test returncode(fac32) === SUCCESS
+        @test fac32.info == 0
+        @test fac32.rank == 0
+        @test fac32.scale_exponent == 0
+        @test isempty(singular_values(fac32))
+    end
 end
 
 @testset "the same-type solve scales r by a power of two, $T" for T in REAL_ELTYPES

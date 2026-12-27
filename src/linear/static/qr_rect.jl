@@ -9,7 +9,8 @@ The Householder QR factors of a rectangular `M × N` static matrix (`M ≥ N`), 
 the reflector tails `w[(k + 1):M]`, scaled to `w[k] = 1`; the reflector of step `k` is
 `I - τ[k] w wᴴ`. `info` is the index of the first zero diagonal entry of `R`, or 0, and
 `scale_exponent` the exponent `e` of the power of two `2^e` that the matrix was divided by.
-`L = M * N` makes the `SMatrix` field concrete, so the factor is `isbits`.
+`L = M * N` makes the `SMatrix` field concrete, so the factor is `isbits` for an `isbits` `TF`;
+with `BigFloat` entries it is not.
 """
 struct StaticRectQR{M, N, TF, L}
     factors::SMatrix{M, N, TF, L}

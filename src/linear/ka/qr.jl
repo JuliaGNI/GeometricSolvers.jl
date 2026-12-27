@@ -373,6 +373,8 @@ end
 
 function ka_qr_backsolve!(A::AbstractGPUArray, τ::AbstractVector, d::AbstractVector)
     m, n = size(A, 1), size(A, 2)
+    length(d) == m || throw(DimensionMismatch(
+        "d has length $(length(d)), the QR factor ($m, $n)"))
     n == 0 && return d
     backend = get_backend(A)
     ka_qr_qadj_kernel!(backend, KA_QR_WORKGROUP)(
@@ -393,8 +395,10 @@ end
 
 function backsolve_shifted!(fac::DeviceQR{<:AbstractMatrix{T}},
         d::AbstractVector{T}, rhs::AbstractVector{T}) where {T <: Number}
+    m, n = size(fac.factors)
+    length(d) == n || throw(DimensionMismatch(
+        "d has length $(length(d)), the QR factor ($m, $n)"))
     ka_qr_backsolve!(fac.factors, fac.τ, rhs)
-    n = length(d)
     if n > 0
         backend = get_backend(fac.factors)
         ka_qr_copy_prefix_kernel!(backend)(d, rhs; ndrange = n)

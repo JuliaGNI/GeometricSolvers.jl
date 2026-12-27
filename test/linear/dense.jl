@@ -1,6 +1,7 @@
 using GeometricSolvers
 using GeometricSolvers: DenseLU, DenseQR, DenseSVD, DeviceLU, DeviceQR, DeviceSVD,
                         factor_eltype, factorize!!, dense_factor, ldiv!!, returncode
+using GPUArraysCore: allowscalar
 using JLArrays: JLArray
 using LinearAlgebra: BlasFloat, BlasInt, Diagonal, I, norm, opnorm, qr
 using Random: Xoshiro
@@ -590,4 +591,37 @@ end
     @test min_allocated(3, _ma_kw, sink; alloc = true) > 0
     @test min_allocated(3, _ma_kw_n, sink; n = 0) == 0
     @test min_allocated(3, _ma_kw_n, sink; n = 4) > 0
+end
+
+@testset "same-type ldiv!! refuses vectors of another length ($T, $A)" for T in ELTYPES,
+    A in ARRAY_BACKENDS
+
+    allowscalar(false)
+    for M in (LUFactorization, CholeskyFactorization, QRFactorization)
+        m = M()
+        fac = factorize!!(dense_factor(m, nothing, A(zeros(T, 2)), nothing), m,
+            A(T[4 0; 0 9]))
+        @test returncode(fac) === SUCCESS
+        for k in (0, 1, 3)
+            msg_r = Regex("^DimensionMismatch: r has length $k, the factor \\(2, 2\\)")
+            msg_d = Regex("^DimensionMismatch: d has length $k, the factor \\(2, 2\\)")
+            @test_throws msg_r ldiv!!(A(ones(T, k)), fac, A(ones(T, k)))
+            @test_throws msg_r ldiv!!(A(ones(T, 2)), fac, A(ones(T, k)))
+            @test_throws msg_d ldiv!!(A(ones(T, k)), fac, A(ones(T, 2)))
+        end
+    end
+
+    m_qr = QRFactorization()
+    fac_rect = factorize!!(
+        GeometricSolvers.init_linear(m_qr, nothing, A(zeros(T, 2)), 3), m_qr,
+        A(T[4 0; 0 9; 1 1]))
+    @test returncode(fac_rect) === SUCCESS
+    for k in (0, 1, 2, 4)
+        msg_r = Regex("^DimensionMismatch: r has length $k, the factor \\(3, 2\\)")
+        @test_throws msg_r ldiv!!(A(ones(T, 2)), fac_rect, A(ones(T, k)))
+    end
+    for k in (0, 1, 3, 4)
+        msg_d = Regex("^DimensionMismatch: d has length $k, the factor \\(3, 2\\)")
+        @test_throws msg_d ldiv!!(A(ones(T, k)), fac_rect, A(ones(T, 3)))
+    end
 end
