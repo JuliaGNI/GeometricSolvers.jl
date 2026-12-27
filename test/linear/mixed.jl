@@ -190,3 +190,26 @@ end
         @test_throws msg_d ldiv!!(A(ones(T, k)), fac_rect, A(ones(T, 3)))
     end
 end
+
+@testset "mixed-precision ldiv!! handles a 0 × 0 factor ($T, $A)" for T in MIXED_ELTYPES,
+    A in ARRAY_BACKENDS
+
+    allowscalar(false)
+    for M in (LUFactorization, QRFactorization, CholeskyFactorization, LDLTFactorization,
+        SVDFactorization)
+        m = M(Float32)
+        fac = factorize!!(dense_factor(m, nothing, A(zeros(T, 0)), nothing), m,
+            A(zeros(T, 0, 0)))
+        @test returncode(fac) === SUCCESS
+        d = A(zeros(T, 0))
+        r = A(zeros(T, 0))
+        x_sol = @inferred ldiv!!(d, fac, r)
+        @test x_sol === d
+        @test eltype(x_sol) === T
+        @test isempty(x_sol)
+        @test_throws r"^DimensionMismatch: r has length 1, the factor \(0, 0\)" ldiv!!(
+            d, fac, A(ones(T, 1)))
+        @test_throws r"^DimensionMismatch: d has length 1, the factor \(0, 0\)" ldiv!!(
+            A(ones(T, 1)), fac, r)
+    end
+end

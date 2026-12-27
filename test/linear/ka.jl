@@ -2137,3 +2137,55 @@ end
             fac_rect, JLArray(ones(T, k)), JLArray(ones(T, 3)))
     end
 end
+
+@testset "DeviceSVD on a JLArray: a vector of another length ($T)" for T in ELTYPES
+    allowscalar(false)
+    m = SVDFactorization()
+    fac = factorize!!(dense_factor(m, nothing, JLArray(zeros(T, 2)), nothing), m,
+        JLArray(T[4 0; 0 9]))
+    @test fac isa DeviceSVD
+    @test returncode(fac) === SUCCESS
+    for k in (0, 1, 3)
+        msg_r = Regex("^DimensionMismatch: r has length $k, the SVD factor \\(2, 2\\)")
+        msg_d = Regex("^DimensionMismatch: d has length $k, the SVD factor \\(2, 2\\)")
+        @test_throws msg_r backsolve!(fac, JLArray(ones(T, k)))
+        @test_throws msg_r GeometricSolvers.backsolve_shifted!(fac, JLArray(ones(T, k)))
+        @test_throws msg_r GeometricSolvers.backsolve_shifted!(
+            fac, JLArray(ones(T, 2)), JLArray(ones(T, k)))
+        @test_throws msg_d GeometricSolvers.backsolve_shifted!(
+            fac, JLArray(ones(T, k)), JLArray(ones(T, 2)))
+        @test_throws msg_r GeometricSolvers.ka_svd_backsolve!(
+            fac, JLArray(ones(T, 2)), JLArray(ones(T, k)), false)
+        @test_throws msg_d GeometricSolvers.ka_svd_backsolve!(
+            fac, JLArray(ones(T, k)), JLArray(ones(T, 2)), false)
+    end
+
+    fac_rect = factorize!!(
+        GeometricSolvers.init_linear(m, nothing, JLArray(zeros(T, 2)), 3), m,
+        JLArray(T[4 0; 0 9; 1 1]))
+    @test fac_rect isa DeviceSVD
+    @test returncode(fac_rect) === SUCCESS
+    for k in (0, 1, 2, 4)
+        msg_r = Regex("^DimensionMismatch: r has length $k, the SVD factor \\(3, 2\\)")
+        @test_throws msg_r GeometricSolvers.backsolve_shifted!(
+            fac_rect, JLArray(ones(T, 2)), JLArray(ones(T, k)))
+        @test_throws msg_r GeometricSolvers.ka_svd_backsolve!(
+            fac_rect, JLArray(ones(T, 2)), JLArray(ones(T, k)), false)
+    end
+    for k in (0, 1, 3, 4)
+        msg_d = Regex("^DimensionMismatch: d has length $k, the SVD factor \\(3, 2\\)")
+        @test_throws msg_d GeometricSolvers.backsolve_shifted!(
+            fac_rect, JLArray(ones(T, k)), JLArray(ones(T, 3)))
+        @test_throws msg_d GeometricSolvers.ka_svd_backsolve!(
+            fac_rect, JLArray(ones(T, k)), JLArray(ones(T, 3)), false)
+    end
+
+    fac_empty = factorize!!(dense_factor(m, nothing, JLArray(zeros(T, 0)), nothing), m,
+        JLArray(zeros(T, 0, 0)))
+    @test fac_empty isa DeviceSVD
+    @test returncode(fac_empty) === SUCCESS
+    @test_throws r"^DimensionMismatch: r has length 1, the SVD factor \(0, 0\)" GeometricSolvers.ka_svd_backsolve!(
+        fac_empty, JLArray(zeros(T, 0)), JLArray(ones(T, 1)), false)
+    @test_throws r"^DimensionMismatch: d has length 1, the SVD factor \(0, 0\)" GeometricSolvers.ka_svd_backsolve!(
+        fac_empty, JLArray(ones(T, 1)), JLArray(zeros(T, 0)), false)
+end

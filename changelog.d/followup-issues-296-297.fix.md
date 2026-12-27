@@ -1,0 +1,2 @@
+- **Guard empty right-hand sides in mixed-precision `ldiv!!`.** Return early when `isempty(r)` for dense/device and static factors instead of throwing an empty-collection `ArgumentError` from `maximum(abs, r)` on `0 × 0` systems.
+- **Validate vector lengths in `ka_svd_backsolve!`.** Check `length(r) == m_rows` and `length(d) == n` before launching `DeviceSVD` backsolve kernels or returning on `n == 0`, raising `DimensionMismatch` consistently with the other device backsolve paths.
