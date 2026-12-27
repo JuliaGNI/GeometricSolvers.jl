@@ -1,5 +1,5 @@
 """
-    Backtracking(; c₁ = 1e-4, p = 0.5, maxiter = 100)
+    Backtracking(; c₁ = 1e-4, p = 0.5, expand = false, maxiter = 100)
 
 The Armijo line search with a safeguarded quadratic and cubic interpolation step. It shrinks the
 trial step until the [`sufficient_decrease`](@ref) test
@@ -24,27 +24,43 @@ slope is ``-2(1 - η) φ(0)``.
 The model is built from differences of the merit divided by ``|φ′(0)|``, and the cubic step uses
 the form that does not cancel on a near-quadratic merit, so the trials do not depend on the
 scale of the merit.
+
+With `expand = true` the search lengthens an accepted first trial, for a direction whose length
+carries no scale, such as a gradient. The next trial is the minimiser of the quadratic through
+``φ(0)``, ``φ′(0)`` and the merit at the best step ``α``, at most ``10 α`` and at most the ceiling.
+The search takes it where its merit is lower than the best one and passes the same test, and then
+extrapolates again, for at most three longer trials within `maxiter`. It spends no evaluation where
+the model gives less than ``2 α``. It returns the best step. The step of an [`InexactStep`](@ref)
+is not lengthened, because its test rejects every step of 2 or more.
 """
 struct Backtracking{R <: Real} <: LineSearch{R}
     c₁::R
     p::R
+    expand::Bool
     maxiter::Int32
     # `adapt` rebuilds a `Backtracking` through this constructor, inside a device kernel too. A
     # kernel cannot format a message, so the messages are constant.
-    function Backtracking{R}(c₁::Real, p::Real, maxiter::Integer) where {R <: Real}
+    function Backtracking{R}(
+            c₁::Real, p::Real, expand::Bool, maxiter::Integer) where {R <: Real}
         0 < c₁ < 1 || throw(ArgumentError("Backtracking needs 0 < c₁ < 1"))
         0 < p < 1 || throw(ArgumentError("Backtracking needs 0 < p < 1"))
         1 ≤ maxiter ≤ typemax(Int32) ||
             throw(ArgumentError("Backtracking needs 1 ≤ maxiter ≤ typemax(Int32)"))
-        new{R}(c₁, p, maxiter)
+        new{R}(c₁, p, expand, maxiter)
     end
 end
 
-function Backtracking(c₁::Real, p::Real, maxiter::Integer)
-    Backtracking{float(promote_type(typeof(c₁), typeof(p)))}(c₁, p, maxiter)
+# Without `expand`, the option is off.
+function Backtracking{R}(c₁::Real, p::Real, maxiter::Integer) where {R <: Real}
+    Backtracking{R}(c₁, p, false, maxiter)
 end
-function Backtracking(; c₁::Real = 1e-4, p::Real = 0.5, maxiter::Integer = 100)
-    Backtracking(c₁, p, maxiter)
+function Backtracking(c₁::Real, p::Real, expand::Bool, maxiter::Integer)
+    Backtracking{float(promote_type(typeof(c₁), typeof(p)))}(c₁, p, expand, maxiter)
+end
+Backtracking(c₁::Real, p::Real, maxiter::Integer) = Backtracking(c₁, p, false, maxiter)
+function Backtracking(;
+        c₁::Real = 1e-4, p::Real = 0.5, expand::Bool = false, maxiter::Integer = 100)
+    Backtracking(c₁, p, expand, maxiter)
 end
 
 Adapt.@adapt_structure Backtracking
@@ -93,6 +109,49 @@ function accepts(step::InexactStep, ls, φα, φ₀, d₀, α, τ)
     η < 1 && sufficient_decrease(φα, φ₀, ((1 - ls.c₁ * (1 - η))^2 - 1) * φ₀, τ)
 end
 
+# Whether a longer trial can pass the acceptance test of the step kind: that of an inexact step
+# rejects every α ≥ 2, where |1 - α| + α η ≥ 1.
+can_expand(step) = true
+can_expand(::InexactStep) = false
+
+# The longer trial after the accepted trial α with merit φα, or α itself where no longer trial is
+# worth an evaluation: the minimiser α² / 2r of the quadratic with r = (φα - φ₀) / |d₀| + α,
+# between 2α and 10α and at most `top`. The quadratic has no minimiser for r ≤ 0.
+function longer_step(φ₀::R, d₀::R, α::R, φα::R, top::R) where {R}
+    r = (φα - φ₀) / abs(d₀) + α
+    isfinite(r) || return α
+    g = r > zero(R) ? min(α / (2r), R(10)) : R(10)
+    g < 2 ? α : min(g * α, top)
+end
+
+# Lengthen the accepted first trial α with merit φα and residual Fα, and return the best step with
+# its merit, residual and evaluation count.
+function lengthen(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, φα::R, Fα,
+        ceiling::R, n::Int32) where {R}
+    top = min(ceiling, floatmax(R))
+    αₜ = α                                  # the last trial
+    trips = Int32(1)                        # the first trial of the search
+    longer = true
+    while longer && trips < min(ls.maxiter, Int32(4))
+        αₙ = longer_step(φ₀, d₀, α, φα, top)
+        longer = αₙ > α
+        if longer
+            trips += Int32(1)
+            αₜ = αₙ
+            φₜ, Fₜ = merit_and_residual(lf, αₜ)
+            n += Int32(1)
+            longer = isfinite(φₜ) && φₜ < φα && accepts(step, ls, φₜ, φ₀, d₀, αₜ, τ)
+            longer && ((α, φα, Fα) = (αₜ, φₜ, Fₜ))
+        end
+    end
+    # A rejected trial overwrote the shared buffer of the residual; evaluating at α restores
+    # F(x + α d) without changing the count n.
+    if shared_trial_residual(lf) && αₜ != α
+        _, Fα = merit_and_residual(lf, α)
+    end
+    return α, φα, Fα, n
+end
+
 function search(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, ceiling::R,
         n::Int32) where {R}
     αmin = smallest_step(d₀, τ)
@@ -111,6 +170,10 @@ function search(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, 
         # x + αd may round to x; a larger step with φ = φ₀ is an ordinary rejected trial.
         frozen = φₐ == φ₀ && α ≤ sqrt(eps(R)) ? frozen + 1 : 0
         if accepts(step, ls, φₐ, φ₀, d₀, α, τ)
+            if ls.expand && trips == 1 && can_expand(step)
+                αₐ, φₐ, Fₐ, n = lengthen(
+                    ls, lf, step, φ₀, d₀, τ, α, φₐ, Fₐ, ceiling, n)
+            end
             code = classify(φₐ, φ₀, τ)
             done = true
         elseif frozen ≥ 2
