@@ -1,5 +1,5 @@
 using GeometricSolvers
-using GeometricSolvers: linesearch, φ, φ′, ExactStep, InexactStep, MeasuredSlope,
+using GeometricSolvers: linesearch, φ, φ′, φφ′, ExactStep, InexactStep, MeasuredSlope,
                         LineSearchResult, ToReal, roundoff, smallest_step,
                         sufficient_decrease, classify, floor_code,
                         backtrack_step, zoom_step
@@ -19,12 +19,13 @@ inR(R, m) = adapt(ToReal{R}(), m)
 const METHODS = (Static(), Backtracking(), Bisection(), StrongWolfe())
 const SEARCHES = (Backtracking(), Bisection(), StrongWolfe())
 const STEPS = (ExactStep(), MeasuredSlope(), InexactStep(0.1))
+# `StrongWolfe` for a curvature constant
+const WOLFES = (c₂ -> StrongWolfe(; c₂),)
 
 # Run `m` in precision `R` along `lf` from the trial step `α`. The anchor merit `φ₀` is the
 # caller's, computed outside any `Watched` wrapper, as a solver would have it.
 function search(m, lf, R; step = MeasuredSlope(), α = 1, αmax = Inf)
-    inner = lf isa Watched ? lf.lf : lf
-    linesearch(inR(R, m), lf, inR(R, step), φ(inner, zero(R)), R(α), R(αmax))
+    linesearch(inR(R, m), lf, inR(R, step), φ(bare(lf), zero(R)), R(α), R(αmax))
 end
 
 # `search` on the merit f and its slope d, both multiplied by the constant c.
@@ -71,6 +72,39 @@ end
     # a step kind converts too, so that no Float64 reaches a Float32 kernel
     @test inR(Float32, InexactStep(0.1)) === InexactStep(0.1f0)
     @test inR(Float32, -0.5) === -0.5f0
+end
+
+@testset "the names for a caller with its own line function are public" begin
+    for name in (:linesearch, :LineSearchResult, :φ, :φ′, :φφ′)
+        @test Base.ispublic(GeometricSolvers, name)
+        @test !Base.isexported(GeometricSolvers, name)
+        @test Base.Docs.hasdoc(GeometricSolvers, name)
+    end
+end
+
+@testset "a combined evaluation keeps the path of StrongWolfe" begin
+    for R in REAL_ELTYPES, kind in 1:6, α in MT_STEPS, wolfe in WOLFES
+        lf = MoreThuente(R, kind)
+        m = wolfe(MT_C[kind][2])
+        w, c = Watched(lf, R), Combined(lf, R)
+        r, rc = search(m, w, R; α), search(m, c, R; α)
+        @test (rc.α, rc.φ, rc.code) === (r.α, r.φ, r.code)
+        @test c.atφφ′ == w.atφ                          # one φφ′ per trial, at the same steps
+        @test isempty(c.watched.atφ)
+        @test c.watched.atφ′ == [zero(R)]
+        @test rc.evaluations == 2 * length(c.atφφ′) + 1
+    end
+    for R in REAL_ELTYPES
+        # the default gives the merit and no slope
+        @test φφ′(MoreThuente(R, 1), one(R)) === (φ(MoreThuente(R, 1), one(R)), nothing)
+        # the other searches do not call φφ′
+        for m in (Backtracking(), Bisection())
+            c = Combined(MoreThuente(R, 1), R)
+            w = Watched(MoreThuente(R, 1), R)
+            @test search(m, c, R; α = 10) === search(m, w, R; α = 10)
+            @test isempty(c.atφφ′)
+        end
+    end
 end
 
 @testset "constructors check their parameters on the host" begin

@@ -31,9 +31,13 @@ abstract type LineSearch{R <: Real} end
 """
     φ(lf, α)
 
-The merit of the line function `lf` at the step `α`, ``φ(α) = \\|r(x + α d)\\|^2``, in the real
-type of `α`. A line search sees a line function only through this and [`φ′`](@ref), and through
-`merit_and_residual` and `anchor_residual`, whose fallbacks call `φ` and return `nothing`.
+The merit of the line function `lf` at the step `α`, in the real type of `α`. The merit is any
+smooth function of the step, such as ``φ(α) = f(x + α d)`` for an objective `f` along a direction
+`d`; for a nonlinear solver it is ``φ(α) = \\|r(x + α d)\\|^2``.
+
+A line function is a value of any type. Its type defines a method of `φ` and one of
+[`φ′`](@ref), and can define one of [`φφ′`](@ref), which gives both from one evaluation. A line
+search sees the line only through these three. `lf` is `isbits` for a search inside a kernel.
 """
 function φ end
 
@@ -53,10 +57,41 @@ shared_trial_residual(lf) = false
 """
     φ′(lf, α)
 
-The derivative ``dφ/dα`` of the merit of the line function `lf` at the step `α`: one
-Jacobian–vector product.
+The derivative ``dφ/dα`` of the merit of the line function `lf` at the step `α`, in the real type
+of `α`. For an objective `f` along a direction `d` it is ``∇f(x + α d) ⋅ d``; for the merit
+``\\|r\\|^2`` of a nonlinear solver it is one Jacobian–vector product.
 """
 function φ′ end
+
+"""
+    φφ′(lf, α)
+
+The merit of the line function `lf` at the step `α` and its slope there, as a pair: `(φ, φ′)`, or
+`(φ, nothing)` where the evaluation gives no slope. The default method returns
+`(φ(lf, α), nothing)`.
+
+A line function whose merit and slope share their work, such as an objective with a reverse-mode
+gradient, defines a method that returns both. [`StrongWolfe`](@ref) evaluates each trial through
+`φφ′` and calls [`φ′`](@ref) only where it needs a slope that `φφ′` did not return. A slope that
+`φφ′` returns counts as one evaluation beside that of the merit, whether the search reads it or
+not. [`Backtracking`](@ref) and [`Bisection`](@ref) do not call `φφ′`.
+"""
+φφ′(lf, α) = (φ(lf, α), nothing)
+
+# One trial of a search that reads slopes: the merit at the step α, the slope there or `nothing`,
+# and the residual or `nothing`. A line function with a residual returns no slope.
+function trial(lf, α)
+    φα, dα = φφ′(lf, α)
+    return φα, dα, nothing
+end
+
+# The evaluations of a trial, from the slope that it returned.
+trial_cost(::Nothing) = Int32(1)
+trial_cost(dα) = Int32(2)
+
+# The slope at the step α of a trial that returned `dα`, and what it cost.
+trial_slope(lf, α, ::Nothing) = (φ′(lf, α), Int32(1))
+trial_slope(lf, α, dα) = (dα, Int32(0))
 
 """
     ExactStep()
@@ -116,7 +151,8 @@ The result of one [`linesearch`](@ref). It is `isbits` when the residual is.
   an increase of the merit, an invalid `αmax`, or a [`StrongWolfe`](@ref) step without the
   curvature condition. `φ` tells the caller whether the step of a failure still decreases the
   merit.
-- `evaluations::Int32`: the evaluations of [`φ`](@ref) and [`φ′`](@ref) together. A
+- `evaluations::Int32`: the evaluations of [`φ`](@ref) and [`φ′`](@ref) together, where a
+  [`φφ′`](@ref) that returns a slope counts as one of each. A
   [`StrongWolfe`](@ref) search whose trials share one residual buffer evaluates `F` once more at
   a result step that is not its last trial, to restore `residual`; that evaluation is not counted.
 - `residual::Q`: the residual at `α` that gave `φ`; the residual at ``α = 0`` where `φ` is `NaN`;
@@ -138,7 +174,8 @@ end
     linesearch(ls::LineSearch{R}, lf, step, φ₀::R, α::R, αmax::R = R(Inf))
 
 Run the line search `ls` along the line function `lf` from the trial step `α`, and return a
-[`LineSearchResult{R}`](@ref LineSearchResult). `φ₀` is the merit at ``α = 0``, which the caller
+[`LineSearchResult{R}`](@ref LineSearchResult). `lf` is a value of any type with methods of
+[`φ`](@ref) and [`φ′`](@ref). `φ₀` is the merit at ``α = 0``, which the caller
 has; `step` is an [`ExactStep`](@ref), an [`InexactStep{R}`](@ref InexactStep), a
 [`MeasuredSlope`](@ref) or the slope ``φ′(0)::R`` itself; `αmax` is the caller's ceiling on the
 step. A trial step that is not positive or not finite is replaced by 1, and one below the step

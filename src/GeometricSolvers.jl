@@ -71,6 +71,7 @@ public matrix_free
 public linear_solver_type
 public fallback_member
 public GMRESWorkspace, GMRESInfo, init_gmres_workspace, gmres_solve!
+public linesearch, LineSearchResult, φ, φ′, φφ′
 
 include("base/returncodes.jl")
 include("base/status.jl")

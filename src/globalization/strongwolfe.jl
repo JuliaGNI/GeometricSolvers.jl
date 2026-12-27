@@ -22,7 +22,8 @@ both conditions is accepted whatever its merit.
 
 ``φ′`` is evaluated only at a trial that meets the first condition and, in the bracketing phase,
 decreases the merit: a trial that fails costs one ``φ``, a trial that passes one ``φ`` and one
-``φ′``.
+``φ′``. Along a line function whose [`φφ′`](@ref) returns the slope, each trial is one `φφ′`, and
+the search does not read the slope of a trial that fails.
 
 It returns `SUCCESS` only for a step that meets both conditions and decreases the merit by more
 than its round-off. Every other search returns its lowest trial that meets the first condition,
@@ -119,29 +120,29 @@ function search(ls::StrongWolfe{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, c
     while !done && trips < ls.maxiter
         trips += Int32(1)
         if !zooming
-            φi, Fi = merit_and_residual(lf, αi)
+            φi, di, Fi = trial(lf, αi)
             αlast = αi
-            n += Int32(1)
+            n += trial_cost(di)
             αres, φres, Fres = αi, φi, Fi
             if !armijo(φi, φ₀, c₁, αi, d₀) || (!initial && φi ≥ φp)
                 zooming = true
                 lo, φlo, dlo, Flo = αp, φp, dp, Fp
                 hi, φhi, dhi = αi, φi, unknown
             else
-                di = φ′(lf, αi)
-                n += Int32(1)
-                if curvature(di, c₂, d₀)
+                si, cost = trial_slope(lf, αi, di)
+                n += cost
+                if curvature(si, c₂, d₀)
                     code = classify(φi, φ₀, τ)
                     done = true
-                elseif di ≥ zero(R)
+                elseif si ≥ zero(R)
                     zooming = true
-                    lo, φlo, dlo, Flo = αi, φi, di, Fi
+                    lo, φlo, dlo, Flo = αi, φi, si, Fi
                     hi, φhi, dhi = αp, φp, dp
                 elseif αi == top
                     code = floor_code(φi, φ₀, τ)
                     done = true
                 else
-                    αp, φp, dp, Fp = αi, φi, di, Fi
+                    αp, φp, dp, Fp = αi, φi, si, Fi
                     αi = min(2αi, top)
                 end
             end
@@ -156,26 +157,26 @@ function search(ls::StrongWolfe{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, c
             width = abs(hi - lo)
             # no trial below the step floor: there the merit cannot show the predicted decrease
             αj = max(bisect ? midpoint(lo, hi) : zoom_step(lo, φlo, dlo, hi, φhi, dhi), αmin)
-            φj, Fj = merit_and_residual(lf, αj)
+            φj, dj, Fj = trial(lf, αj)
             αlast = αj
-            n += Int32(1)
+            n += trial_cost(dj)
             # the round-off of the two merits compared, which may be far from φ₀
             τj = roundoff(max(abs(φj), abs(φlo)))
             if !armijo(φj, φ₀, c₁, αj, d₀) || φj > φlo + τj
                 hi, φhi, dhi = αj, φj, unknown
                 lo > zero(R) || ((αres, φres, Fres) = (αj, φj, Fj))
             else
-                dj = φ′(lf, αj)
-                n += Int32(1)
-                if curvature(dj, c₂, d₀)
+                sj, cost = trial_slope(lf, αj, dj)
+                n += cost
+                if curvature(sj, c₂, d₀)
                     αres, φres, Fres = αj, φj, Fj
                     code = classify(φj, φ₀, τ)
                     done = true
                 else
                     # the sign of φ′ at αj decides the side of the minimiser, also for a merit
                     # that ties with φlo within the round-off
-                    samesign(dj, hi - lo) && ((hi, φhi, dhi) = (lo, φlo, dlo))
-                    lo, φlo, dlo, Flo = αj, φj, dj, Fj
+                    samesign(sj, hi - lo) && ((hi, φhi, dhi) = (lo, φlo, dlo))
+                    lo, φlo, dlo, Flo = αj, φj, sj, Fj
                     αres, φres, Fres = αj, φj, Fj
                 end
             end
