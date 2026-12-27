@@ -47,8 +47,8 @@ max_evaluations(m::Bisection) = 1 + m.maxiter + 1
 max_evaluations(m::StrongWolfe) = 1 + 2m.maxiter
 
 # The code agrees with the merit at the step: a finite decrease by more than τ for SUCCESS, a
-# change within τ for STALLED. A SUCCESS of the approximate test allows a rise by τ. Static evaluates nothing and carries φ = NaN, and so does a search
-# that stops at its anchor.
+# change within τ for STALLED. A SUCCESS of the approximate test allows a rise by τ. Static
+# evaluates nothing and carries φ = NaN, and so does a search that stops at its anchor.
 function agrees(m, r, φ₀)
     τ = roundoff(φ₀)
     m isa Static && r.code == SUCCESS && return isnan(r.φ)

@@ -8,8 +8,8 @@
 
 The supertype of the line searches [`Static`](@ref), [`Backtracking`](@ref),
 [`Bisection`](@ref) and [`StrongWolfe`](@ref), whose numbers are of the real type `R`. A line
-search is a method: it is `isbits`, it holds numbers and, except [`Static`](@ref), an
-`Int32` cap and nothing else, and [`linesearch`](@ref) runs it.
+search is a method: it is `isbits`, it holds numbers and, except [`Static`](@ref), an `Int32` cap
+and nothing else, and [`linesearch`](@ref) runs it.
 
 Every line search keeps six contracts:
 
@@ -147,12 +147,11 @@ The result of one [`linesearch`](@ref). It is `isbits` when the residual is.
 - `code::ReturnCode`: `SUCCESS` for an accepted step that decreases the merit by more than its
   round-off, for a step that the approximate test of [`StrongWolfe`](@ref) accepts, whose merit
   is above ``φ(0)`` by at most the round-off, and for the step of [`Static`](@ref), which
-  evaluates nothing; `STALLED` for any other step
-  that changes the merit by no more than its round-off, or a stationary anchor; `NONFINITE` for
-  a non-finite anchor; `LINESEARCH_FAILED` for anything else: an ascending anchor, a spent cap,
-  an increase of the merit, an invalid `αmax`, or a [`StrongWolfe`](@ref) step without the
-  curvature condition. `φ` tells the caller whether the step of a failure still decreases the
-  merit.
+  evaluates nothing; `STALLED` for any other step that changes the merit by no more than its
+  round-off, or a stationary anchor; `NONFINITE` for a non-finite anchor; `LINESEARCH_FAILED` for
+  anything else: an ascending anchor, a spent cap, an increase of the merit, an invalid `αmax`, or
+  a [`StrongWolfe`](@ref) step without the curvature condition. `φ` tells the caller whether the
+  step of a failure still decreases the merit.
 - `evaluations::Int32`: the evaluations of [`φ`](@ref) and [`φ′`](@ref) together, where a
   [`φφ′`](@ref) that returns a slope counts as one of each. A search by [`StrongWolfe`](@ref), or
   by [`Backtracking`](@ref) with `expand = true`, whose trials share one residual buffer evaluates

@@ -1,5 +1,6 @@
 # Scalar line functions for the line-search tests. A line search sees a line function only
-# through `φ(lf, α)`, `φ′(lf, α)` and `φφ′(lf, α)`; the nonlinear solvers build theirs on a problem.
+# through `φ(lf, α)`, `φ′(lf, α)` and `φφ′(lf, α)`; the nonlinear solvers build theirs on a
+# problem.
 
 using GeometricSolvers
 using GeometricSolvers: φ, φ′, norm2, rdot

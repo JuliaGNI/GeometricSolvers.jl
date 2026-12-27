@@ -44,13 +44,14 @@ the common case inside an integrator, where the start is close to the solution.
 [`Backtracking`](@ref)`(; c₁ = 1e-4, p = 0.5, expand = false, maxiter = 100)` is the Armijo
 line search with safeguarded quadratic and cubic interpolation. It shrinks the trial step until the
 sufficient decrease condition
-``\varphi(\alpha) - \varphi(0) \le c_1 \alpha \varphi'(0)`` holds, with a round-off allowance. For an inexact step it tests the decrease of the residual norm against the
-linear residual of the step instead. It needs one residual evaluation per trial.
+``\varphi(\alpha) - \varphi(0) \le c_1 \alpha \varphi'(0)`` holds, with a round-off allowance.
+For an inexact step it tests the decrease of the residual norm against the linear residual of the
+step instead. It needs one residual evaluation per trial.
 
 With `expand = true` it lengthens an accepted first trial: it extrapolates with the quadratic
 through ``\varphi(0)``, ``\varphi'(0)`` and the merit of the best step, by a factor of at most
-10 per trial and for at most three trials, and returns the best step. This serves a direction that is too
-short, such as an unscaled gradient. An inexact step is not lengthened.
+10 per trial and for at most three trials, and returns the best step. This serves a direction that
+is too short, such as an unscaled gradient. An inexact step is not lengthened.
 
 ```jldoctest globalization
 julia> x, status = solve(prob, 3.0, Newton(; globalization = Backtracking()));
@@ -219,5 +220,5 @@ reuse.
   Methods*, SIAM Journal on Numerical Analysis 46(4), 2112–2132 (2008).
   [doi:10.1137/050632166](https://doi.org/10.1137/050632166)
 - W. W. Hager and H. Zhang, *A New Conjugate Gradient Method with Guaranteed Descent and an
-  Efficient Line Search*, SIAM Journal on Optimization (2005).
+  Efficient Line Search*, SIAM Journal on Optimization 16(1), 170–192 (2005).
   [doi:10.1137/030601880](https://doi.org/10.1137/030601880)
