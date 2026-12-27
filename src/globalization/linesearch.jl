@@ -146,7 +146,7 @@ The result of one [`linesearch`](@ref). It is `isbits` when the residual is.
 - `φ::R`: the merit at `α`, or `NaN` if the search did not evaluate it there.
 - `code::ReturnCode`: `SUCCESS` for an accepted step that decreases the merit by more than its
   round-off, for a step that the approximate test of [`StrongWolfe`](@ref) accepts, whose merit
-  is above ``φ(0)`` by at most the round-off, and for the step of [`Static`](@ref), which
+  may be above ``φ(0)``, by at most the round-off, and for the step of [`Static`](@ref), which
   evaluates nothing; `STALLED` for any other step that changes the merit by no more than its
   round-off, or a stationary anchor; `NONFINITE` for a non-finite anchor; `LINESEARCH_FAILED` for
   anything else: an ascending anchor, a spent cap, an increase of the merit, an invalid `αmax`, or

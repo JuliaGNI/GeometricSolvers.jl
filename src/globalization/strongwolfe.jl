@@ -42,9 +42,10 @@ approximate Wolfe condition of Hager and Zhang (2005,
 
 replaces the first condition. A flat trial that meets it and the curvature condition ends the
 search with `SUCCESS`, also where its merit is above ``φ(0)``, by at most ``τ``. A trial that is
-not flat is judged as without the option. Each flat trial costs one ``φ′``. The caller's trial
-step is not raised to the step floor, and the zoom goes down to a step ``\\mathrm{eps}(R)`` times
-the trial step where that is lower than [`smallest_step`](@ref).
+not flat is judged as without the option. In the bracketing phase a flat trial counts as higher
+than the trial before it only where its merit is higher by more than ``τ``. Each flat trial costs
+one ``φ′``. The caller's trial step is not raised to the step floor, and the zoom goes down to a
+step ``\\mathrm{eps}(R)`` times the trial step where that is lower than [`smallest_step`](@ref).
 
 The option serves a minimisation whose stopping test reads the gradient: near a minimiser the
 merit falls by about the square of the gradient, so a test on values cannot see a decrease for a

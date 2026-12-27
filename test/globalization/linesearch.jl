@@ -603,7 +603,7 @@ end
     # φ = 1 - 2α + kα² accepts only steps below 2/k, far below √eps, and decreases by about 1/k
     # there, many times τ. A floor τ/(c₁|φ′(0)|) clamped to √eps lies above those steps.
     for (R, ks) in ((Float32, (1e4, 1e5, 1e6)), (Float64, (1e10, 1e11, 1e12))),
-        k in ks, m in (Backtracking(), StrongWolfe()),
+        k in ks, m in (Backtracking(), StrongWolfe(), EXPAND, APPROXIMATE),
         step in (ExactStep(), MeasuredSlope())
         lf = Line(α -> 1 - 2α + R(k) * α^2, α -> -2 + 2R(k) * α)
         r = search(m, lf, R; step)
@@ -917,7 +917,8 @@ end
     # minimiser at 0.9 floatmax, no trial is at Inf
     fm = floatmax(R)
     top = Line(α -> abs(α / fm - R(0.9)), α -> (α / fm < R(0.9) ? -o : o) / fm)
-    for m in (Bisection(; αmax = Inf), StrongWolfe(; αmax = Inf))
+    for m in (Bisection(; αmax = Inf), StrongWolfe(; αmax = Inf),
+        StrongWolfe(; αmax = Inf, approximate = true))
         w = Watched(top, R)
         r = search(m, w, R; α = R(0.6) * fm)
         @test all(isfinite, w.atφ) && all(isfinite, w.atφ′)
