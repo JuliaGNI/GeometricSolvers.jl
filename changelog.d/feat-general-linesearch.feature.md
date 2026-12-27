@@ -8,7 +8,7 @@
 - **`Backtracking(; expand = false)` can lengthen an accepted first trial.** With `expand = true`
   it extrapolates by a factor of at most 10 per trial, for at most three trials within `maxiter`
   and the ceiling, and returns the best step. This serves a direction that is too short, such as an
-  unscaled gradient. The step of an `InexactStep` is not lengthened.
+  unscaled gradient. The step of an inexact Newton solve is not lengthened.
 
 - **`StrongWolfe(; approximate = false)` can decide by the slope where the merit shows only
   rounding.** With `approximate = true`, a trial whose merit is within the round-off of `φ(0)` is

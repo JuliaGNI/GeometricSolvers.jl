@@ -178,15 +178,13 @@ end
 Run the line search `ls` along the line function `lf` from the trial step `α`, and return a
 [`LineSearchResult{R}`](@ref LineSearchResult). `lf` is a value of any type with methods of
 [`φ`](@ref) and [`φ′`](@ref). `φ₀` is the merit at ``α = 0``, which the caller
-has; `step` is an [`ExactStep`](@ref), an [`InexactStep{R}`](@ref InexactStep), a
-[`MeasuredSlope`](@ref) or the slope ``φ′(0)::R`` itself; `αmax` is the caller's ceiling on the
-step. A trial step that is not positive or not finite is replaced by 1, and one below the step
-floor [`smallest_step`](@ref) is raised to it, except by [`StrongWolfe`](@ref) with
-`approximate = true`.
+has; `step` is the slope ``φ′(0)::R``, such as ``∇f(x) ⋅ d`` for an objective `f`; `αmax` is the
+caller's ceiling on the step. A trial step that is not positive or not finite is replaced by 1,
+and one below the step floor [`smallest_step`](@ref) is raised to it, except by
+[`StrongWolfe`](@ref) with `approximate = true`. No line function needs a residual.
 
-For an objective that is no squared residual norm, `step` is the slope itself, such as
-``∇f(x) ⋅ d``, or `MeasuredSlope()`: the other two step kinds take ``φ′(0)`` from
-``φ = \\|r\\|^2``. No line function needs a residual.
+The nonlinear solvers of this package pass one of three internal step kinds as `step` instead:
+[`ExactStep`](@ref), [`InexactStep{R}`](@ref InexactStep) or [`MeasuredSlope`](@ref).
 
 A non-positive or `NaN` `αmax` is a caller error. The search then evaluates nothing and returns
 `LINESEARCH_FAILED` with the trial step, bounded by the ceiling of the method.
