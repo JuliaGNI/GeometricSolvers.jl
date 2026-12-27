@@ -371,8 +371,10 @@ end
             X, X_cpu = Metal.MtlArray(starts), copy(starts)
             S = Metal.MtlArray(Vector{SolverStatus{Float32}}(undef, B_METAL_NL))
             S_cpu = Vector{SolverStatus{Float32}}(undef, B_METAL_NL)
-            solve_batch!(X, S, prob, m)
-            solve_batch!(X_cpu, S_cpu, prob, m)
+            # near the root |x| ≈ |arctan(x)|, so the absolute tolerance bounds the error
+            tolerances = (; f_abstol = sqrt(eps(Float32)) / 2, f_reltol = 0)
+            solve_batch!(X, S, prob, m; tolerances...)
+            solve_batch!(X_cpu, S_cpu, prob, m; tolerances...)
             @test map(s -> s.code, Array(S)) == map(s -> s.code, S_cpu)
             @test all(s -> s.code == SUCCESS, Array(S))
             @test all(x -> abs(x[1]) ≤ sqrt(eps(Float32)), Array(X))

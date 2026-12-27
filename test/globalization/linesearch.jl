@@ -283,6 +283,10 @@ end
         w = Watched(Line(α -> (α - 3)^2, α -> 2 * (α - 3)), R)
         @test search(EXPAND, w, R).α ≈ 3 rtol = 16eps(R)
         @test length(w.atφ) == 2
+        # a merit that falls faster than its slope at 0 gives a model without a minimiser
+        w = Watched(Line(α -> 1 - α - α^2, α -> -1 - 2α), R)
+        @test search(EXPAND, w, R).α == 1000
+        @test w.atφ == [1, 10, 100, 1000]
         # a growth of exactly 2 is worth a trial
         w = Watched(Line(α -> (α - 2)^2, α -> 2 * (α - 2)), R)
         @test search(EXPAND, w, R).α == 2
@@ -328,17 +332,17 @@ end
         @test r.α == floatmax(R)
     end
     @testset "the step kinds" begin
-        # a residual that falls to α = 20, so that an exact slope is a longer trial's gain
+        # residuals that vanish at α = 20 and at α = 1. The second falls faster than the slope of
+        # an inexact step says, so the model asks for a longer trial there.
         residual = Line(α -> (1 - α / 20)^2, α -> -(1 - α / 20) / 10)
-        for η in (0.1, 0.5, 0.9), α in (0.1, 1)
-
-            plain, w = Watched(residual, R), Watched(residual, R)
+        newton = Line(α -> (1 - α)^2, α -> -2(1 - α))
+        for lf in (residual, newton), η in (0.1, 0.5, 0.9), α in (0.1, 1)
+            plain, w = Watched(lf, R), Watched(lf, R)
             r = search(EXPAND, w, R; step = InexactStep(η), α)
             @test r === search(Backtracking(), plain, R; step = InexactStep(η), α)
             @test w.atφ == plain.atφ == [R(α)]
-            @test search(EXPAND, residual, R; α).α > R(α)     # a measured slope lengthens it
         end
-        for lf in (residual, Line(α -> (1 - α)^2, α -> -2(1 - α)), NewtonLine(R[0.5, 2, 3]),
+        for lf in (residual, newton, NewtonLine(R[0.5, 2, 3]),
             Cubic((o, -2o, 6o, -4o)), Line(α -> α > 0 ? zero(R) : o, α -> -2o))
             plain, w = Watched(lf, R), Watched(lf, R)
             r = search(EXPAND, w, R; step = ExactStep())
@@ -995,6 +999,14 @@ end
             end
         end
     end
+    @testset "only the approximate test keeps a trial step below the step floor" begin
+        lf = Line(α -> (α - 1)^2, α -> 2 * (α - 1))
+        for (m, first) in ((APPROXIMATE, R(1e-30)), (StrongWolfe(), 2ε))
+            w = Watched(lf, R)
+            @test search(m, w, R; α = 1e-30).code == SUCCESS
+            @test w.atφ[1] == first
+        end
+    end
     @testset "a steep merit keeps the lower step floor" begin
         # the minimiser lies far below ε times the trial step, where the merit still shows it
         a = R(1e-12)^(R == Float64 ? 2 : 1)
@@ -1075,10 +1087,11 @@ end
 end
 
 # The tests of `SimpleSolvers/test/linesearch_tests.jl` for the four methods, where the design
-# keeps the behaviour. Not ported: `Quadratic` and `BierlaireQuadratic`; the expansion
-# phase of `Backtracking`, its `τ_ulps` key and its curvature warning, the `Float16` rows, the
-# `Linesearch` and `LinesearchProblem` objects, `change_precision`, `bracket_minimum`,
-# `triple_point_finder` and the message tests, none of which this package has.
+# keeps the behaviour. Not ported: `Quadratic` and `BierlaireQuadratic`; the `τ_ulps` key of
+# `Backtracking` and its curvature warning, the `Float16` rows, the `Linesearch` and
+# `LinesearchProblem` objects, `change_precision`, `bracket_minimum`, `triple_point_finder` and
+# the message tests, none of which this package has. The expansion of `Backtracking` has a testset
+# of its own above.
 @testset "ported from SimpleSolvers: $R" for R in REAL_ELTYPES
     o = one(R)
     f(x) = x^2 - 1

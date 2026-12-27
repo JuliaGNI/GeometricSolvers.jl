@@ -452,7 +452,7 @@
 
 ### K86 · `StrongWolfe` returns `SUCCESS` for a step that fails the curvature condition when `φ′(0)` is subnormal
 
-- **location:** `src/globalization/strongwolfe.jl:94`
+- **location:** `src/globalization/strongwolfe.jl` `curvature(dα, c₂, d₀) =`
 - **evidence:** `curvature(dα, c₂, d₀) = abs(dα) ≤ -c₂ * d₀` rounds the product. Where `d₀` is a
   subnormal of few significant bits, `c₂ * d₀` rounds to `d₀` itself, so a trial with
   `φ′(α) = φ′(0)` passes the test, although `|φ′(α)| ≤ c₂ |φ′(0)|` is false in exact arithmetic.
@@ -994,7 +994,8 @@
 
 ### K128 · A line search returns `NONFINITE` at a start whose residual norm is finite but above `√floatmax`, because its merit `norm2(F)` overflows
 
-- **location:** `src/globalization/linefunction.jl:85` (`start_merit`; the trial merit at `:36`)
+- **location:** `src/globalization/linefunction.jl` `start_merit(::LineSearch, Fx)`; the trial merit
+  at `return norm2(Fα), Fα` in the same file
 - **evidence:** `NonlinearProblem((F, x, _) -> (F .= sinh.(x); nothing))` from
   `fill(50.0f0, 3)`: `‖F‖ = √3 sinh(50) ≈ 4.5e21` is finite in `Float32`, and
   `norm2(F) = Inf32`. `solve` with `Newton(; globalization = Backtracking())` and with
@@ -1139,7 +1140,7 @@
 ### K138 · A matrix-free Newton step with a `Float32` iterate and the default `Static()` or `Backtracking()` infers `Union{StepInfo{Float32}, StepInfo{Float64}}`
 
 - **location:** `src/globalization/static.jl:20` (`Static(α::Real = 1.0)`),
-  `src/globalization/backtracking.jl:46` (`Backtracking(; c₁ = 1e-4, p = 0.5)`)
+  `src/globalization/backtracking.jl` `function Backtracking(;` (`c₁ = 1e-4, p = 0.5`)
 - **evidence:** the default constructors fix `Float64` parameters whatever the type of the iterate.
   `globalize_merit!!` with `Static{Float64}` and a `Float32` iterate returns `StepInfo{Float64}`,
   while the early returns of the step build `StepInfo{Float32}`, so `code_typed` of `step!!` and

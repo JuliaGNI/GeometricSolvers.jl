@@ -116,7 +116,8 @@ can_expand(::InexactStep) = false
 
 # The longer trial after the accepted trial α with merit φα, or α itself where no longer trial is
 # worth an evaluation: the minimiser α² / 2r of the quadratic with r = (φα - φ₀) / |d₀| + α,
-# between 2α and 10α and at most `top`. The quadratic has no minimiser for r ≤ 0.
+# between 2α and 10α and at most `top`. For r ≤ 0 the quadratic has no minimiser, and the step
+# grows by 10.
 function longer_step(φ₀::R, d₀::R, α::R, φα::R, top::R) where {R}
     r = (φα - φ₀) / abs(d₀) + α
     isfinite(r) || return α

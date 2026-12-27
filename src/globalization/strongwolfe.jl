@@ -136,7 +136,8 @@ isflat(ls::StrongWolfe, φα, φ₀, τ) = ls.approximate && abs(φα - φ₀) �
 # Judge the trial α with merit φα, where `dα` is the slope that its evaluation gave, or `nothing`,
 # and `higher` says that a trial before it has a lower merit. It returns the slope, `NaN` where the
 # judgement does not read it; its cost; whether the trial can be the lower end of a bracket; and
-# whether it meets both conditions. Only a flat trial that is higher needs the slope.
+# whether it meets both conditions. A flat trial that meets both ends the search also where it is
+# higher, so its slope is always read; that of any other higher trial is not.
 function judge(ls::StrongWolfe{R}, lf, α::R, φα, dα, φ₀::R, d₀::R, flat, higher) where {R}
     first = flat || armijo(φα, φ₀, ls.c₁, α, d₀)
     flat || (first && !higher) || return R(NaN), Int32(0), false, false
@@ -146,7 +147,7 @@ function judge(ls::StrongWolfe{R}, lf, α::R, φα, dα, φ₀::R, d₀::R, flat
 end
 
 # With the approximate test the slope decides below the step floor too, so the trial step of the
-# caller stays as it is, and the floor of the zoom lies `eps` below it.
+# caller stays as it is, and the floor of the zoom is at most `eps` times it.
 function raised_step(ls::StrongWolfe, d₀, τ, α)
     ls.approximate ? α : max(α, smallest_step(d₀, τ))
 end

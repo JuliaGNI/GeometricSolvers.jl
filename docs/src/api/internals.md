@@ -46,13 +46,9 @@ init_globalization
 LineFunction
 globalize!!
 LineSearch
-linesearch
-φ
-φ′
 ExactStep
 InexactStep
 MeasuredSlope
-LineSearchResult
 roundoff
 smallest_step
 sufficient_decrease
