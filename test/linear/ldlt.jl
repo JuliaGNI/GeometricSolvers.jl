@@ -533,3 +533,18 @@ end
         @test_opt ldiv!!(nothing, fac, b)
     end
 end
+
+@testset "DeviceLDLT on a JLArray: a vector of another length ($T)" for T in ELTYPES
+    allowscalar(false)
+    m = LDLTFactorization()
+    fac = factorize!!(dense_factor(m, nothing, JLArray(zeros(T, 2)), nothing), m,
+        JLArray(T[4 0; 0 9]))
+    @test fac isa DeviceLDLT
+    @test returncode(fac) === SUCCESS
+    for k in (0, 1, 3)
+        msg = Regex("^DimensionMismatch: d has length $k, the LDLT factor \\(2, 2\\)")
+        @test_throws msg backsolve!(fac, JLArray(ones(T, k)))
+        @test_throws msg GeometricSolvers.ka_ldlt_backsolve!(
+            fac.factors, fac.ipiv, JLArray(ones(T, k)), fac.hermitian)
+    end
+end

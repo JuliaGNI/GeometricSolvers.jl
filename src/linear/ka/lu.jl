@@ -249,6 +249,8 @@ end
 
 function ka_lu_backsolve!(A::AbstractGPUArray, ipiv::AbstractVector{Int32}, d::AbstractVector)
     n = length(d)
+    n == size(A, 1) || throw(DimensionMismatch(
+        "d has length $n, the LU factor $(size(A))"))
     n == 0 && return d
     backend = get_backend(A)
     ka_lu_perm_l_kernel!(backend, KA_LU_WORKGROUP)(

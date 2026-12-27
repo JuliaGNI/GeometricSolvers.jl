@@ -129,7 +129,8 @@ The LU factors with partial pivoting of an `N × N` static matrix, in element ty
 `factors` holds `U` on and above the diagonal and the multipliers of the unit lower `L` below it,
 `ipiv` the row exchanged with row `k` at step `k`, `info` the index of the first zero pivot,
 or 0, and `scale_exponent` the exponent `e` of the power of two `2^e` that the matrix was divided
-by. `L = N * N` makes the `SMatrix` field concrete, so the factor is `isbits`.
+by. `L = N * N` makes the `SMatrix` field concrete, so the factor is `isbits` for an `isbits`
+`TF`; with `BigFloat` entries it is not.
 """
 struct StaticLU{N, TF, L}
     factors::SMatrix{N, N, TF, L}
@@ -170,7 +171,8 @@ value is not finite, and `rank` is then 0; it is 0 otherwise, also for a rank-de
 so that [`returncode`](@ref) reports a failed factorisation alone. `scale_exponent` is the
 exponent `e` of the power of two `2^e` that the matrix was divided by.
 
-`L = N * N` makes the `SMatrix` fields concrete, so the factor is `isbits`.
+`L = N * N` makes the `SMatrix` fields concrete, so the factor is `isbits` for an `isbits` `TF`;
+with `BigFloat` entries it is not.
 """
 struct StaticSVD{N, TF, R, L}
     factors::SMatrix{N, N, TF, L}
@@ -342,7 +344,7 @@ of the first zero pivot block or `1` for a non-finite matrix, or `0`, `scale_exp
 exponent `e` of the power of two `2^e` that the matrix was divided by, and `hermitian` is `true`
 for a real symmetric or complex Hermitian factorisation (`L D Lᴴ`) and `false` for a complex
 symmetric factorisation (`L D Lᵀ`). `L = N * N` makes the `SMatrix` field concrete, so the factor
-is `isbits`.
+is `isbits` for an `isbits` `TF`; with `BigFloat` entries it is not.
 """
 struct StaticLDLT{N, TF, L}
     factors::SMatrix{N, N, TF, L}

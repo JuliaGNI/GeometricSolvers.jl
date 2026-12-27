@@ -2781,3 +2781,35 @@ end
             ws, op, P, b, β, tol, g.maxiter, r; mgs = true)
     end
 end
+
+@testset "gmres_solve! reports no convergence for a non-finite right-hand side ($T, $A)" for T in ELTYPES,
+    A in ARRAY_BACKENDS
+
+    allowscalar(false)
+    R = real(T)
+    n = 10
+    basis_types = sizeof(R) == 8 ? (Nothing, Float32) : (Nothing,)
+    for basis_eltype in basis_types, mgs in (false, true), bad in (R(Inf), -R(Inf), R(NaN))
+        g = GMRES(; maxiter = 10, restart = 10, basis_eltype)
+        ws = init_gmres_workspace(g, A(zeros(T, n)))
+        fill!(ws.d, one(T))
+        ws.arnoldi = Int32(3)
+        b_host = ones(T, n)
+        b_host[3] = T(bad)
+        b = A(b_host)
+        β = rnorm(b)
+        products = Ref(0)
+        op = (Jv, v) -> (products[] += 1; Jv .= T(14) .* v; Jv)
+        d, info = @inferred gmres_solve!(
+            ws, op, nothing, b, β, R(1e-10), Int32(10), Int32(10); mgs)
+        @test d === ws.d
+        @test !info.converged
+        @test !info.breakdown
+        @test info.iterations == 0
+        @test ws.arnoldi == 0
+        @test products[] == 0
+        @test all(iszero, Array(d))
+        @test isnan(β) ? isnan(info.resnorm) : isinf(info.resnorm)
+        @test isnan(β) ? isnan(info.beta) : isinf(info.beta)
+    end
+end

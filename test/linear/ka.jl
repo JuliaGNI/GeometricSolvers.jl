@@ -2089,3 +2089,51 @@ end
     @test ipiv == ipiv_ref
     @test ka_lu_disagreement(value.(F), value.(F_ref)) <= 16 * n * Float64(eps(Float32))
 end
+
+@testset "DeviceLU on a JLArray: a vector of another length ($T)" for T in ELTYPES
+    allowscalar(false)
+    m = LUFactorization()
+    fac = factorize!!(dense_factor(m, nothing, JLArray(zeros(T, 2)), nothing), m,
+        JLArray(T[4 0; 0 9]))
+    @test fac isa DeviceLU
+    @test returncode(fac) === SUCCESS
+    for k in (0, 1, 3)
+        msg = Regex("^DimensionMismatch: d has length $k, the LU factor \\(2, 2\\)")
+        @test_throws msg backsolve!(fac, JLArray(ones(T, k)))
+        @test_throws msg GeometricSolvers.ka_lu_backsolve!(
+            fac.factors, fac.ipiv, JLArray(ones(T, k)))
+    end
+end
+
+@testset "DeviceQR on a JLArray: a vector of another length ($T)" for T in ELTYPES
+    allowscalar(false)
+    m = QRFactorization()
+    fac = factorize!!(dense_factor(m, nothing, JLArray(zeros(T, 2)), nothing), m,
+        JLArray(T[4 0; 0 9]))
+    @test fac isa DeviceQR
+    @test returncode(fac) === SUCCESS
+    for k in (0, 1, 3)
+        msg = Regex("^DimensionMismatch: d has length $k, the QR factor \\(2, 2\\)")
+        @test_throws msg backsolve!(fac, JLArray(ones(T, k)))
+        @test_throws msg GeometricSolvers.ka_qr_backsolve!(
+            fac.factors, fac.τ, JLArray(ones(T, k)))
+    end
+
+    fac_rect = factorize!!(
+        GeometricSolvers.init_linear(m, nothing, JLArray(zeros(T, 2)), 3), m,
+        JLArray(T[4 0; 0 9; 1 1]))
+    @test fac_rect isa DeviceQR
+    @test returncode(fac_rect) === SUCCESS
+    for k in (0, 1, 2, 4)
+        msg_d = Regex("^DimensionMismatch: d has length $k, the QR factor \\(3, 2\\)")
+        msg_rhs = Regex("^DimensionMismatch: rhs has length $k, the QR factor \\(3, 2\\)")
+        @test_throws msg_d backsolve!(fac_rect, JLArray(ones(T, k)))
+        @test_throws msg_rhs GeometricSolvers.backsolve_shifted!(
+            fac_rect, JLArray(ones(T, 2)), JLArray(ones(T, k)))
+    end
+    for k in (0, 1, 3, 4)
+        msg = Regex("^DimensionMismatch: d has length $k, the QR factor \\(3, 2\\)")
+        @test_throws msg GeometricSolvers.backsolve_shifted!(
+            fac_rect, JLArray(ones(T, k)), JLArray(ones(T, 3)))
+    end
+end

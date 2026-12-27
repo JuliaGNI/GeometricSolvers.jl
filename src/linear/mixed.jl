@@ -11,6 +11,11 @@
 
 function ldiv!!(
         d::AbstractVector{T}, fac::DenseFactor, r::AbstractVector{T}) where {T <: Number}
+    m, n = size(fac.factors)
+    length(r) == m || throw(DimensionMismatch(
+        "r has length $(length(r)), the factor ($m, $n)"))
+    length(d) == n || throw(DimensionMismatch(
+        "d has length $(length(d)), the factor ($m, $n)"))
     s = maximum(abs, r)
     iszero(s) && return fill!(d, zero(T))
     rhs = fac.rhs::AbstractVector
