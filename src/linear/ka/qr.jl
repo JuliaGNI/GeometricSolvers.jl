@@ -398,6 +398,8 @@ function backsolve_shifted!(fac::DeviceQR{<:AbstractMatrix{T}},
     m, n = size(fac.factors)
     length(d) == n || throw(DimensionMismatch(
         "d has length $(length(d)), the QR factor ($m, $n)"))
+    length(rhs) == m || throw(DimensionMismatch(
+        "rhs has length $(length(rhs)), the QR factor ($m, $n)"))
     ka_qr_backsolve!(fac.factors, fac.τ, rhs)
     if n > 0
         backend = get_backend(fac.factors)

@@ -2793,6 +2793,7 @@ end
         g = GMRES(; maxiter = 10, restart = 10, basis_eltype)
         ws = init_gmres_workspace(g, A(zeros(T, n)))
         fill!(ws.d, one(T))
+        ws.arnoldi = Int32(3)
         b_host = ones(T, n)
         b_host[3] = T(bad)
         b = A(b_host)

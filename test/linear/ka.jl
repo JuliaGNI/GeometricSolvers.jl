@@ -2125,9 +2125,10 @@ end
     @test fac_rect isa DeviceQR
     @test returncode(fac_rect) === SUCCESS
     for k in (0, 1, 2, 4)
-        msg = Regex("^DimensionMismatch: d has length $k, the QR factor \\(3, 2\\)")
-        @test_throws msg backsolve!(fac_rect, JLArray(ones(T, k)))
-        @test_throws msg GeometricSolvers.backsolve_shifted!(
+        msg_d = Regex("^DimensionMismatch: d has length $k, the QR factor \\(3, 2\\)")
+        msg_rhs = Regex("^DimensionMismatch: rhs has length $k, the QR factor \\(3, 2\\)")
+        @test_throws msg_d backsolve!(fac_rect, JLArray(ones(T, k)))
+        @test_throws msg_rhs GeometricSolvers.backsolve_shifted!(
             fac_rect, JLArray(ones(T, 2)), JLArray(ones(T, k)))
     end
     for k in (0, 1, 3, 4)

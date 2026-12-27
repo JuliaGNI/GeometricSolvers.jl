@@ -468,6 +468,7 @@ end
         @test fac32.rank == 0
         @test fac32.scale_exponent == 0
         @test isempty(singular_values(fac32))
+        @test ldiv!!(nothing, fac32, SVector{0, T}()) === SVector{0, T}()
     end
 end
 
