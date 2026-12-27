@@ -327,7 +327,14 @@ end
 
 function backsolve!(
         fac::DeviceSVD{<:AbstractMatrix{T}}, d::AbstractVector{T}) where {T <: Number}
-    ka_svd_backsolve!(fac, d, d, false)
+    m_rows, n = size(fac.U, 1), size(fac.U, 2)
+    length(d) == m_rows || throw(DimensionMismatch(
+        "d has length $(length(d)), the SVD factor ($m_rows, $n)"))
+    if m_rows == n
+        ka_svd_backsolve!(fac, d, d, false)
+    else
+        ka_svd_backsolve!(fac, view(d, 1:n), d, false)
+    end
     return d
 end
 

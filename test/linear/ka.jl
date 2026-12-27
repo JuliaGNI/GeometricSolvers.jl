@@ -2148,7 +2148,7 @@ end
     for k in (0, 1, 3)
         msg_r = Regex("^DimensionMismatch: r has length $k, the SVD factor \\(2, 2\\)")
         msg_d = Regex("^DimensionMismatch: d has length $k, the SVD factor \\(2, 2\\)")
-        @test_throws msg_r backsolve!(fac, JLArray(ones(T, k)))
+        @test_throws msg_d backsolve!(fac, JLArray(ones(T, k)))
         @test_throws msg_r GeometricSolvers.backsolve_shifted!(fac, JLArray(ones(T, k)))
         @test_throws msg_r GeometricSolvers.backsolve_shifted!(
             fac, JLArray(ones(T, 2)), JLArray(ones(T, k)))
@@ -2160,13 +2160,28 @@ end
             fac, JLArray(ones(T, k)), JLArray(ones(T, 2)), false)
     end
 
+    A_rect = T[4 0; 0 9; 1 1]
     fac_rect = factorize!!(
         GeometricSolvers.init_linear(m, nothing, JLArray(zeros(T, 2)), 3), m,
-        JLArray(T[4 0; 0 9; 1 1]))
+        JLArray(A_rect))
     @test fac_rect isa DeviceSVD
     @test returncode(fac_rect) === SUCCESS
+    rhs_rect = T[1, 2, 3]
+    d_in = JLArray(copy(rhs_rect))
+    @test backsolve!(fac_rect, d_in) === d_in
+    @test isapprox(Array(d_in)[1:2],
+        GeometricSolvers.ldexp2.(A_rect \ rhs_rect, fac_rect.scale_exponent);
+        rtol = 64 * eps(real(T)))
+    fac_rect_zero = factorize!!(
+        GeometricSolvers.init_linear(m, nothing, JLArray(zeros(T, 2)), 3), m,
+        JLArray(zeros(T, 3, 2)))
+    d_zero = JLArray(ones(T, 3))
+    @test backsolve!(fac_rect_zero, d_zero) === d_zero
+    @test Array(d_zero)[1:2] == zeros(T, 2)
     for k in (0, 1, 2, 4)
+        msg_d_rect = Regex("^DimensionMismatch: d has length $k, the SVD factor \\(3, 2\\)")
         msg_r = Regex("^DimensionMismatch: r has length $k, the SVD factor \\(3, 2\\)")
+        @test_throws msg_d_rect backsolve!(fac_rect, JLArray(ones(T, k)))
         @test_throws msg_r GeometricSolvers.backsolve_shifted!(
             fac_rect, JLArray(ones(T, 2)), JLArray(ones(T, k)))
         @test_throws msg_r GeometricSolvers.ka_svd_backsolve!(

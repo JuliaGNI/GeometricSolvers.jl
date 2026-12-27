@@ -176,18 +176,24 @@ end
         end
     end
 
-    m_qr = QRFactorization(Float32)
-    fac_rect = factorize!!(
-        GeometricSolvers.init_linear(m_qr, nothing, A(zeros(T, 2)), 3), m_qr,
-        A(T[4 0; 0 9; 1 1]))
-    @test returncode(fac_rect) === SUCCESS
-    for k in (0, 1, 2, 4)
-        msg_r = Regex("^DimensionMismatch: r has length $k, the factor \\(3, 2\\)")
-        @test_throws msg_r ldiv!!(A(ones(T, 2)), fac_rect, A(ones(T, k)))
-    end
-    for k in (0, 1, 3, 4)
-        msg_d = Regex("^DimensionMismatch: d has length $k, the factor \\(3, 2\\)")
-        @test_throws msg_d ldiv!!(A(ones(T, k)), fac_rect, A(ones(T, 3)))
+    for M in (QRFactorization, SVDFactorization)
+        m_rect = M(Float32)
+        A_rect = T[4 0; 0 9; 1 1]
+        fac_rect = factorize!!(
+            GeometricSolvers.init_linear(m_rect, nothing, A(zeros(T, 2)), 3), m_rect,
+            A(A_rect))
+        @test returncode(fac_rect) === SUCCESS
+        r_rect = T[1, 2, 3]
+        d_rect = ldiv!!(A(zeros(T, 2)), fac_rect, A(r_rect))
+        @test isapprox(Array(d_rect), A_rect \ r_rect; rtol = 64 * eps(Float32))
+        for k in (0, 1, 2, 4)
+            msg_r = Regex("^DimensionMismatch: r has length $k, the factor \\(3, 2\\)")
+            @test_throws msg_r ldiv!!(A(ones(T, 2)), fac_rect, A(ones(T, k)))
+        end
+        for k in (0, 1, 3, 4)
+            msg_d = Regex("^DimensionMismatch: d has length $k, the factor \\(3, 2\\)")
+            @test_throws msg_d ldiv!!(A(ones(T, k)), fac_rect, A(ones(T, 3)))
+        end
     end
 end
 
