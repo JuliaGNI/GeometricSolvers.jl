@@ -8,8 +8,8 @@
 
 The supertype of the line searches [`Static`](@ref), [`Backtracking`](@ref),
 [`Bisection`](@ref) and [`StrongWolfe`](@ref), whose numbers are of the real type `R`. A line
-search is a method: it is `isbits`, it holds numbers, the switch of an option and, except
-[`Static`](@ref), an `Int32` cap and nothing else, and [`linesearch`](@ref) runs it.
+search is a method: it is `isbits`, it holds numbers and, except [`Static`](@ref), an
+`Int32` cap and nothing else, and [`linesearch`](@ref) runs it.
 
 Every line search keeps six contracts:
 

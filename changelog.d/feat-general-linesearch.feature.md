@@ -16,5 +16,6 @@
   condition, and its code is `SUCCESS`. A minimisation can then reach a gradient far below
   `√(eps |f|)`, where a test on values of the objective stops.
 
-  Both options are off by default, and the positional constructors without them stay, so no
-  present solve changes. The new field stands before `maxiter`.
+  Both options are off by default, and the positional constructors leave them off, so no present
+  solve changes. Each option is a type parameter, `Backtracking{R, E}` and `StrongWolfe{R, A}`,
+  that is read as `ls.expand` and `ls.approximate`; the stored fields stay as they were.

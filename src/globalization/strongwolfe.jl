@@ -52,44 +52,59 @@ gradient below about ``\\sqrt{\\mathrm{eps}\\,|φ(0)|}``, where the slope is sti
 assumes that the merit is evaluated with an error of at most ``τ``. For the residual norm of a
 nonlinear solver the option can replace a `STALLED` at the round-off floor by further accepted
 steps.
+
+`approximate` is a type parameter, read as `ls.approximate`, so a search without it compiles no
+code of the approximate test. A value of `approximate` known only at run time gives a `Union` of
+the two types.
 """
-struct StrongWolfe{R <: Real} <: LineSearch{R}
+struct StrongWolfe{R <: Real, A} <: LineSearch{R}
     c₁::R
     c₂::R
     αmax::R
-    approximate::Bool
     maxiter::Int32
     # `adapt` rebuilds a `StrongWolfe` through this constructor, inside a device kernel too. A
     # kernel cannot format a message, so the messages are constant.
-    function StrongWolfe{R}(c₁::Real, c₂::Real, αmax::Real, approximate::Bool,
-            maxiter::Integer) where {R <: Real}
+    function StrongWolfe{R, A}(
+            c₁::Real, c₂::Real, αmax::Real, maxiter::Integer) where {R <: Real, A}
+        A isa Bool || throw(ArgumentError("StrongWolfe type parameter A must be a Bool"))
         0 < c₁ < c₂ < 1 ||
             throw(ArgumentError("StrongWolfe needs 0 < c₁ < c₂ < 1"))
         αmax > 0 || throw(ArgumentError("StrongWolfe needs αmax > 0"))
         1 ≤ maxiter ≤ typemax(Int32) ||
             throw(ArgumentError("StrongWolfe needs 1 ≤ maxiter ≤ typemax(Int32)"))
-        new{R}(c₁, c₂, αmax, approximate, maxiter)
+        new{R, A}(c₁, c₂, αmax, maxiter)
     end
 end
 
-# Without `approximate`, the option is off.
+# The positional forms leave the option off.
 function StrongWolfe{R}(c₁::Real, c₂::Real, αmax::Real, maxiter::Integer) where {R <: Real}
-    StrongWolfe{R}(c₁, c₂, αmax, false, maxiter)
-end
-function StrongWolfe(
-        c₁::Real, c₂::Real, αmax::Real, approximate::Bool, maxiter::Integer)
-    R = float(promote_type(typeof(c₁), typeof(c₂), typeof(αmax)))
-    StrongWolfe{R}(c₁, c₂, αmax, approximate, maxiter)
+    StrongWolfe{R, false}(c₁, c₂, αmax, maxiter)
 end
 function StrongWolfe(c₁::Real, c₂::Real, αmax::Real, maxiter::Integer)
-    StrongWolfe(c₁, c₂, αmax, false, maxiter)
+    R = float(promote_type(typeof(c₁), typeof(c₂), typeof(αmax)))
+    StrongWolfe{R}(c₁, c₂, αmax, maxiter)
 end
-function StrongWolfe(; c₁::Real = 1e-4, c₂::Real = 0.9, αmax::Real = 65536.0,
+# Constant propagation carries a literal `approximate` into the type.
+Base.@constprop :aggressive function StrongWolfe(;
+        c₁::Real = 1e-4, c₂::Real = 0.9, αmax::Real = 65536.0,
         approximate::Bool = false, maxiter::Integer = 100)
-    StrongWolfe(c₁, c₂, αmax, approximate, maxiter)
+    R = float(promote_type(typeof(c₁), typeof(c₂), typeof(αmax)))
+    approximate ? StrongWolfe{R, true}(c₁, c₂, αmax, maxiter) :
+    StrongWolfe{R, false}(c₁, c₂, αmax, maxiter)
 end
 
-Adapt.@adapt_structure StrongWolfe
+@inline function Base.getproperty(ls::StrongWolfe{R, A}, name::Symbol) where {R, A}
+    name === :approximate ? A : getfield(ls, name)
+end
+Base.propertynames(::StrongWolfe) = (:c₁, :c₂, :αmax, :approximate, :maxiter)
+
+# `Adapt.@adapt_structure` rebuilds from the fields, which do not hold the option.
+function Adapt.adapt_structure(to, ls::StrongWolfe{R, A}) where {R, A}
+    c₁, c₂ = Adapt.adapt(to, ls.c₁), Adapt.adapt(to, ls.c₂)
+    αmax = Adapt.adapt(to, ls.αmax)
+    R′ = float(promote_type(typeof(c₁), typeof(c₂), typeof(αmax)))
+    StrongWolfe{R′, A}(c₁, c₂, αmax, ls.maxiter)
+end
 
 method_αmax(ls::StrongWolfe) = ls.αmax
 

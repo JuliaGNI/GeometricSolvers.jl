@@ -32,38 +32,50 @@ The search takes it where its merit is lower than the best one and passes the sa
 extrapolates again, for at most three longer trials within `maxiter`. It spends no evaluation where
 the model gives less than ``2 α``. It returns the best step. The step of an [`InexactStep`](@ref)
 is not lengthened, because its test rejects every step of 2 or more.
+
+`expand` is a type parameter, read as `ls.expand`, so a search without it compiles no code of the
+longer trials. A value of `expand` known only at run time gives a `Union` of the two types.
 """
-struct Backtracking{R <: Real} <: LineSearch{R}
+struct Backtracking{R <: Real, E} <: LineSearch{R}
     c₁::R
     p::R
-    expand::Bool
     maxiter::Int32
     # `adapt` rebuilds a `Backtracking` through this constructor, inside a device kernel too. A
     # kernel cannot format a message, so the messages are constant.
-    function Backtracking{R}(
-            c₁::Real, p::Real, expand::Bool, maxiter::Integer) where {R <: Real}
+    function Backtracking{R, E}(c₁::Real, p::Real, maxiter::Integer) where {R <: Real, E}
+        E isa Bool || throw(ArgumentError("Backtracking type parameter E must be a Bool"))
         0 < c₁ < 1 || throw(ArgumentError("Backtracking needs 0 < c₁ < 1"))
         0 < p < 1 || throw(ArgumentError("Backtracking needs 0 < p < 1"))
         1 ≤ maxiter ≤ typemax(Int32) ||
             throw(ArgumentError("Backtracking needs 1 ≤ maxiter ≤ typemax(Int32)"))
-        new{R}(c₁, p, expand, maxiter)
+        new{R, E}(c₁, p, maxiter)
     end
 end
 
-# Without `expand`, the option is off.
+# The positional forms leave the option off.
 function Backtracking{R}(c₁::Real, p::Real, maxiter::Integer) where {R <: Real}
-    Backtracking{R}(c₁, p, false, maxiter)
+    Backtracking{R, false}(c₁, p, maxiter)
 end
-function Backtracking(c₁::Real, p::Real, expand::Bool, maxiter::Integer)
-    Backtracking{float(promote_type(typeof(c₁), typeof(p)))}(c₁, p, expand, maxiter)
+function Backtracking(c₁::Real, p::Real, maxiter::Integer)
+    Backtracking{float(promote_type(typeof(c₁), typeof(p)))}(c₁, p, maxiter)
 end
-Backtracking(c₁::Real, p::Real, maxiter::Integer) = Backtracking(c₁, p, false, maxiter)
-function Backtracking(;
+# Constant propagation carries a literal `expand` into the type.
+Base.@constprop :aggressive function Backtracking(;
         c₁::Real = 1e-4, p::Real = 0.5, expand::Bool = false, maxiter::Integer = 100)
-    Backtracking(c₁, p, expand, maxiter)
+    R = float(promote_type(typeof(c₁), typeof(p)))
+    expand ? Backtracking{R, true}(c₁, p, maxiter) : Backtracking{R, false}(c₁, p, maxiter)
 end
 
-Adapt.@adapt_structure Backtracking
+@inline function Base.getproperty(ls::Backtracking{R, E}, name::Symbol) where {R, E}
+    name === :expand ? E : getfield(ls, name)
+end
+Base.propertynames(::Backtracking) = (:c₁, :p, :expand, :maxiter)
+
+# `Adapt.@adapt_structure` rebuilds from the fields, which do not hold the option.
+function Adapt.adapt_structure(to, ls::Backtracking{R, E}) where {R, E}
+    c₁, p = Adapt.adapt(to, ls.c₁), Adapt.adapt(to, ls.p)
+    Backtracking{float(promote_type(typeof(c₁), typeof(p))), E}(c₁, p, ls.maxiter)
+end
 
 """
     backtrack_step(φ₀, d₀, α, φα, αp, φp, p)

@@ -79,30 +79,51 @@ end
     for R in REAL_ELTYPES, option in (false, true)
 
         @test inR(R, Backtracking(; expand = option)) ===
-              Backtracking{R}(1e-4, 0.5, option, 100)
+              Backtracking{R, option}(1e-4, 0.5, 100)
         @test adapt(Array, Backtracking(; expand = option)).expand === option
         @test inR(R, StrongWolfe(; approximate = option)) ===
-              StrongWolfe{R}(1e-4, 0.9, 65536, option, 100)
+              StrongWolfe{R, option}(1e-4, 0.9, 65536, 100)
         @test adapt(Array, StrongWolfe(; approximate = option)).approximate === option
     end
 end
 
-@testset "the options are off by default and stand before the cap" begin
+@testset "the options are off by default and are type parameters" begin
+    @test Backtracking() isa Backtracking{Float64, false}
+    @test EXPAND isa Backtracking{Float64, true}
+    @test StrongWolfe() isa StrongWolfe{Float64, false}
+    @test APPROXIMATE isa StrongWolfe{Float64, true}
+    @test EXPAND.expand === true
+    @test APPROXIMATE.approximate === true
+    @test propertynames(EXPAND) == (:c₁, :p, :expand, :maxiter)
+    @test propertynames(APPROXIMATE) == (:c₁, :c₂, :αmax, :approximate, :maxiter)
+    # a constant option beside run-time values of the other keywords is inferred
+    @test (@inferred (c -> Backtracking(; c₁ = c))(0.1)).c₁ === 0.1
+    @test (@inferred (c -> Backtracking(; c₁ = c, expand = true))(0.1)).expand
+    @test (@inferred ((c, n) -> StrongWolfe(; c₁ = c, maxiter = n))(1e-4, 100)) ===
+          StrongWolfe()
+    @test (@inferred ((c, n) -> StrongWolfe(; c₁ = c, approximate = true, maxiter = n))(
+        1e-4, 100)) === APPROXIMATE
     @test Backtracking().expand === false
     @test Backtracking(1e-4, 0.5, 100) === Backtracking()
     @test Backtracking{Float32}(1e-4, 0.5, 100) === inR(Float32, Backtracking())
-    @test Backtracking(1e-4, 0.5, true, 100) === EXPAND
-    @test fieldnames(Backtracking) == (:c₁, :p, :expand, :maxiter)
+    @test Backtracking{Float64, true}(1e-4, 0.5, 100) === EXPAND
+    @test fieldnames(Backtracking) == (:c₁, :p, :maxiter)
     @test StrongWolfe().approximate === false
     @test StrongWolfe(1e-4, 0.9, 65536.0, 100) === StrongWolfe()
     @test StrongWolfe{Float32}(1e-4, 0.9, 65536, 100) === inR(Float32, StrongWolfe())
-    @test StrongWolfe(1e-4, 0.9, 65536.0, true, 100) === APPROXIMATE
-    @test fieldnames(StrongWolfe) == (:c₁, :c₂, :αmax, :approximate, :maxiter)
+    @test StrongWolfe{Float64, true}(1e-4, 0.9, 65536.0, 100) === APPROXIMATE
+    @test fieldnames(StrongWolfe) == (:c₁, :c₂, :αmax, :maxiter)
     # an option is a `Bool`
     @test_throws r"^TypeError: non-boolean" Backtracking(; expand = 1)
     @test_throws r"^TypeError: non-boolean" StrongWolfe(; approximate = 1)
-    @test_throws r"^MethodError: no method matching" Backtracking(1e-4, 0.5, 1, 100)
-    @test_throws r"^MethodError: no method matching" StrongWolfe(1e-4, 0.9, 1.0, 1, 100)
+    for E in (1, :on, nothing, Bool)
+        @test_throws r"^ArgumentError: Backtracking type parameter E must be a Bool" begin
+            Backtracking{Float64, E}(1e-4, 0.5, 100)
+        end
+        @test_throws r"^ArgumentError: StrongWolfe type parameter A must be a Bool" begin
+            StrongWolfe{Float64, E}(1e-4, 0.9, 1.0, 100)
+        end
+    end
 end
 
 @testset "the names for a caller with its own line function are public" begin
