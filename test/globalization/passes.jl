@@ -236,8 +236,9 @@ end
 const TRIP_EVALUATIONS = Dict(Backtracking => 3, Bisection => 4, StrongWolfe => 3)
 
 @testset "a search spends at most maxiter trips, $R" for R in REAL_ELTYPES
-    for ls in (Backtracking(; maxiter = 3), Bisection(; maxiter = 3), StrongWolfe(;
-        maxiter = 3))
+    for ls in (Backtracking(; maxiter = 3), Backtracking(; expand = true, maxiter = 3),
+        Bisection(; maxiter = 3), StrongWolfe(; maxiter = 3),
+        StrongWolfe(; approximate = true, maxiter = 3))
         lsR = adapt(ToReal{R}(), ls)
         w = Watched(Line(α -> 1 + α, α -> one(α)), R)
         res = linesearch(lsR, w, -one(R), one(R), one(R))

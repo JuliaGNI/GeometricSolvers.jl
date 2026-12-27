@@ -8,6 +8,7 @@
 using Adapt: Adapt
 using ADTypes: AutoForwardDiff
 using ForwardDiff: ForwardDiff
+using JLArrays: JLArrays
 using StaticArrays: SVector
 using Test
 
@@ -18,7 +19,7 @@ using GeometricSolvers: Backtracking, Bisection, ExactStep, LineFunction, LINESE
                         Static, StepInfo, StrongWolfe, ToReal, globalize!!, init_state,
                         jvp!!,
                         linesearch, norm2, prepare_ad, rdot, residual!!, rnorm, solve,
-                        update_iterate!!, φ, φ′
+                        solve_batch!, SolverStatus, update_iterate!!, φ, φ′
 
 include("../helpers/matrix.jl")
 include("../helpers/r1problems.jl")
@@ -211,4 +212,53 @@ end
     @test r.evaluations == 5
     @test calls[] == r.evaluations
     @test r.residual == sin(a * (x + r.α * lf.d)) + c
+end
+
+# Along the residual `F(x) = x - 1` with a direction of 1/50 of the Newton direction the trials
+# are 1, 10 and 50. With a wall that the first component of `x` passes at `α = 5`, the trial 10
+# is rejected and leaves its residual in the shared buffer `Ft`.
+@testset "an expansion returns the residual of its step, $R, $AT" for R in REAL_ELTYPES,
+    AT in ARRAY_BACKENDS
+
+    JLArrays.allowscalar(false)
+    for (wall, step, trials) in ((R(-Inf), 50, 3), (R(1.9), 1, 2))
+        calls = Ref(0)
+        F!(y, x, p) = (calls[] += 1; y .= ifelse.(x .< wall, x .+ 10, x .- 1))
+        prob = NonlinearProblem(F!)
+        x = AT(R[2, 2.2])
+        d = (1 .- x) ./ 50
+        Fx = x .- 1
+        lf = LineFunction(
+            prob, x, Fx, d, nothing, nothing, similar(x), similar(x), similar(x))
+        ls = Adapt.adapt(ToReal{R}(), Backtracking(; expand = true))
+        r = linesearch(ls, lf, 2 * rdot(Fx, d), norm2(Fx), one(R))
+        @test r.code == SUCCESS
+        @test r.α ≈ step rtol = 160eps(R)
+        @test r.evaluations == trials
+        # the restoring evaluation is the one that is not counted
+        @test calls[] == trials + (step == 1)
+        @test Array(r.residual) ≈ Array(x) .+ r.α .* Array(d) .- 1 atol = 8eps(R)
+        @test r.φ ≈ norm2(r.residual) rtol = 8eps(R)
+    end
+end
+
+@testset "a solve with an option of a search reaches the root, $R" for R in REAL_ELTYPES
+    # arctan(x) = 0 from 3, where the full Newton step overshoots
+    value = NonlinearProblem((x, p) -> atan.(x))
+    in_place = NonlinearProblem((F, x, p) -> (F .= atan.(x); nothing))
+    for ls in (Backtracking(; expand = true), StrongWolfe(; approximate = true))
+        m = Newton(; globalization = ls)
+        mR = Adapt.adapt(ToReal{R}(), m)
+        for (prob, x₀) in ((value, R(3)), (value, SVector{2, R}(3, 3)), (in_place, R[3, 3]))
+            x, status = solve(prob, x₀, mR)
+            @test status.code == SUCCESS
+            @test all(abs.(x) .≤ sqrt(eps(R)))
+            @test eltype(x) === R
+        end
+        X = [SVector{1, R}(3), SVector{1, R}(-2)]
+        S = Vector{SolverStatus{R}}(undef, 2)
+        solve_batch!(X, S, value, m)
+        @test all(s -> s.code == SUCCESS, S)
+        @test all(x -> abs(x[1]) ≤ sqrt(eps(R)), X)
+    end
 end
