@@ -25,7 +25,7 @@ const KA_BACKEND = KernelAbstractions.CPU()
 # The 4 × 4 systems of a right-hand side at an end of the exponent range whose solution is
 # representable: `(label, J, b, x, qr, atol)` with the exact solution `x` in `BigFloat`, `qr` whether
 # the QR and LU solves are meant to solve it (they do not solve a singular `J`, nor `J_turned`, whose
-# back substitution overflows, K23 of `KNOWN_ISSUES.md`), and `atol` the absolute error
+# back substitution overflows, issue #200), and `atol` the absolute error
 # an entry may have beside the relative one. `b` near `floatmax` makes a solve that forms `Qᴴ b` or
 # `Uᴴ b` without scaling `b` overflow, and with `J_lu` the forward substitution `b₂ - b₁` of an LU
 # solve; with the large `2^e` of `J_k22` it makes an SVD solve of `J / 2^e` overflow in the step

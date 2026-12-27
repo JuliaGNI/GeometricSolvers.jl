@@ -77,14 +77,16 @@ Gauss–Newton method for [`LeastSquaresProblem`](@ref) and [`NonlinearProblem`]
 `best = true` it returns the iterate of the smallest ``\\|F(x)\\|_2`` of a solve that ends without
 `SUCCESS`, as the best iterate of [`Newton`](@ref) describes.
 """
-function GaussNewton(;
+Base.@constprop :aggressive function GaussNewton(;
         linsolve = QRFactorization(),
         globalization = Static(),
         jacobian = nothing,
         refinement = NoRefinement(),
         regularization::Real = 0,
         reuse::Union{Nothing, Integer} = nothing,
-        best::Bool = false)
+        best = false)
+    b = best isa Val ? _unval(best) : best
+    B = b ? Val(true) : Val(false)
     return Newton(;
-        linsolve, globalization, jacobian, refinement, regularization, reuse, best)
+        linsolve, globalization, jacobian, refinement, regularization, reuse, best = B)
 end

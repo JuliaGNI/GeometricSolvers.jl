@@ -91,6 +91,14 @@ The commands are for a shell on the machine. Replace `<machine>` with the slug f
        2>&1 | tee ../results/rocmext-<machine>-gpu.txt
    ```
 
+   On a CUDA machine, the tests of the cuSOLVER and cuDSS extensions `GeometricSolversCUDAExt`
+   and `GeometricSolversCUDSSExt` are a suite of their own:
+
+   ```sh
+   julia --startup-file=no --project=test/gpu/cuda test/gpu/cuda/runtests.jl \
+       2>&1 | tee ../results/cudaext-<machine>-gpu.txt
+   ```
+
    A spike, here `capabilities` on the GPU. The second command stops with an error when the two
    manifests differ on the version of a package they share; the text after this block says what
    to do then:

@@ -147,7 +147,7 @@ x, status = solve(NonlinearProblem(F!), x₀, Newton(), p)
 
 On a device array, the default Jacobian is the own chunked forward mode of ForwardDiff, and the
 factor is [`DeviceLU`](@ref), [`DeviceQR`](@ref), [`DeviceLDLT`](@ref), [`DeviceCholesky`](@ref)
-or [`DeviceSVD`](@ref). A matrix-free [`GMRES`](@ref) solve needs no factor at all.
+or [`DeviceSVD`](@ref). A matrix-free solve ([`matrix_free`](@ref)) needs no factor at all.
 
 ## How to choose a regime
 

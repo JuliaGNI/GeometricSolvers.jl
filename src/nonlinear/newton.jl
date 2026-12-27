@@ -1357,7 +1357,7 @@ end
 The factors of the factorisation that the last step of `solver` took, in the factorisation
 precision `TF`: [`stored_factors`](@ref) of the factor of the state, the packed `L` and `U` of an
 [`LUFactorization`](@ref) with its `ipiv` in the factor itself. It is `nothing` for a solve that
-holds no factor — a matrix-free [`GMRES`](@ref) solve, and a value iterate whose factor no step
+holds no factor — a matrix-free solve ([`matrix_free`](@ref)), and a value iterate whose factor no step
 stored — and for a factorisation that is no LU factorisation. `stored_factors(state)` reads the
 state that [`init_state`](@ref) returned instead.
 """
@@ -1373,7 +1373,7 @@ GMRES-IR stage that promoted them is the one that holds them, and the refactoris
 Jacobian where the step promoted to `T` instead. The storage belongs to the state, and `init`
 leaves it zeroed, so a read before the first promotion reads zeros. It is `nothing` for a solve
 that keeps no working-precision factor slot: a factorisation already in `T` or in a wider type, a
-value iterate, and a matrix-free [`GMRES`](@ref) solve; and for a factorisation that is no LU
+value iterate, and a matrix-free solve ([`matrix_free`](@ref)); and for a factorisation that is no LU
 factorisation.
 """
 @inline promoted_factors(state::NewtonState) = promoted_factors(state.fac_T)

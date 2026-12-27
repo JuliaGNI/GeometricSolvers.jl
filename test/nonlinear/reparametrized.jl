@@ -1130,3 +1130,57 @@ end
         @test_opt solve(rep, y0, Newton())
     end
 end
+
+@testset "solve! on ReparametrizedSolver takes refactorize" begin
+    f_param(x, p) = SVector(x[1]^2 + x[2]^2 - p, x[1] - x[2])
+    function f_param!(r, x, p)
+        r[1] = x[1]^2 + x[2]^2 - p
+        r[2] = x[1] - x[2]
+        return r
+    end
+    m = Newton(; reuse = 10, keep_factor = true)
+    opts = Options(Float64; f_abstol = 1e-12)
+    y_near_r1 = SVector(2.0 + 1e-7, π / 4 + 1e-7)
+    y_near_r3 = [2.0 + 1e-7, π / 4 + 1e-7]
+    for (rep, y_near) in (
+        (Reparametrized(NonlinearProblem(f_param), g_polar, dg_polar), y_near_r1),
+        (Reparametrized(NonlinearProblem(f_param!), g_polar!, dg_polar!), y_near_r3)
+    )
+        # A refused solve! leaves the kept factor untouched.
+        solver_chk = init(rep, copy(y_near), m, 4.0; options = opts)
+        _, st0 = solve!(solver_chk)
+        @test st0.code == SUCCESS
+        @test st0.iterations == 1
+        @test solver_chk.state.inner.rule.age > 0
+        dropped = GS.drop_factor!!(solver_chk.state, solver_chk.method)
+        @test dropped.inner.rule.age == 0
+        @test_throws r"^ArgumentError: `solve!` needs parameters of type Float64" solve!(
+            solver_chk, copy(y_near), 4; refactorize = true)
+        @test solver_chk.state.inner.rule.age > 0
+
+        for refactorize in (false, true)
+            # Three-argument `solve!(solver, y, p; refactorize)`.
+            solver = init(rep, copy(y_near), m, 4.0; options = opts)
+            _, st₁ = solve!(solver)
+            @test st₁.code == SUCCESS
+            @test st₁.iterations == 1
+            x₂, st₂ = solve!(solver, copy(y_near), 4.0 + 1e-7; refactorize)
+            @test st₂.code == SUCCESS
+            @test st₂.iterations == 1
+            @test st₂.reused == !refactorize
+            @test isapprox(x₂[1]^2 + x₂[2]^2, 4.0 + 1e-7; atol = 1e-11)
+
+            # One-argument `solve!(solver; refactorize)` after changing `solver.p`.
+            solver1 = init(rep, copy(y_near), m, 4.0; options = opts)
+            _, st₁ = solve!(solver1)
+            @test st₁.code == SUCCESS
+            @test st₁.iterations == 1
+            solver1.p = 4.0 + 1e-7
+            x₃, st₃ = solve!(solver1; refactorize)
+            @test st₃.code == SUCCESS
+            @test st₃.iterations == 1
+            @test st₃.reused == !refactorize
+            @test isapprox(x₃[1]^2 + x₃[2]^2, 4.0 + 1e-7; atol = 1e-11)
+        end
+    end
+end

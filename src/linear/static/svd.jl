@@ -181,6 +181,10 @@ function factorize!!(::Union{Nothing, StaticSVD},
         method::SVDFactorization{<:Union{Nothing, AbstractFloat}},
         J::StaticMatrix{N, N, T}) where {N, T}
     F = factor_eltype(method, T)
+    if N == 0
+        E = SMatrix{0, 0, F}()
+        return StaticSVD(E, E, SVector{0, real(F)}(), Int32(0), Int32(0), Int32(0))
+    end
     Â, e = svd_matrix(F, J)
     A = local_array(Â)
     V = local_array(one(SMatrix{N, N, F}))

@@ -128,10 +128,10 @@ primal solve, and on `SUCCESS` differentiates the root implicitly at `x*`, while
 [`NonlinearSolver`](@ref) (or a [`ReparametrizedSolver`](@ref) for a [`Reparametrized`](@ref)
 problem) that holds a copy of an array `x₀` and `p`, `solve!(solver)` solves into
 `solver.x` and returns `(solver.x, status)`, and `solve!(solver, x, p)` solves from another `x`
-with other `p` of the same types, in place into an array `x`; on a [`NonlinearSolver`](@ref), with
-`refactorize = true` its first step factorises afresh, where a [`Newton`](@ref) with
-`keep_factor = true` would otherwise start on the factor of the last solve, and the keyword
-`options` takes the [`Options`](@ref) of one solve in place of those of `init`.
+with other `p` of the same types, in place into an array `x`; with `refactorize = true` its first
+step factorises afresh, where a [`Newton`](@ref) with `keep_factor = true` would otherwise start
+on the factor of the last solve, and on a [`NonlinearSolver`](@ref) the keyword `options` takes
+the [`Options`](@ref) of one solve in place of those of `init`.
 [`needs_jacobian`](@ref) tells whether a method may evaluate the Jacobian of the problem, so that a
 caller can give a [`NonlinearProblem`](@ref) a `J` that is never called. `init`, `solve!` and
 `solve` are the
