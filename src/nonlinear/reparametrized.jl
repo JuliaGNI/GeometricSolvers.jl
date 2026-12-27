@@ -905,9 +905,10 @@ chart iterate `y` and the primal coordinate `x = g(y, p)` alongside `method`, [`
 `options`, the solver workspace `state`, and the parameters `p`.
 
 Build it with [`init(reparam, y₀, method = Newton(), p = nothing; kwargs...)`](@ref init) and
-solve with [`solve!(solver)`](@ref solve!) or [`solve!(solver, y, p)`](@ref solve!), which
-updates `solver.y` to `y*`, evaluates `x* = g(y*, p)` into `solver.x`, and returns
-`(solver.x, status)`.
+solve with [`solve!(solver; refactorize = false)`](@ref solve!) or
+[`solve!(solver, y, p; refactorize = false)`](@ref solve!), which updates `solver.y` to `y*`,
+evaluates `x* = g(y*, p)` into `solver.x`, and returns `(solver.x, status)`. With
+`refactorize = true`, the first step factorises afresh rather than reusing a kept factor.
 """
 mutable struct ReparametrizedSolver{T, P <: Reparametrized, M, O <: Options, S,
     Y <: Union{AbstractVector{T}, T}, X <: Union{AbstractVector{T}, T}, Q}
