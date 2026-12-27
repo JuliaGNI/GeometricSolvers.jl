@@ -17,10 +17,11 @@ two kinds:
   parameter or the pseudo-time step in its state.
 
 A line search is scalar code: [`linesearch`](@ref) sees the line only through ``\varphi`` and its
-derivative ``\varphi'``, allocates nothing and never throws, so the same search runs on the host
-and inside a kernel. The slope ``\varphi'(0)`` of a Newton direction is known exactly
-(``-2\varphi(0)`` for an exact step); for an inexact or a Picard step it is one Jacobian–vector
-product. The iteration cap of a search is its own `maxiter` field.
+derivative ``\varphi'``, or [`φφ′`](@ref GeometricSolvers.φφ′), which gives both. It allocates
+nothing and never throws, so the same search runs on the host and inside a kernel. The slope
+``\varphi'(0)`` of a Newton direction is known exactly (``-2\varphi(0)`` for an exact step); for an
+inexact or a Picard step it is one Jacobian–vector product. The iteration cap of a search is its
+own `maxiter` field.
 
 The example of this page is ``F(x) = \arctan(x)`` from ``x_0 = 3``, where the full Newton step
 overshoots and the iterates grow:
@@ -133,12 +134,12 @@ julia> φφ′(r::Ray, α) = (φ(r, α), φ′(r, α));
 julia> function descend(search, x)
            for _ in 1:100
                g = ∇f(x)
-               sqrt(sum(abs2, g)) ≤ 1e-10 && break
+               sqrt(sum(abs2, g)) ≤ 1e-10 && return x, SUCCESS
                result = linesearch(search, Ray(x, -g), -sum(abs2, g), f(x), 1.0)
                result.code === SUCCESS || return x, result.code
                x += result.α * -g
            end
-           return x, SUCCESS
+           return x, sqrt(sum(abs2, ∇f(x))) ≤ 1e-10 ? SUCCESS : MAXITERS
        end;
 
 julia> x, code = descend(StrongWolfe(; approximate = true), [1.0, 0.5]);

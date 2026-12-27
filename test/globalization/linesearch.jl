@@ -1392,10 +1392,19 @@ end
     end
 end
 
+# An isbits line function with a combined `φφ′`, for the allocation and JET checks.
+struct IsbitsCombined{L}
+    lf::L
+end
+GeometricSolvers.φ(c::IsbitsCombined, α) = φ(c.lf, α)
+GeometricSolvers.φ′(c::IsbitsCombined, α) = φ′(c.lf, α)
+GeometricSolvers.φφ′(c::IsbitsCombined, α) = (φ(c.lf, α), φ′(c.lf, α))
+
 @testset "the searches are isbits, inferred and allocation-free" begin
-    for R in REAL_ELTYPES, m in METHODS, step in STEPS
+    for R in REAL_ELTYPES, m in METHODS,
+        lf in (MoreThuente(R, 1), IsbitsCombined(MoreThuente(R, 1))),
+        step in (STEPS..., -0.5)
         ls, stepr = inR(R, m), inR(R, step)
-        lf = MoreThuente(R, 1)
         φ₀ = φ(lf, zero(R))
         r = @inferred linesearch(ls, lf, stepr, φ₀, one(R))
         @test isbits(r)
@@ -1405,8 +1414,10 @@ end
 
 @testset "JET: the searches are optimisable and error-free" begin
     @jet begin
-        for R in REAL_ELTYPES, m in METHODS, step in STEPS
-            types = (typeof(inR(R, m)), MoreThuente{R}, typeof(inR(R, step)), R, R, R)
+        for R in REAL_ELTYPES, m in METHODS,
+            L in (MoreThuente{R}, IsbitsCombined{MoreThuente{R}}),
+            step in (STEPS..., -0.5)
+            types = (typeof(inR(R, m)), L, typeof(inR(R, step)), R, R, R)
             JET.test_opt(linesearch, types)
             JET.test_call(linesearch, types)
         end
