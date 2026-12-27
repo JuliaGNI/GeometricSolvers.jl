@@ -2,7 +2,6 @@ using GeometricSolvers
 using GeometricSolvers: DenseLU, DenseQR, DenseSVD,
                         factor_eltype, factorize!!, dense_factor, ldiv!!, returncode
 using GPUArraysCore: allowscalar
-using JLArrays: JLArray
 using Random: Xoshiro
 using Test
 
