@@ -147,7 +147,7 @@ reuse.
 - On a device array, the stacked `LevenbergMarquardt` path is refused with an `ArgumentError`,
   because it indexes scalars: only [`SVDFactorization`](@ref) with `scaling = :none` runs there.
 
-`KNOWN_ISSUES.md` in the repository lists the problems where a globalization is known to fail.
+The repository's GitHub issues list the problems where a globalization is known to fail.
 
 ## References
 

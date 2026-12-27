@@ -56,8 +56,8 @@ an incomplete Jacobian.
 `AutoEnzyme` reaches the `Array` path through DifferentiationInterface like any other back end, but
 it needs runtime activity for the parameter context —
 `AutoEnzyme(; mode = Enzyme.set_runtime_activity(Enzyme.Forward))`. A plain `AutoEnzyme()` raises
-`EnzymeRuntimeActivityError` on a residual that broadcasts constant parameters into its result; see
-`KNOWN_ISSUES.md`. The mode is the caller's choice, so the package sets none.
+`EnzymeRuntimeActivityError` on a residual that broadcasts constant parameters into its result
+(issue #198). The mode is the caller's choice, so the package sets none.
 
 These names are not exported. Reach them as `GeometricSolvers.name`.
 

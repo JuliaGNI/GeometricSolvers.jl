@@ -592,8 +592,8 @@ end
     x, st, _ = lp_solve(route, method, A, b)
     if route == "JLArray" && RF !== R
         # the device `Float32` SVD of a `Float64` matrix gives `SINGULAR` here
-        @test_broken st.code == SUCCESS  # issue #122, K125 in KNOWN_ISSUES.md
-        @test_broken relerr(x, xref(A, b)) <= 32 * eps(RF) * κ  # issue #122, K125 in KNOWN_ISSUES.md
+        @test_broken st.code == SUCCESS  # issue #122
+        @test_broken relerr(x, xref(A, b)) <= 32 * eps(RF) * κ  # issue #122
     else
         @test st.code == SUCCESS
         @test relerr(x, xref(A, b)) <= 32 * eps(RF) * κ

@@ -1513,3 +1513,24 @@ end
         @test isapprox(Array(x_jl), fill(T(-1), 5); atol = 10 * sqrt(eps(T)))
     end
 end
+
+@testset "GaussNewton(; best) accepts Val and infers concretely" begin
+    gn_best(b) = GaussNewton(; best = b)
+    gn_reg(μ) = GaussNewton(; regularization = μ)
+    gn_reuse(k) = GaussNewton(; reuse = k)
+
+    for b in (false, true)
+        m = @inferred gn_best(Val(b))
+        @test m isa Newton
+        @test m.best === Val(b)
+        @test m === GaussNewton(; best = b)
+        @test gn_best(b) === m
+    end
+
+    @test (@inferred gn_reg(0.25)).best === Val(false)
+    @test (@inferred gn_reuse(3)).best === Val(false)
+    @test_throws r"^TypeError: non-boolean \(Int64\) used in boolean context$" GaussNewton(;
+        best = 1)
+    @test_throws r"^TypeError: non-boolean \(Int64\) used in boolean context$" GaussNewton(;
+        best = Val(1))
+end

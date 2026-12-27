@@ -809,7 +809,7 @@ if CUDA.functional()
     # SVD, and the refusal of the QR with `m < n`, each solve to `64 eps(R)` against the solution in
     # `BigFloat` of a matrix of `κ ≤ 3`; and the ranks of the SVD path on the wide fixture with the
     # singular values `1, 1e-10, 1e-14`. The `m > n` QR is left out: the CUDA solve of an `m × n`
-    # `DeviceQR` throws (K91 of `KNOWN_ISSUES.md`).
+    # `DeviceQR` throws (issue #229).
     @testset "LinearProblem on CUDA: $T" for T in filter(T -> T <: Real, CUDA_BLAS_ELTYPES)
         wellcond(m, n) = [T((i == j ? 2.0 : 0.0) + 0.3 * sin(i + 2j))
                           for i in 1:m, j in 1:n]
