@@ -1,5 +1,5 @@
 """
-    StrongWolfe(; c₁ = 1e-4, c₂ = 0.9, αmax = 65536.0, maxiter = 100)
+    StrongWolfe(; c₁ = 1e-4, c₂ = 0.9, αmax = 65536.0, approximate = false, maxiter = 100)
 
 The line search for a step with the strong Wolfe conditions
 
@@ -22,42 +22,90 @@ both conditions is accepted whatever its merit.
 
 ``φ′`` is evaluated only at a trial that meets the first condition and, in the bracketing phase,
 decreases the merit: a trial that fails costs one ``φ``, a trial that passes one ``φ`` and one
-``φ′``.
+``φ′``. Along a line function whose [`φφ′`](@ref) returns the slope, each trial is one `φφ′`, and
+the search does not read the slope of a trial that fails.
 
 It returns `SUCCESS` only for a step that meets both conditions and decreases the merit by more
 than its round-off. Every other search returns its lowest trial that meets the first condition,
 or else its last trial. At the ceiling, at a collapsed bracket or at the step floor
 [`smallest_step`](@ref) the code is `STALLED` if the merit is at its round-off floor and
 `LINESEARCH_FAILED` otherwise; after `maxiter` trials it is `LINESEARCH_FAILED`.
+
+With `approximate = true` the slope decides where the merit shows only rounding. A trial is flat
+where ``|φ(α) - φ(0)| ≤ τ``, with ``τ`` the [`roundoff`](@ref) of ``φ(0)``. At a flat trial the
+approximate Wolfe condition of Hager and Zhang (2005,
+[doi:10.1137/030601880](https://doi.org/10.1137/030601880)),
+
+```math
+φ′(α) ≤ (2 c_1 - 1) φ′(0),
+```
+
+replaces the first condition. A flat trial that meets it and the curvature condition ends the
+search with `SUCCESS`, also where its merit is above ``φ(0)``, by at most ``τ``. A trial that is
+not flat is judged as without the option. In the bracketing phase a flat trial counts as higher
+than the trial before it only where its merit is higher by more than ``τ``. Each flat trial costs
+one ``φ′``. The caller's trial step is not raised to the step floor, and the zoom goes down to a
+step ``\\mathrm{eps}(R)`` times the trial step where that is lower than [`smallest_step`](@ref).
+
+The option serves a minimisation whose stopping test reads the gradient: near a minimiser the
+merit falls by about the square of the gradient, so a test on values cannot see a decrease for a
+gradient below about ``\\sqrt{\\mathrm{eps}\\,|φ(0)|}``, where the slope is still accurate. It
+assumes that the merit is evaluated with an error of at most ``τ``. For the residual norm of a
+nonlinear solver the option can replace a `STALLED` at the round-off floor by further accepted
+steps.
+
+`approximate` is a type parameter, read as `ls.approximate`, so a search without it compiles no
+code of the approximate test. A value of `approximate` known only at run time gives a `Union` of
+the two types.
 """
-struct StrongWolfe{R <: Real} <: LineSearch{R}
+struct StrongWolfe{R <: Real, A} <: LineSearch{R}
     c₁::R
     c₂::R
     αmax::R
     maxiter::Int32
     # `adapt` rebuilds a `StrongWolfe` through this constructor, inside a device kernel too. A
     # kernel cannot format a message, so the messages are constant.
-    function StrongWolfe{R}(c₁::Real, c₂::Real, αmax::Real, maxiter::Integer) where {R <:
-                                                                                     Real}
+    function StrongWolfe{R, A}(
+            c₁::Real, c₂::Real, αmax::Real, maxiter::Integer) where {R <: Real, A}
+        A isa Bool || throw(ArgumentError("StrongWolfe type parameter A must be a Bool"))
         0 < c₁ < c₂ < 1 ||
             throw(ArgumentError("StrongWolfe needs 0 < c₁ < c₂ < 1"))
         αmax > 0 || throw(ArgumentError("StrongWolfe needs αmax > 0"))
         1 ≤ maxiter ≤ typemax(Int32) ||
             throw(ArgumentError("StrongWolfe needs 1 ≤ maxiter ≤ typemax(Int32)"))
-        new{R}(c₁, c₂, αmax, maxiter)
+        new{R, A}(c₁, c₂, αmax, maxiter)
     end
 end
 
+# The positional forms leave the option off.
+function StrongWolfe{R}(c₁::Real, c₂::Real, αmax::Real, maxiter::Integer) where {R <: Real}
+    StrongWolfe{R, false}(c₁, c₂, αmax, maxiter)
+end
 function StrongWolfe(c₁::Real, c₂::Real, αmax::Real, maxiter::Integer)
     R = float(promote_type(typeof(c₁), typeof(c₂), typeof(αmax)))
     StrongWolfe{R}(c₁, c₂, αmax, maxiter)
 end
-function StrongWolfe(; c₁::Real = 1e-4, c₂::Real = 0.9, αmax::Real = 65536.0,
-        maxiter::Integer = 100)
-    StrongWolfe(c₁, c₂, αmax, maxiter)
+# Constant propagation carries a literal `approximate` into the type.
+Base.@constprop :aggressive function StrongWolfe(;
+        c₁::Real = 1e-4, c₂::Real = 0.9, αmax::Real = 65536.0,
+        approximate::Bool = false, maxiter::Integer = 100)
+    R = float(promote_type(typeof(c₁), typeof(c₂), typeof(αmax)))
+    approximate ? StrongWolfe{R, true}(c₁, c₂, αmax, maxiter) :
+    StrongWolfe{R, false}(c₁, c₂, αmax, maxiter)
 end
 
-Adapt.@adapt_structure StrongWolfe
+@inline function Base.getproperty(ls::StrongWolfe{R, A}, name::Symbol) where {R, A}
+    name === :approximate ? A : getfield(ls, name)
+end
+Base.propertynames(::StrongWolfe) = (:c₁, :c₂, :αmax, :approximate, :maxiter)
+
+# `Adapt.@adapt_structure` rebuilds from the fields, which do not hold the option.
+function Adapt.adapt_structure(to, ls::StrongWolfe{R, A}) where {R, A}
+    c₁, c₂ = Adapt.adapt(to, ls.c₁), Adapt.adapt(to, ls.c₂)
+    αmax = Adapt.adapt(to, ls.αmax)
+    R′ = float(promote_type(typeof(c₁), typeof(c₂), typeof(αmax)))
+    StrongWolfe{R′, A}(c₁, c₂, αmax, ls.maxiter)
+end
 
 method_αmax(ls::StrongWolfe) = ls.αmax
 
@@ -93,18 +141,48 @@ end
 armijo(φα, φ₀, c₁, α, d₀) = sufficient_decrease(φα, φ₀, c₁ * α * d₀, zero(φ₀))
 curvature(dα, c₂, d₀) = abs(dα) ≤ -c₂ * d₀
 
+# The slope condition of the approximate test, which stands for `armijo` at a flat trial. For a
+# quadratic merit it is the first condition itself.
+slope_condition(dα, c₁, d₀) = dα ≤ (2c₁ - 1) * d₀
+
+# Whether the approximate test decides the trial with merit φα: a merit within τ of φ₀ shows
+# rounding and no decrease.
+isflat(ls::StrongWolfe, φα, φ₀, τ) = ls.approximate && abs(φα - φ₀) ≤ τ
+
+# Judge the trial α with merit φα, where `dα` is the slope that its evaluation gave, or `nothing`,
+# and `higher` says that a trial before it has a lower merit. It returns the slope, `NaN` where the
+# judgement does not read it; its cost; whether the trial can be the lower end of a bracket; and
+# whether it meets both conditions. A flat trial that meets both ends the search also where it is
+# higher, so its slope is always read; that of any other higher trial is not.
+function judge(ls::StrongWolfe{R}, lf, α::R, φα, dα, φ₀::R, d₀::R, flat, higher) where {R}
+    first = flat || armijo(φα, φ₀, ls.c₁, α, d₀)
+    flat || (first && !higher) || return R(NaN), Int32(0), false, false
+    s, cost = trial_slope(lf, α, dα)
+    flat && (first = slope_condition(s, ls.c₁, d₀))
+    return s, cost, first && !higher, first && curvature(s, ls.c₂, d₀)
+end
+
+# With the approximate test the slope decides below the step floor too, so the trial step of the
+# caller stays as it is, and the floor of the zoom is at most `eps` times it.
+function raised_step(ls::StrongWolfe, d₀, τ, α)
+    ls.approximate ? α : max(α, smallest_step(d₀, τ))
+end
+function zoom_floor(ls::StrongWolfe{R}, d₀::R, τ::R, α::R) where {R}
+    αmin = smallest_step(d₀, τ)
+    ls.approximate ? min(αmin, max(eps(R) * α, floatmin(R))) : αmin
+end
+
 function search(ls::StrongWolfe{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, ceiling::R,
         n::Int32) where {R}
-    c₁, c₂ = ls.c₁, ls.c₂
-    αmin = smallest_step(d₀, τ)
+    αmin = zoom_floor(ls, d₀, τ, α)
     top = min(ceiling, floatmax(R))    # without a ceiling the doubling stops at floatmax
-    unknown = R(NaN)    # the slope at a trial where it was not evaluated
 
     F₀ = anchor_residual(lf)
     # the previous trial of the bracketing phase, and the next one
     αp, φp, dp, Fp = zero(R), φ₀, d₀, F₀
     αi = α
-    # the bracket of the zoom phase: `lo` has the lowest merit of the trials that meet `armijo`
+    # the bracket of the zoom phase: `lo` has the lowest merit of the trials that meet the first
+    # condition
     lo, φlo, dlo, Flo = zero(R), φ₀, d₀, F₀
     hi, φhi, dhi = zero(R), φ₀, d₀
     # the step to return if no trial meets both conditions, and its residual
@@ -119,31 +197,31 @@ function search(ls::StrongWolfe{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, c
     while !done && trips < ls.maxiter
         trips += Int32(1)
         if !zooming
-            φi, Fi = merit_and_residual(lf, αi)
+            φi, di, Fi = trial(lf, αi)
             αlast = αi
-            n += Int32(1)
+            n += trial_cost(di)
             αres, φres, Fres = αi, φi, Fi
-            if !armijo(φi, φ₀, c₁, αi, d₀) || (!initial && φi ≥ φp)
+            flat = isflat(ls, φi, φ₀, τ)
+            higher = !initial && (flat ? φi - φp > τ : φi ≥ φp)
+            si, cost, lower, accepted = judge(ls, lf, αi, φi, di, φ₀, d₀, flat, higher)
+            n += cost
+            if accepted
+                code = flat ? SUCCESS : classify(φi, φ₀, τ)
+                done = true
+            elseif !lower
                 zooming = true
                 lo, φlo, dlo, Flo = αp, φp, dp, Fp
-                hi, φhi, dhi = αi, φi, unknown
+                hi, φhi, dhi = αi, φi, si
+            elseif si ≥ zero(R)
+                zooming = true
+                lo, φlo, dlo, Flo = αi, φi, si, Fi
+                hi, φhi, dhi = αp, φp, dp
+            elseif αi == top
+                code = floor_code(φi, φ₀, τ)
+                done = true
             else
-                di = φ′(lf, αi)
-                n += Int32(1)
-                if curvature(di, c₂, d₀)
-                    code = classify(φi, φ₀, τ)
-                    done = true
-                elseif di ≥ zero(R)
-                    zooming = true
-                    lo, φlo, dlo, Flo = αi, φi, di, Fi
-                    hi, φhi, dhi = αp, φp, dp
-                elseif αi == top
-                    code = floor_code(φi, φ₀, τ)
-                    done = true
-                else
-                    αp, φp, dp, Fp = αi, φi, di, Fi
-                    αi = min(2αi, top)
-                end
+                αp, φp, dp, Fp = αi, φi, si, Fi
+                αi = min(2αi, top)
             end
             initial = false
             # entering the zoom, the best step so far is its lower end, if it is a step
@@ -154,30 +232,30 @@ function search(ls::StrongWolfe{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, c
             done = true
         else
             width = abs(hi - lo)
-            # no trial below the step floor: there the merit cannot show the predicted decrease
+            # no trial below the step floor
             αj = max(bisect ? midpoint(lo, hi) : zoom_step(lo, φlo, dlo, hi, φhi, dhi), αmin)
-            φj, Fj = merit_and_residual(lf, αj)
+            φj, dj, Fj = trial(lf, αj)
             αlast = αj
-            n += Int32(1)
+            n += trial_cost(dj)
             # the round-off of the two merits compared, which may be far from φ₀
             τj = roundoff(max(abs(φj), abs(φlo)))
-            if !armijo(φj, φ₀, c₁, αj, d₀) || φj > φlo + τj
-                hi, φhi, dhi = αj, φj, unknown
+            flat = isflat(ls, φj, φ₀, τ)
+            sj, cost, lower, accepted = judge(
+                ls, lf, αj, φj, dj, φ₀, d₀, flat, φj > φlo + τj)
+            n += cost
+            if accepted
+                αres, φres, Fres = αj, φj, Fj
+                code = flat ? SUCCESS : classify(φj, φ₀, τ)
+                done = true
+            elseif !lower
+                hi, φhi, dhi = αj, φj, sj
                 lo > zero(R) || ((αres, φres, Fres) = (αj, φj, Fj))
             else
-                dj = φ′(lf, αj)
-                n += Int32(1)
-                if curvature(dj, c₂, d₀)
-                    αres, φres, Fres = αj, φj, Fj
-                    code = classify(φj, φ₀, τ)
-                    done = true
-                else
-                    # the sign of φ′ at αj decides the side of the minimiser, also for a merit
-                    # that ties with φlo within the round-off
-                    samesign(dj, hi - lo) && ((hi, φhi, dhi) = (lo, φlo, dlo))
-                    lo, φlo, dlo, Flo = αj, φj, dj, Fj
-                    αres, φres, Fres = αj, φj, Fj
-                end
+                # the sign of φ′ at αj decides the side of the minimiser, also for a merit
+                # that ties with φlo within the round-off
+                samesign(sj, hi - lo) && ((hi, φhi, dhi) = (lo, φlo, dlo))
+                lo, φlo, dlo, Flo = αj, φj, sj, Fj
+                αres, φres, Fres = αj, φj, Fj
             end
             bisect = abs(hi - lo) > R(0.66) * width
         end

@@ -36,6 +36,12 @@ end
     return norm2(Fα), Fα
 end
 
+# A trial keeps the residual of its one evaluation of `F`, and gives no slope.
+@inline function trial(lf::LineFunction, α)
+    φα, Fα = merit_and_residual(lf, α)
+    return φα, nothing, Fα
+end
+
 anchor_residual(lf::LineFunction) = lf.Fx
 
 shared_trial_residual(lf::LineFunction) = !(lf.Ft === nothing)

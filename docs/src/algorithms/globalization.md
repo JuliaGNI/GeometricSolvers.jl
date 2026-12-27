@@ -9,17 +9,19 @@ two kinds:
 
 - **line searches** ([`Static`](@ref), [`Backtracking`](@ref), [`Bisection`](@ref),
   [`StrongWolfe`](@ref)) search along the direction `d` on the merit
-  ``\varphi(\alpha) = \|F(x + \alpha d)\|_2^2``. They serve [`Newton`](@ref) and [`Picard`](@ref).
+  ``\varphi(\alpha) = \|F(x + \alpha d)\|_2^2``. They serve [`Newton`](@ref) and [`Picard`](@ref),
+  and, through a line function of the caller, any smooth objective.
 - **trust-region and damped steps** ([`DogLeg`](@ref), [`LevenbergMarquardt`](@ref),
   [`PseudoTransient`](@ref) for a `StationarityProblem`) change the direction itself and need the
   Jacobian and its factor. They serve [`Newton`](@ref) only, which keeps the radius, the damping
   parameter or the pseudo-time step in its state.
 
 A line search is scalar code: [`linesearch`](@ref) sees the line only through ``\varphi`` and its
-derivative ``\varphi'``, allocates nothing and never throws, so the same search runs on the host
-and inside a kernel. The slope ``\varphi'(0)`` of a Newton direction is known exactly
-(``-2\varphi(0)`` for an exact step); for an inexact or a Picard step it is one Jacobian–vector
-product. The iteration cap of a search is its own `maxiter` field.
+derivative ``\varphi'``, or [`φφ′`](@ref GeometricSolvers.φφ′), which gives both. It allocates
+nothing and never throws, so the same search runs on the host and inside a kernel. The slope
+``\varphi'(0)`` of a Newton direction is known exactly (``-2\varphi(0)`` for an exact step); for an
+inexact or a Picard step it is one Jacobian–vector product. The iteration cap of a search is its
+own `maxiter` field.
 
 The example of this page is ``F(x) = \arctan(x)`` from ``x_0 = 3``, where the full Newton step
 overshoots and the iterates grow:
@@ -40,11 +42,17 @@ the common case inside an integrator, where the start is close to the solution.
 
 ## `Backtracking`
 
-[`Backtracking`](@ref)`(; c₁ = 1e-4, p = 0.5, maxiter = 100)` is the Armijo line search with
-safeguarded quadratic and cubic interpolation. It shrinks the trial step until the sufficient
-decrease condition ``\varphi(\alpha) - \varphi(0) \le c_1 \alpha \varphi'(0)`` holds, with a
-round-off allowance. For an inexact step it tests the decrease of the residual norm against the
-linear residual of the step instead. It needs one residual evaluation per trial.
+[`Backtracking`](@ref)`(; c₁ = 1e-4, p = 0.5, expand = false, maxiter = 100)` is the Armijo
+line search with safeguarded quadratic and cubic interpolation. It shrinks the trial step until the
+sufficient decrease condition
+``\varphi(\alpha) - \varphi(0) \le c_1 \alpha \varphi'(0)`` holds, with a round-off allowance.
+For an inexact step it tests the decrease of the residual norm against the linear residual of the
+step instead. It needs one residual evaluation per trial.
+
+With `expand = true` it lengthens an accepted first trial: it extrapolates with the quadratic
+through ``\varphi(0)``, ``\varphi'(0)`` and the merit of the best step, by a factor of at most
+10 per trial and for at most three trials, and returns the best step. This serves a direction that
+is too short, such as an unscaled gradient. An inexact step is not lengthened.
 
 ```jldoctest globalization
 julia> x, status = solve(prob, 3.0, Newton(; globalization = Backtracking()));
@@ -74,8 +82,8 @@ true
 
 ## `StrongWolfe`
 
-[`StrongWolfe`](@ref)`(; c₁ = 1e-4, c₂ = 0.9, αmax = 65536.0, maxiter = 100)` finds a step that
-satisfies the strong Wolfe conditions
+[`StrongWolfe`](@ref)`(; c₁ = 1e-4, c₂ = 0.9, αmax = 65536.0, approximate = false, maxiter = 100)`
+finds a step that satisfies the strong Wolfe conditions
 
 ```math
 \varphi(\alpha) - \varphi(0) \le c_1 \alpha \varphi'(0), \qquad
@@ -91,6 +99,64 @@ julia> x, status = solve(prob, 3.0, Newton(; globalization = StrongWolfe()));
 
 julia> status.code === SUCCESS && abs(x) < 1e-8
 true
+```
+
+With `approximate = true`, a trial whose merit is within the round-off ``\tau`` of ``\varphi(0)`` is
+judged by its slope: the approximate Wolfe condition
+``\varphi'(\alpha) \le (2 c_1 - 1) \varphi'(0)`` of Hager and Zhang (2005) replaces the first
+condition there. The next section uses it.
+
+## A line search on a general objective
+
+The merit of a line search is any smooth function of the step, so a search serves a minimisation
+too. A type of the caller defines [`φ`](@ref GeometricSolvers.φ), the objective along the line, and
+[`φ′`](@ref GeometricSolvers.φ′), its slope. Where one evaluation gives both, it also defines
+[`φφ′`](@ref GeometricSolvers.φφ′), and [`StrongWolfe`](@ref) then evaluates each trial once. The
+example is ``f(x) = \sum_i \cosh(x_i) - 10``, whose minimum ``f(0) = -8`` in two dimensions is not
+zero:
+
+```jldoctest globalization
+julia> import GeometricSolvers: linesearch, φ, φ′, φφ′
+
+julia> f(x) = sum(cosh, x) - 10; ∇f(x) = sinh.(x);
+
+julia> struct Ray{V}
+           x::V
+           d::V
+       end
+
+julia> φ(r::Ray, α) = f(r.x + α * r.d);
+
+julia> φ′(r::Ray, α) = sum(∇f(r.x + α * r.d) .* r.d);
+
+julia> φφ′(r::Ray, α) = (φ(r, α), φ′(r, α));
+
+julia> function descend(search, x)
+           for _ in 1:100
+               g = ∇f(x)
+               sqrt(sum(abs2, g)) ≤ 1e-10 && return x, SUCCESS
+               result = linesearch(search, Ray(x, -g), -sum(abs2, g), f(x), 1.0)
+               result.code === SUCCESS || return x, result.code
+               x += result.α * -g
+           end
+           return x, sqrt(sum(abs2, ∇f(x))) ≤ 1e-10 ? SUCCESS : MAXITERS
+       end;
+
+julia> x, code = descend(StrongWolfe(; approximate = true), [1.0, 0.5]);
+
+julia> code === SUCCESS && maximum(abs, x) < 1e-9
+true
+```
+
+The third argument is the slope ``\varphi'(0)``, which the caller has from its gradient, and the
+fourth the merit ``\varphi(0)``. Near the minimiser the objective changes by about the square of
+the gradient, so a test on its values cannot see a decrease once ``\|\nabla f\|`` is below about
+``\sqrt{\varepsilon |f|}``, here 4e-8. The same descent without `approximate` ends there with
+another return code:
+
+```jldoctest globalization
+julia> descend(StrongWolfe(), [1.0, 0.5])[2] === SUCCESS
+false
 ```
 
 ## `DogLeg`
@@ -154,3 +220,6 @@ The repository's GitHub issues list the problems where a globalization is known 
 - R. P. Pawlowski, J. P. Simonis, H. F. Walker and J. N. Shadid, *Inexact Newton Dogleg
   Methods*, SIAM Journal on Numerical Analysis 46(4), 2112–2132 (2008).
   [doi:10.1137/050632166](https://doi.org/10.1137/050632166)
+- W. W. Hager and H. Zhang, *A New Conjugate Gradient Method with Guaranteed Descent and an
+  Efficient Line Search*, SIAM Journal on Optimization 16(1), 170–192 (2005).
+  [doi:10.1137/030601880](https://doi.org/10.1137/030601880)

@@ -1,5 +1,6 @@
 # Scalar line functions for the line-search tests. A line search sees a line function only
-# through `φ(lf, α)` and `φ′(lf, α)`; the nonlinear solvers build theirs on a problem.
+# through `φ(lf, α)`, `φ′(lf, α)` and `φφ′(lf, α)`; the nonlinear solvers build theirs on a
+# problem.
 
 using GeometricSolvers
 using GeometricSolvers: φ, φ′, norm2, rdot
@@ -22,6 +23,26 @@ Watched(lf, ::Type{R}) where {R} = Watched(lf, R[], R[])
 GeometricSolvers.φ(w::Watched, α) = (push!(w.atφ, α); φ(w.lf, α))
 GeometricSolvers.φ′(w::Watched, α) = (push!(w.atφ′, α); φ′(w.lf, α))
 evaluated(w::Watched) = length(w.atφ) + length(w.atφ′)
+
+# The line function of a `Watched` with a combined evaluation, which records the steps of `φφ′`
+# apart from those of `φ` and `φ′`.
+struct Combined{L, R}
+    watched::Watched{L, R}
+    atφφ′::Vector{R}
+end
+Combined(lf, ::Type{R}) where {R} = Combined(Watched(lf, R), R[])
+GeometricSolvers.φ(c::Combined, α) = φ(c.watched, α)
+GeometricSolvers.φ′(c::Combined, α) = φ′(c.watched, α)
+function GeometricSolvers.φφ′(c::Combined, α)
+    push!(c.atφφ′, α)
+    lf = c.watched.lf
+    φ(lf, α), φ′(lf, α)
+end
+
+# The line function without its recorders.
+bare(lf) = lf
+bare(w::Watched) = w.lf
+bare(c::Combined) = bare(c.watched)
 
 # The six test functions of Moré and Thuente (1994), §5, with their constants `c₁ = μ` and
 # `c₂ = η` and the initial steps `10^-3, 10^-1, 10^1, 10^3`. They are isbits, so a kernel can

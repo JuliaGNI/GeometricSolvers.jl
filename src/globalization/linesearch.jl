@@ -31,9 +31,13 @@ abstract type LineSearch{R <: Real} end
 """
     φ(lf, α)
 
-The merit of the line function `lf` at the step `α`, ``φ(α) = \\|r(x + α d)\\|^2``, in the real
-type of `α`. A line search sees a line function only through this and [`φ′`](@ref), and through
-`merit_and_residual` and `anchor_residual`, whose fallbacks call `φ` and return `nothing`.
+The merit of the line function `lf` at the step `α`, in the real type of `α`. The merit is any
+smooth function of the step, such as ``φ(α) = f(x + α d)`` for an objective `f` along a direction
+`d`; for a nonlinear solver it is ``φ(α) = \\|r(x + α d)\\|^2``.
+
+A line function is a value of any type. Its type defines a method of `φ` and one of
+[`φ′`](@ref), and can define one of [`φφ′`](@ref), which gives both from one evaluation. A line
+search sees the line only through these three. `lf` is `isbits` for a search inside a kernel.
 """
 function φ end
 
@@ -53,10 +57,41 @@ shared_trial_residual(lf) = false
 """
     φ′(lf, α)
 
-The derivative ``dφ/dα`` of the merit of the line function `lf` at the step `α`: one
-Jacobian–vector product.
+The derivative ``dφ/dα`` of the merit of the line function `lf` at the step `α`, in the real type
+of `α`. For an objective `f` along a direction `d` it is ``∇f(x + α d) ⋅ d``; for the merit
+``\\|r\\|^2`` of a nonlinear solver it is one Jacobian–vector product.
 """
 function φ′ end
+
+"""
+    φφ′(lf, α)
+
+The merit of the line function `lf` at the step `α` and its slope there, as a pair: `(φ, φ′)`, or
+`(φ, nothing)` where the evaluation gives no slope. The default method returns
+`(φ(lf, α), nothing)`.
+
+A line function whose merit and slope share their work, such as an objective with a reverse-mode
+gradient, defines a method that returns both. [`StrongWolfe`](@ref) evaluates each trial through
+`φφ′` and calls [`φ′`](@ref) only where it needs a slope that `φφ′` did not return. A slope that
+`φφ′` returns counts as one evaluation beside that of the merit, whether the search reads it or
+not. [`Backtracking`](@ref) and [`Bisection`](@ref) do not call `φφ′`.
+"""
+φφ′(lf, α) = (φ(lf, α), nothing)
+
+# One trial of a search that reads slopes: the merit at the step α, the slope there or `nothing`,
+# and the residual or `nothing`. A line function with a residual returns no slope.
+function trial(lf, α)
+    φα, dα = φφ′(lf, α)
+    return φα, dα, nothing
+end
+
+# The evaluations of a trial, from the slope that it returned.
+trial_cost(::Nothing) = Int32(1)
+trial_cost(dα) = Int32(2)
+
+# The slope at the step α of a trial that returned `dα`, and what it cost.
+trial_slope(lf, α, ::Nothing) = (φ′(lf, α), Int32(1))
+trial_slope(lf, α, dα) = (dα, Int32(0))
 
 """
     ExactStep()
@@ -110,15 +145,18 @@ The result of one [`linesearch`](@ref). It is `isbits` when the residual is.
 - `α::R`: the step, ``0 < α ≤ α_{max}``.
 - `φ::R`: the merit at `α`, or `NaN` if the search did not evaluate it there.
 - `code::ReturnCode`: `SUCCESS` for an accepted step that decreases the merit by more than its
-  round-off, and for the step of [`Static`](@ref), which evaluates nothing; `STALLED` for a step
-  that changes the merit by no more than its round-off, or a stationary anchor; `NONFINITE` for
-  a non-finite anchor; `LINESEARCH_FAILED` for anything else: an ascending anchor, a spent cap,
-  an increase of the merit, an invalid `αmax`, or a [`StrongWolfe`](@ref) step without the
-  curvature condition. `φ` tells the caller whether the step of a failure still decreases the
-  merit.
-- `evaluations::Int32`: the evaluations of [`φ`](@ref) and [`φ′`](@ref) together. A
-  [`StrongWolfe`](@ref) search whose trials share one residual buffer evaluates `F` once more at
-  a result step that is not its last trial, to restore `residual`; that evaluation is not counted.
+  round-off, for a step that the approximate test of [`StrongWolfe`](@ref) accepts, whose merit
+  may be above ``φ(0)``, by at most the round-off, and for the step of [`Static`](@ref), which
+  evaluates nothing; `STALLED` for any other step that changes the merit by no more than its
+  round-off, or a stationary anchor; `NONFINITE` for a non-finite anchor; `LINESEARCH_FAILED` for
+  anything else: an ascending anchor, a spent cap, an increase of the merit, an invalid `αmax`, or
+  a [`StrongWolfe`](@ref) step without the curvature condition. `φ` tells the caller whether the
+  step of a failure still decreases the merit.
+- `evaluations::Int32`: the evaluations of [`φ`](@ref) and [`φ′`](@ref) together, where a
+  [`φφ′`](@ref) that returns a slope counts as one of each. A search by [`StrongWolfe`](@ref), or
+  by [`Backtracking`](@ref) with `expand = true`, whose trials share one residual buffer evaluates
+  `F` once more at a result step that is not its last trial, to restore `residual`; that
+  evaluation is not counted.
 - `residual::Q`: the residual at `α` that gave `φ`; the residual at ``α = 0`` where `φ` is `NaN`;
   `nothing` for a line function with no residual.
 """
@@ -138,11 +176,16 @@ end
     linesearch(ls::LineSearch{R}, lf, step, φ₀::R, α::R, αmax::R = R(Inf))
 
 Run the line search `ls` along the line function `lf` from the trial step `α`, and return a
-[`LineSearchResult{R}`](@ref LineSearchResult). `φ₀` is the merit at ``α = 0``, which the caller
-has; `step` is an [`ExactStep`](@ref), an [`InexactStep{R}`](@ref InexactStep), a
-[`MeasuredSlope`](@ref) or the slope ``φ′(0)::R`` itself; `αmax` is the caller's ceiling on the
-step. A trial step that is not positive or not finite is replaced by 1, and one below the step
-floor [`smallest_step`](@ref) is raised to it.
+[`LineSearchResult{R}`](@ref LineSearchResult). `lf` is a value of any type with methods of
+[`φ`](@ref) and [`φ′`](@ref). `φ₀` is the merit at ``α = 0``, which the caller
+has; `step` is the slope ``φ′(0)::R``, such as ``∇f(x) ⋅ d`` for an objective `f`; `αmax` is the
+caller's ceiling on the step. A trial step that is not positive or not finite is replaced by 1,
+and one below the step floor [`smallest_step`](@ref) is raised to it, except by
+[`StrongWolfe`](@ref) with `approximate = true`. No line function needs a residual.
+
+A nonlinear solver of this package that does not have the slope passes one of three internal step
+kinds as `step` instead: [`ExactStep`](@ref), [`InexactStep{R}`](@ref InexactStep) or
+[`MeasuredSlope`](@ref).
 
 A non-positive or `NaN` `αmax` is a caller error. The search then evaluates nothing and returns
 `LINESEARCH_FAILED` with the trial step, bounded by the ceiling of the method.
@@ -165,8 +208,7 @@ function linesearch(ls::LineSearch{R}, lf, step::StepKind{R}, φ₀::R, α::R,
     usable_anchor(φ₀, d₀) ||
         return LineSearchResult{R, typeof(F₀)}(α, R(NaN), anchor_code(φ₀, d₀), n, F₀)
     τ = roundoff(φ₀)
-    # a trial step below the step floor is raised to it, within the ceiling
-    α = min(max(α, smallest_step(d₀, τ)), ceiling)
+    α = min(raised_step(ls, d₀, τ, α), ceiling)
     search(ls, lf, step, φ₀, d₀, τ, α, ceiling, n)
 end
 
@@ -184,6 +226,10 @@ usable_ceiling(αmax) = αmax > zero(αmax)
 function trial_step(α::R, ceiling::R) where {R}
     min(α > zero(R) && isfinite(α) ? α : one(R), ceiling)
 end
+
+# A trial step below the step floor is raised to it. A method whose test does not read the merit
+# there adds a method that keeps the trial step.
+raised_step(ls, d₀, τ, α) = max(α, smallest_step(d₀, τ))
 
 # The anchor may be searched from when it is finite and descending.
 usable_anchor(φ₀, d₀) = isfinite(φ₀) & isfinite(d₀) & (d₀ < zero(d₀))
@@ -219,6 +265,7 @@ roundoff(φ₀) = max(4 * eps(typeof(φ₀)) * abs(φ₀), 4 * nextfloat(zero(φ
 The step floor ``τ / |φ′(0)|`` of every search: below it the decrease that the
 slope predicts, ``α |φ′(0)|``, is smaller than the round-off ``τ``, so no trial can show it. It
 is at least `floatmin(R)`, so that no search tries a step of 0 when the quotient underflows.
+[`StrongWolfe`](@ref) with `approximate = true` reads the slope there and can go below it.
 """
 smallest_step(d₀, τ) = max(τ / abs(d₀), floatmin(typeof(τ)))
 

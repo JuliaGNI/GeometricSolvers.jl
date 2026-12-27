@@ -5,16 +5,32 @@ CurrentModule = GeometricSolvers
 # Line searches
 
 A line search is scalar code: [`linesearch`](@ref) sees the line only through the merit
-[`φ`](@ref) and its derivative [`φ′`](@ref), allocates nothing and never throws, so the same
-search runs on the host and inside a kernel. Its iteration cap, where it has one, is its own
-field. Along a [`LineFunction`](@ref) its [`LineSearchResult`](@ref) also carries the residual at
-the step, so the caller does not evaluate it again.
+[`φ`](@ref) and its derivative [`φ′`](@ref), or [`φφ′`](@ref), which gives both. It allocates
+nothing and never throws, so the same search runs on the host and inside a kernel. Its iteration
+cap, where it has one, is its own field. Along a [`LineFunction`](@ref) its
+[`LineSearchResult`](@ref) also carries the residual at the step, so the caller does not evaluate
+it again.
 
 ```@docs
 Static
 Backtracking
 Bisection
 StrongWolfe
+```
+
+## A line function of your own
+
+A search runs along any smooth objective, not only along the residual norm of a solver. These
+names are public and not exported: reach them as `GeometricSolvers.name`. A type of your own
+defines [`φ`](@ref) and [`φ′`](@ref), and [`φφ′`](@ref) where one evaluation gives both, and
+[`linesearch`](@ref) runs a search along it. [Globalization](@ref globalization) has an example.
+
+```@docs
+linesearch
+LineSearchResult
+φ
+φ′
+φφ′
 ```
 
 ## Trust region and damped steps

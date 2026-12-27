@@ -1,11 +1,12 @@
 using GeometricSolvers
-using GeometricSolvers: linesearch, φ, φ′, ExactStep, InexactStep, MeasuredSlope,
+using GeometricSolvers: linesearch, φ, φ′, φφ′, ExactStep, InexactStep, MeasuredSlope,
                         LineSearchResult, ToReal, roundoff, smallest_step,
                         sufficient_decrease, classify, floor_code,
                         backtrack_step, zoom_step
 using JET: JET
 using JLArrays: JLArray
 using KernelAbstractions: KernelAbstractions, @kernel, @index, @Const
+using LinearAlgebra: I, dot, norm
 using Random: Random
 using Test
 
@@ -16,15 +17,16 @@ include("../helpers/jet.jl")
 const adapt = GeometricSolvers.Adapt.adapt
 inR(R, m) = adapt(ToReal{R}(), m)
 
-const METHODS = (Static(), Backtracking(), Bisection(), StrongWolfe())
-const SEARCHES = (Backtracking(), Bisection(), StrongWolfe())
+const EXPAND = Backtracking(; expand = true)
+const APPROXIMATE = StrongWolfe(; approximate = true)
+const SEARCHES = (Backtracking(), Bisection(), StrongWolfe(), EXPAND, APPROXIMATE)
+const METHODS = (Static(), SEARCHES...)
 const STEPS = (ExactStep(), MeasuredSlope(), InexactStep(0.1))
 
 # Run `m` in precision `R` along `lf` from the trial step `α`. The anchor merit `φ₀` is the
 # caller's, computed outside any `Watched` wrapper, as a solver would have it.
 function search(m, lf, R; step = MeasuredSlope(), α = 1, αmax = Inf)
-    inner = lf isa Watched ? lf.lf : lf
-    linesearch(inR(R, m), lf, inR(R, step), φ(inner, zero(R)), R(α), R(αmax))
+    linesearch(inR(R, m), lf, inR(R, step), φ(bare(lf), zero(R)), R(α), R(αmax))
 end
 
 # `search` on the merit f and its slope d, both multiplied by the constant c.
@@ -45,11 +47,13 @@ max_evaluations(m::Bisection) = 1 + m.maxiter + 1
 max_evaluations(m::StrongWolfe) = 1 + 2m.maxiter
 
 # The code agrees with the merit at the step: a finite decrease by more than τ for SUCCESS, a
-# change within τ for STALLED. Static evaluates nothing and carries φ = NaN, and so does a search
-# that stops at its anchor.
+# change within τ for STALLED. A SUCCESS of the approximate test allows a rise by τ. Static
+# evaluates nothing and carries φ = NaN, and so does a search that stops at its anchor.
 function agrees(m, r, φ₀)
     τ = roundoff(φ₀)
     m isa Static && r.code == SUCCESS && return isnan(r.φ)
+    m isa StrongWolfe && m.approximate && r.code == SUCCESS &&
+        return isfinite(r.φ) && r.φ - φ₀ ≤ τ
     r.code == SUCCESS && return isfinite(r.φ) && r.φ - φ₀ < -τ
     r.code == STALLED && return isnan(r.φ) || abs(r.φ - φ₀) ≤ τ
     true
@@ -71,6 +75,88 @@ end
     # a step kind converts too, so that no Float64 reaches a Float32 kernel
     @test inR(Float32, InexactStep(0.1)) === InexactStep(0.1f0)
     @test inR(Float32, -0.5) === -0.5f0
+    # the options survive a change of the precision and a rebuild by `Adapt`
+    for R in REAL_ELTYPES, option in (false, true)
+
+        @test inR(R, Backtracking(; expand = option)) ===
+              Backtracking{R, option}(1e-4, 0.5, 100)
+        @test adapt(Array, Backtracking(; expand = option)).expand === option
+        @test inR(R, StrongWolfe(; approximate = option)) ===
+              StrongWolfe{R, option}(1e-4, 0.9, 65536, 100)
+        @test adapt(Array, StrongWolfe(; approximate = option)).approximate === option
+    end
+end
+
+@testset "the options are off by default and are type parameters" begin
+    @test Backtracking() isa Backtracking{Float64, false}
+    @test EXPAND isa Backtracking{Float64, true}
+    @test StrongWolfe() isa StrongWolfe{Float64, false}
+    @test APPROXIMATE isa StrongWolfe{Float64, true}
+    @test EXPAND.expand === true
+    @test APPROXIMATE.approximate === true
+    @test propertynames(EXPAND) == (:c₁, :p, :expand, :maxiter)
+    @test propertynames(APPROXIMATE) == (:c₁, :c₂, :αmax, :approximate, :maxiter)
+    # a constant option beside run-time values of the other keywords is inferred
+    @test (@inferred (c -> Backtracking(; c₁ = c))(0.1)).c₁ === 0.1
+    @test (@inferred (c -> Backtracking(; c₁ = c, expand = true))(0.1)).expand
+    @test (@inferred ((c, n) -> StrongWolfe(; c₁ = c, maxiter = n))(1e-4, 100)) ===
+          StrongWolfe()
+    @test (@inferred ((c, n) -> StrongWolfe(; c₁ = c, approximate = true, maxiter = n))(
+        1e-4, 100)) === APPROXIMATE
+    @test Backtracking().expand === false
+    @test Backtracking(1e-4, 0.5, 100) === Backtracking()
+    @test Backtracking{Float32}(1e-4, 0.5, 100) === inR(Float32, Backtracking())
+    @test Backtracking{Float64, true}(1e-4, 0.5, 100) === EXPAND
+    @test fieldnames(Backtracking) == (:c₁, :p, :maxiter)
+    @test StrongWolfe().approximate === false
+    @test StrongWolfe(1e-4, 0.9, 65536.0, 100) === StrongWolfe()
+    @test StrongWolfe{Float32}(1e-4, 0.9, 65536, 100) === inR(Float32, StrongWolfe())
+    @test StrongWolfe{Float64, true}(1e-4, 0.9, 65536.0, 100) === APPROXIMATE
+    @test fieldnames(StrongWolfe) == (:c₁, :c₂, :αmax, :maxiter)
+    # an option is a `Bool`
+    @test_throws r"^TypeError: non-boolean" Backtracking(; expand = 1)
+    @test_throws r"^TypeError: non-boolean" StrongWolfe(; approximate = 1)
+    for E in (1, :on, nothing, Bool)
+        @test_throws r"^ArgumentError: Backtracking type parameter E must be a Bool" begin
+            Backtracking{Float64, E}(1e-4, 0.5, 100)
+        end
+        @test_throws r"^ArgumentError: StrongWolfe type parameter A must be a Bool" begin
+            StrongWolfe{Float64, E}(1e-4, 0.9, 1.0, 100)
+        end
+    end
+end
+
+@testset "the names for a caller with its own line function are public" begin
+    for name in (:linesearch, :LineSearchResult, :φ, :φ′, :φφ′)
+        @test Base.ispublic(GeometricSolvers, name)
+        @test !Base.isexported(GeometricSolvers, name)
+        @test Base.Docs.hasdoc(GeometricSolvers, name)
+    end
+end
+
+@testset "a combined evaluation keeps the path of StrongWolfe" begin
+    for R in REAL_ELTYPES, kind in 1:6, α in MT_STEPS, approximate in (false, true)
+        lf = MoreThuente(R, kind)
+        m = StrongWolfe(; c₂ = MT_C[kind][2], approximate)
+        w, c = Watched(lf, R), Combined(lf, R)
+        r, rc = search(m, w, R; α), search(m, c, R; α)
+        @test (rc.α, rc.φ, rc.code) === (r.α, r.φ, r.code)
+        @test c.atφφ′ == w.atφ                          # one φφ′ per trial, at the same steps
+        @test isempty(c.watched.atφ)
+        @test c.watched.atφ′ == [zero(R)]
+        @test rc.evaluations == 2 * length(c.atφφ′) + 1
+    end
+    for R in REAL_ELTYPES
+        # the default gives the merit and no slope
+        @test φφ′(MoreThuente(R, 1), one(R)) === (φ(MoreThuente(R, 1), one(R)), nothing)
+        # the other searches do not call φφ′
+        for m in (Backtracking(), Bisection())
+            c = Combined(MoreThuente(R, 1), R)
+            w = Watched(MoreThuente(R, 1), R)
+            @test search(m, c, R; α = 10) === search(m, w, R; α = 10)
+            @test isempty(c.atφφ′)
+        end
+    end
 end
 
 @testset "constructors check their parameters on the host" begin
@@ -123,7 +209,8 @@ end
             Line(α -> o - α, α -> -o),                              # falls forever
             Line(α -> (α - R(0.7))^2, α -> 2 * (α - R(0.7)))        # healthy
         )
-        for m in (METHODS..., Bisection(; αmax = Inf), StrongWolfe(; αmax = Inf)),
+        for m in (METHODS..., Bisection(; αmax = Inf), StrongWolfe(; αmax = Inf),
+                StrongWolfe(; αmax = Inf, approximate = true)),
             step in (STEPS..., -2.0), lf in pathological,
             αmax in (Inf, 0.5, floatmin(R), nextfloat(zero(R))),
             α in (1.0, 0.0, -3.0, Inf, NaN)
@@ -189,6 +276,100 @@ end
         # the measured slope is -2φ₀ up to the rounding of two sums of 8 terms
         @test measured.α ≈ exact.α rtol = 8eps(R)
         @test measured.evaluations == exact.evaluations + 1
+    end
+end
+
+@testset "Backtracking lengthens an accepted first trial, $R" for R in REAL_ELTYPES
+    o = one(R)
+    falls = Line(α -> 1 - α, α -> -o)
+    @testset "the extrapolation" begin
+        # each merit, its slope, the step and the number of trials. The model of (α - 11)² gives
+        # 11, bounded to 10, and from there a growth of 1.1; that of (α - 1.9)² a growth of 1.9.
+        for (f, d, α, trials) in (
+            (α -> (α - 1)^2, α -> 2 * (α - 1), 1, 1),
+            (α -> (α - R(1.9))^2, α -> 2 * (α - R(1.9)), 1, 1),
+            (α -> (α - 11)^2, α -> 2 * (α - 11), 10, 2),
+            (α -> (α - 100)^2 / 10^4, α -> 2 * (α - 100) / 10^4, 100, 3),
+            (falls.f, falls.d, 1000, 4))
+            w = Watched(Line(f, d), R)
+            r = search(EXPAND, w, R)
+            @test r.α ≈ α rtol = 160eps(R)
+            @test r.φ === f(r.α)
+            @test r.code == SUCCESS
+            @test length(w.atφ) == trials
+            @test w.atφ′ == [zero(R)]
+            @test r.evaluations == trials + 1
+        end
+        # the model's minimiser is reached where it lies between twice and ten times the step
+        w = Watched(Line(α -> (α - 3)^2, α -> 2 * (α - 3)), R)
+        @test search(EXPAND, w, R).α ≈ 3 rtol = 16eps(R)
+        @test length(w.atφ) == 2
+        # a merit that falls faster than its slope at 0 gives a model without a minimiser
+        w = Watched(Line(α -> 1 - α - α^2, α -> -1 - 2α), R)
+        @test search(EXPAND, w, R).α == 1000
+        @test w.atφ == [1, 10, 100, 1000]
+        # a growth of exactly 2 is worth a trial
+        w = Watched(Line(α -> (α - 2)^2, α -> 2 * (α - 2)), R)
+        @test search(EXPAND, w, R).α == 2
+    end
+    @testset "a rejected longer trial" begin
+        # the merit beyond α = 2; 0.5 passes the acceptance test at α = 10 and is above the merit
+        # 0 of the first trial
+        for beyond in (α -> R(Inf), α -> R(NaN), α -> R(-Inf), α -> R(5), α -> -1 + (α - 2),
+            α -> R(0.5))
+            w = Watched(Line(α -> α ≤ 2 ? 1 - α : beyond(α), α -> -o), R)
+            @test search(EXPAND, w, R) === LineSearchResult{R}(1, 0, SUCCESS, 3)
+            @test w.atφ == [1, 10]
+        end
+        # a longer trial with the merit of the best step is not taken
+        w = Watched(Line(α -> α ≤ 2 ? 1 - α : zero(R), α -> -o), R)
+        @test search(EXPAND, w, R).α == 1
+        # and neither is one that is lower and fails the acceptance test
+        w = Watched(Line(α -> α ≤ 2 ? 1 - α : -o, α -> -o), R)
+        @test search(Backtracking(; c₁ = 0.4, expand = true), w, R).α == 1
+        @test w.atφ == [1, 10]
+        # a rejected first trial is cut back and never lengthened
+        far = Line(α -> α > R(0.6) ? R(Inf) : 1 - α, α -> -o)
+        @test search(EXPAND, far, R) === search(Backtracking(), far, R)
+        # a merit of -Inf at the first trial gives no model
+        w = Watched(Line(α -> α > 0 ? R(-Inf) : o, α -> -o), R)
+        @test search(EXPAND, w, R).code == LINESEARCH_FAILED
+        @test w.atφ == [1]
+    end
+    @testset "the bounds" begin
+        w = Watched(falls, R)
+        r = search(EXPAND, w, R; αmax = 5)
+        @test (r.α, r.code) == (5, SUCCESS)
+        @test w.atφ == [1, 5]
+        for maxiter in 1:5
+            w = Watched(falls, R)
+            r = search(Backtracking(; expand = true, maxiter), w, R)
+            @test length(w.atφ) == min(maxiter, 4)
+            @test (r.α, r.code) == (10^(min(maxiter, 4) - 1), SUCCESS)
+        end
+        w = Watched(falls, R)
+        r = search(EXPAND, w, R; α = floatmax(R) / 4)
+        @test all(isfinite, w.atφ)
+        @test r.α == floatmax(R)
+    end
+    @testset "the step kinds" begin
+        # residuals that vanish at α = 20 and at α = 1. The second falls faster than the slope of
+        # an inexact step says, so the model asks for a longer trial there.
+        residual = Line(α -> (1 - α / 20)^2, α -> -(1 - α / 20) / 10)
+        newton = Line(α -> (1 - α)^2, α -> -2(1 - α))
+        for lf in (residual, newton), η in (0.1, 0.5, 0.9), α in (0.1, 1)
+            plain, w = Watched(lf, R), Watched(lf, R)
+            r = search(EXPAND, w, R; step = InexactStep(η), α)
+            @test r === search(Backtracking(), plain, R; step = InexactStep(η), α)
+            @test w.atφ == plain.atφ == [R(α)]
+        end
+        for lf in (residual, newton, NewtonLine(R[0.5, 2, 3]),
+            Cubic((o, -2o, 6o, -4o)), Line(α -> α > 0 ? zero(R) : o, α -> -2o))
+            plain, w = Watched(lf, R), Watched(lf, R)
+            r = search(EXPAND, w, R; step = ExactStep())
+            @test r === search(Backtracking(), plain, R; step = ExactStep())
+            @test w.atφ == plain.atφ
+        end
     end
 end
 
@@ -422,7 +603,7 @@ end
     # φ = 1 - 2α + kα² accepts only steps below 2/k, far below √eps, and decreases by about 1/k
     # there, many times τ. A floor τ/(c₁|φ′(0)|) clamped to √eps lies above those steps.
     for (R, ks) in ((Float32, (1e4, 1e5, 1e6)), (Float64, (1e10, 1e11, 1e12))),
-        k in ks, m in (Backtracking(), StrongWolfe()),
+        k in ks, m in (Backtracking(), StrongWolfe(), EXPAND, APPROXIMATE),
         step in (ExactStep(), MeasuredSlope())
         lf = Line(α -> 1 - 2α + R(k) * α^2, α -> -2 + 2R(k) * α)
         r = search(m, lf, R; step)
@@ -668,7 +849,9 @@ end
         @test all(k -> same(scaled(m, f, d, R, R(2)^k; α), base), -30:30)
         rs = map(c -> scaled(m, f, d, R, c; α), (decimal..., random...))
         @test all(r -> r.code == base.code && r.evaluations == base.evaluations, rs)
-        @test all(r -> isapprox(r.α, base.α; rtol = 16eps(R)), rs)
+        # an expansion multiplies the rounding error of the merit by a growth of up to 10
+        rtol = m === EXPAND ? 160eps(R) : 16eps(R)
+        @test all(r -> isapprox(r.α, base.α; rtol), rs)
     end
     for m in SEARCHES
         # the Moré–Thuente functions, and the round-off-floor path: a merit one ulp above φ₀
@@ -734,7 +917,8 @@ end
     # minimiser at 0.9 floatmax, no trial is at Inf
     fm = floatmax(R)
     top = Line(α -> abs(α / fm - R(0.9)), α -> (α / fm < R(0.9) ? -o : o) / fm)
-    for m in (Bisection(; αmax = Inf), StrongWolfe(; αmax = Inf))
+    for m in (Bisection(; αmax = Inf), StrongWolfe(; αmax = Inf),
+        StrongWolfe(; αmax = Inf, approximate = true))
         w = Watched(top, R)
         r = search(m, w, R; α = R(0.6) * fm)
         @test all(isfinite, w.atφ) && all(isfinite, w.atφ′)
@@ -758,18 +942,178 @@ end
     # the merit falls by `ulps` ulps of φ₀ = 1 at its minimiser: 2 is the floor, 8 a decrease
     # from α = 4, StrongWolfe reaches the minimiser through its zoom, and classifies it there
     for T in REAL_ELTYPES, (ulps, code) in ((2, STALLED), (8, SUCCESS)),
-        (m, α) in ((Backtracking(), 1), (StrongWolfe(), 1), (StrongWolfe(), 4))
+        (m, α) in ((Backtracking(), 1), (EXPAND, 1), (StrongWolfe(), 1), (
+            StrongWolfe(), 4),
+            (APPROXIMATE, 1), (APPROXIMATE, 4))
         a = T(ulps) * eps(T)
         r = search(m, Line(α -> one(T) - 2a * α + a * α^2, α -> -2a + 2a * α), T; α)
-        @test r.code == code
+        # the approximate test decides by the slope, which vanishes at the minimiser
+        @test r.code == (m === APPROXIMATE ? SUCCESS : code)
     end
 end
 
+@testset "the approximate test decides by the slope at a flat merit, $R" for R in REAL_ELTYPES
+    o, ε = one(R), eps(R)
+    @testset "a flat merit" begin
+        for (c, a) in ((R(0.1), 1), (R(1e-3), 37), (R(100), R(1e-3)))
+            lf = Line(α -> 1 + c * ε * (α - a)^2, α -> 2c * ε * (α - a))
+            w = Watched(lf, R)
+            r = search(APPROXIMATE, w, R)
+            @test r.code == SUCCESS
+            @test abs(φ′(lf, r.α)) ≤ R(0.9) * abs(φ′(lf, zero(R)))
+            # the trial step of the caller stays, although the step floor is 20
+            a == 1 && @test (r.α, r.evaluations, w.atφ) == (1, 3, [1])
+        end
+        # a rise within τ = 4ε is accepted, a rise by 2τ is not
+        plateau(rise) = Line(α -> α > 0 ? 1 + rise : o, α -> α > 0 ? o / 2 : -o)
+        r = search(APPROXIMATE, plateau(2ε), R)
+        @test (r.α, r.φ, r.code) == (1, 1 + 2ε, SUCCESS)
+        @test search(APPROXIMATE, plateau(4ε), R).code == SUCCESS
+        @test search(APPROXIMATE, plateau(8ε), R).code == LINESEARCH_FAILED
+        @test search(StrongWolfe(), plateau(2ε), R).code == STALLED
+    end
+    @testset "the slope condition" begin
+        # at α = 1 the slope 0.6s meets the curvature condition 0.9s and not the bound 0.4s
+        s = ε / 1000
+        lf = Line(α -> o, α -> s * (R(1.6) * α - 1))
+        w = Watched(lf, R)
+        r = search(StrongWolfe(; c₁ = 0.3, approximate = true), w, R)
+        @test w.atφ[1] == 1
+        @test r.code == SUCCESS
+        @test 0 < r.α < 1
+        @test -R(0.9) * s ≤ φ′(lf, r.α) ≤ R(0.4) * s
+        # for c₁ > 1/2 a slope above the bound is negative, and the step is again too long:
+        # 0.6 ≤ -φ′/s ≤ 0.9 holds on [0.0625, 0.25] only
+        r = search(StrongWolfe(; c₁ = 0.8, approximate = true), lf, R; α = 0.5)
+        @test r.code == SUCCESS
+        @test -R(0.9) * s ≤ φ′(lf, r.α) ≤ -R(0.6) * s
+    end
+    @testset "the bracketing" begin
+        # a flat trial one ulp above the one before it does not end the bracketing: the slope
+        # vanishes from α = 3 only
+        lf = Line(α -> α == 2 ? 1 + ε : o, α -> α < 3 ? -o : zero(R))
+        r = search(APPROXIMATE, lf, R)
+        @test (r.α, r.code) == (4, SUCCESS)
+        # one that is higher by more than τ does: the merit falls by 6ε up to 1.9, where the
+        # slope vanishes, and is φ(0) beyond it
+        lf = Line(α -> 0 < α < R(1.9) ? 1 - 6ε : o, α -> 1 < α < R(1.9) ? zero(R) : -ε)
+        r = search(APPROXIMATE, lf, R)
+        @test r.code == SUCCESS
+        @test 1 < r.α < R(1.9)
+        # unless both conditions hold at it
+        lf = Line(α -> 0 < α < R(1.9) ? 1 - 6ε : o, α -> α ≥ 2 ? zero(R) : -ε)
+        r = search(APPROXIMATE, lf, R)
+        @test (r.α, r.φ, r.code) == (2, 1, SUCCESS)
+    end
+    @testset "a slope that contradicts the merit" begin
+        for lf in (Line(α -> o, α -> α > 0 ? R(NaN) : -o), Line(α -> o, α -> α > 0 ? 5o :
+                                                                             -o),
+                Line(α -> 1 + 1000α, α -> -2o), Line(α -> o, α -> -2o)),
+            maxiter in (1, 3, 10, 100), α in (1e-3, 1, 100)
+
+            w = Watched(lf, R)
+            r = search(StrongWolfe(; approximate = true, maxiter), w, R; α)
+            @test r.code != SUCCESS
+            @test r.evaluations == evaluated(w) ≤ 1 + 2maxiter
+            @test 0 < r.α ≤ R(65536)
+            if abs(r.φ - 1) ≤ roundoff(o) && length(w.atφ) < maxiter
+                @test r.code == STALLED
+            end
+        end
+    end
+    @testset "only the approximate test keeps a trial step below the step floor" begin
+        lf = Line(α -> (α - 1)^2, α -> 2 * (α - 1))
+        for (m, first) in ((APPROXIMATE, R(1e-30)), (StrongWolfe(), 2ε))
+            w = Watched(lf, R)
+            @test search(m, w, R; α = 1e-30).code == SUCCESS
+            @test w.atφ[1] == first
+        end
+    end
+    @testset "a steep merit keeps the lower step floor" begin
+        # the minimiser lies far below ε times the trial step, where the merit still shows it
+        a = R(1e-12)^(R == Float64 ? 2 : 1)
+        lf = Line(α -> (1 - α / a)^2, α -> -2 * (1 - α / a) / a)
+        r = search(APPROXIMATE, lf, R)
+        @test r.code == SUCCESS
+        @test r.φ < 1
+    end
+end
+
+# The merit of Rosenbrock's function plus the constant c along a ray, with its gradient: an
+# objective that is no residual norm.
+struct Rosenbrock{R}
+    c::R
+end
+(f::Rosenbrock)(x) = 100 * (x[2] - x[1]^2)^2 + (1 - x[1])^2 + f.c
+function gradient(::Rosenbrock, x)
+    [-400 * x[1] * (x[2] - x[1]^2) - 2 * (1 - x[1]), 200 * (x[2] - x[1]^2)]
+end
+struct Ray{F, V}
+    f::F
+    x::V
+    d::V
+end
+GeometricSolvers.φ(r::Ray, α) = r.f(r.x .+ α .* r.d)
+function GeometricSolvers.φ′(r::Ray, α)
+    g = gradient(r.f, r.x .+ α .* r.d)
+    g[1] * r.d[1] + g[2] * r.d[2]
+end
+
+# A BFGS iteration to `‖∇f‖ ≤ tol`, which passes the slope as a number. It returns the code of the
+# last search, the gradient norm and the steps with their merits.
+function minimise(m, f, x::Vector{R}, tol; line = identity) where {R}
+    fx, g, Q = f(x), gradient(f, x), Matrix(one(R) * I, 2, 2)
+    code, path = SUCCESS, Tuple{R, R}[]
+    while norm(g) > tol && code == SUCCESS && length(path) < 500
+        d = -Q * g
+        r = linesearch(m, line(Ray(f, x, d)), dot(g, d), fx, one(R))
+        code = r.code
+        push!(path, (r.α, r.φ))
+        code == SUCCESS || break
+        s = r.α * d
+        x, fx = x + s, r.φ
+        y = gradient(f, x) - g
+        g += y
+        sy = dot(s, y)
+        if sy > R(1e-12) * norm(s) * norm(y)
+            length(path) == 1 && (Q = Matrix(sy / dot(y, y) * I, 2, 2))
+            V = I - s * y' / sy
+            Q = V * Q * V' + s * s' / sy
+        end
+    end
+    (; code, gnorm = norm(g), path)
+end
+
+@testset "BFGS on an objective that is no residual norm, $R" for (R, tol) in (
+    (Float64, 1e-8), (Float32, 1.0f-4))
+    start = [-1.2, 1.0]
+    starts = [R.(start .+ 0.3 .* (2 .* rand(Random.Xoshiro(k), 2) .- 1)) for k in 1:40]
+    solved(m, c, x; kwargs...) = begin
+        r = minimise(inR(R, m), Rosenbrock(R(c)), x, tol; kwargs...)
+        r.code == SUCCESS && r.gnorm ≤ tol
+    end
+    for c in (0, 1, -10, 1000)
+        @test solved(APPROXIMATE, c, R.(start))
+        @test all(x -> solved(APPROXIMATE, c, x), starts)
+    end
+    # the tests on values of the merit end above the target where the constant is large
+    for m in (Backtracking(), StrongWolfe())
+        @test count(x -> solved(m, 1000, x), starts) < 20
+    end
+    # the same solve through φφ′ takes the same path
+    f = Rosenbrock(R(-10))
+    m = inR(R, APPROXIMATE)
+    a = minimise(m, f, R.(start), tol)
+    b = minimise(m, f, R.(start), tol; line = ray -> Combined(ray, R))
+    @test a.path == b.path
+end
+
 # The tests of `SimpleSolvers/test/linesearch_tests.jl` for the four methods, where the design
-# keeps the behaviour. Not ported: `Quadratic` and `BierlaireQuadratic`; the expansion
-# phase of `Backtracking`, its `τ_ulps` key and its curvature warning, the `Float16` rows, the
-# `Linesearch` and `LinesearchProblem` objects, `change_precision`, `bracket_minimum`,
-# `triple_point_finder` and the message tests, none of which this package has.
+# keeps the behaviour. Not ported: `Quadratic` and `BierlaireQuadratic`; the `τ_ulps` key of
+# `Backtracking` and its curvature warning, the `Float16` rows, the `Linesearch` and
+# `LinesearchProblem` objects, `change_precision`, `bracket_minimum`, `triple_point_finder` and
+# the message tests, none of which this package has. The expansion of `Backtracking` has a testset
+# of its own above.
 @testset "ported from SimpleSolvers: $R" for R in REAL_ELTYPES
     o = one(R)
     f(x) = x^2 - 1
@@ -1048,10 +1392,19 @@ end
     end
 end
 
+# An isbits line function with a combined `φφ′`, for the allocation and JET checks.
+struct IsbitsCombined{L}
+    lf::L
+end
+GeometricSolvers.φ(c::IsbitsCombined, α) = φ(c.lf, α)
+GeometricSolvers.φ′(c::IsbitsCombined, α) = φ′(c.lf, α)
+GeometricSolvers.φφ′(c::IsbitsCombined, α) = (φ(c.lf, α), φ′(c.lf, α))
+
 @testset "the searches are isbits, inferred and allocation-free" begin
-    for R in REAL_ELTYPES, m in METHODS, step in STEPS
+    for R in REAL_ELTYPES, m in METHODS,
+        lf in (MoreThuente(R, 1), IsbitsCombined(MoreThuente(R, 1))),
+        step in (STEPS..., -0.5)
         ls, stepr = inR(R, m), inR(R, step)
-        lf = MoreThuente(R, 1)
         φ₀ = φ(lf, zero(R))
         r = @inferred linesearch(ls, lf, stepr, φ₀, one(R))
         @test isbits(r)
@@ -1061,8 +1414,10 @@ end
 
 @testset "JET: the searches are optimisable and error-free" begin
     @jet begin
-        for R in REAL_ELTYPES, m in METHODS, step in STEPS
-            types = (typeof(inR(R, m)), MoreThuente{R}, typeof(inR(R, step)), R, R, R)
+        for R in REAL_ELTYPES, m in METHODS,
+            L in (MoreThuente{R}, IsbitsCombined{MoreThuente{R}}),
+            step in (STEPS..., -0.5)
+            types = (typeof(inR(R, m)), L, typeof(inR(R, step)), R, R, R)
             JET.test_opt(linesearch, types)
             JET.test_call(linesearch, types)
         end

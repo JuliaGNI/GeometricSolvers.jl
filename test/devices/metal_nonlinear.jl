@@ -12,7 +12,8 @@ using GeometricSolvers: Additive, Anderson, Backtracking, BlockEliminated, DogLe
                         FixedWeights,
                         LUFactorization, Multiplicative, Newton, NonlinearProblem,
                         OptimalWeights, Options, PerSystem, Picard, QRFactorization, Repeat,
-                        SINGULAR, SUCCESS, SolverStatus, Static, Switch, ToReal, init_state,
+                        SINGULAR, SUCCESS, SolverStatus, Static, StrongWolfe, Switch,
+                        ToReal, init_state,
                         isconverged, solve, solve_batch!, solve!!
 
 include("../helpers/matrix.jl")
@@ -349,6 +350,35 @@ end
                     end
                 end
             end
+        end
+    elseif Metal.functional()
+        @test_skip on_virtual_gpu()  # issue #34
+    else
+        @test_skip Metal.functional()
+    end
+end
+
+# The options of the line searches in the R2 kernel: arctan(x) = 0 from starts where the full
+# Newton step overshoots, with the return codes of the same batch on the host.
+@testset "Metal: the options of the line searches" begin
+    if Metal.functional() && !on_virtual_gpu()
+        GPUArraysCore.allowscalar(false)
+        prob = NonlinearProblem((x, p) -> atan.(x))
+        starts = [SVector(1.5f0 + k / 4.0f0) for k in 1:B_METAL_NL]
+        for globalization in (Backtracking(; expand = true),
+            StrongWolfe(; approximate = true))
+            m = Newton(; globalization)
+            X, X_cpu = Metal.MtlArray(starts), copy(starts)
+            S = Metal.MtlArray(Vector{SolverStatus{Float32}}(undef, B_METAL_NL))
+            S_cpu = Vector{SolverStatus{Float32}}(undef, B_METAL_NL)
+            # near the root |x| ≈ |arctan(x)|, so the absolute tolerance bounds the error
+            tolerances = (; f_abstol = sqrt(eps(Float32)) / 2, f_reltol = 0)
+            solve_batch!(X, S, prob, m; tolerances...)
+            solve_batch!(X_cpu, S_cpu, prob, m; tolerances...)
+            @test map(s -> s.code, Array(S)) == map(s -> s.code, S_cpu)
+            @test all(s -> s.code == SUCCESS, Array(S))
+            @test all(x -> abs(x[1]) ≤ sqrt(eps(Float32)), Array(X))
+            @test Array(X) != starts
         end
     elseif Metal.functional()
         @test_skip on_virtual_gpu()  # issue #34
