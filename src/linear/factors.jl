@@ -981,7 +981,6 @@ end
 # and `T`, and only then converted to `T`, so that it overflows or underflows only where the
 # solution itself does.
 function ldiv!!(::Nothing, fac::StaticFac{N, TF}, r::StaticVector{N, T}) where {N, TF, T}
-    isempty(r) && return zero(SVector{N, T})
     s = maximum(abs, r)
     iszero(s) && return zero(SVector{N, T})
     d = backsolve(fac, SVector{N, TF}(SVector{N, T}(r) / s))

@@ -16,7 +16,6 @@ function ldiv!!(
         "r has length $(length(r)), the factor ($m, $n)"))
     length(d) == n || throw(DimensionMismatch(
         "d has length $(length(d)), the factor ($m, $n)"))
-    isempty(r) && return fill!(d, zero(T))
     s = maximum(abs, r)
     iszero(s) && return fill!(d, zero(T))
     rhs = fac.rhs::AbstractVector
