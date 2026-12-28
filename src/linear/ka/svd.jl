@@ -308,6 +308,10 @@ function ka_svd_backsolve!(
         fac::DeviceSVD{<:AbstractGPUArray}, d::AbstractVector{T},
         r::AbstractVector{T}, shift::Bool) where {T <: Number}
     m_rows, n = size(fac.U, 1), size(fac.U, 2)
+    length(r) == m_rows || throw(DimensionMismatch(
+        "r has length $(length(r)), the SVD factor ($m_rows, $n)"))
+    length(d) == n || throw(DimensionMismatch(
+        "d has length $(length(d)), the SVD factor ($m_rows, $n)"))
     n == 0 && return 0
     # a failed factor, whose `σ̂` can hold a finite leading value beside a `NaN`, and a zero
     # matrix give the zero step; `rank` is a host field, so this reads no device array
@@ -323,7 +327,14 @@ end
 
 function backsolve!(
         fac::DeviceSVD{<:AbstractMatrix{T}}, d::AbstractVector{T}) where {T <: Number}
-    ka_svd_backsolve!(fac, d, d, false)
+    m_rows, n = size(fac.U, 1), size(fac.U, 2)
+    length(d) == m_rows || throw(DimensionMismatch(
+        "d has length $(length(d)), the SVD factor ($m_rows, $n)"))
+    if m_rows == n
+        ka_svd_backsolve!(fac, d, d, false)
+    else
+        ka_svd_backsolve!(fac, view(d, 1:n), d, false)
+    end
     return d
 end
 

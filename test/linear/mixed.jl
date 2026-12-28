@@ -176,17 +176,46 @@ end
         end
     end
 
-    m_qr = QRFactorization(Float32)
-    fac_rect = factorize!!(
-        GeometricSolvers.init_linear(m_qr, nothing, A(zeros(T, 2)), 3), m_qr,
-        A(T[4 0; 0 9; 1 1]))
-    @test returncode(fac_rect) === SUCCESS
-    for k in (0, 1, 2, 4)
-        msg_r = Regex("^DimensionMismatch: r has length $k, the factor \\(3, 2\\)")
-        @test_throws msg_r ldiv!!(A(ones(T, 2)), fac_rect, A(ones(T, k)))
+    for M in (QRFactorization, SVDFactorization)
+        m_rect = M(Float32)
+        A_rect = T[4 0; 0 9; 1 1]
+        fac_rect = factorize!!(
+            GeometricSolvers.init_linear(m_rect, nothing, A(zeros(T, 2)), 3), m_rect,
+            A(A_rect))
+        @test returncode(fac_rect) === SUCCESS
+        r_rect = T[1, 2, 3]
+        d_rect = ldiv!!(A(zeros(T, 2)), fac_rect, A(r_rect))
+        @test isapprox(Array(d_rect), A_rect \ r_rect; rtol = 64 * eps(Float32))
+        for k in (0, 1, 2, 4)
+            msg_r = Regex("^DimensionMismatch: r has length $k, the factor \\(3, 2\\)")
+            @test_throws msg_r ldiv!!(A(ones(T, 2)), fac_rect, A(ones(T, k)))
+        end
+        for k in (0, 1, 3, 4)
+            msg_d = Regex("^DimensionMismatch: d has length $k, the factor \\(3, 2\\)")
+            @test_throws msg_d ldiv!!(A(ones(T, k)), fac_rect, A(ones(T, 3)))
+        end
     end
-    for k in (0, 1, 3, 4)
-        msg_d = Regex("^DimensionMismatch: d has length $k, the factor \\(3, 2\\)")
-        @test_throws msg_d ldiv!!(A(ones(T, k)), fac_rect, A(ones(T, 3)))
+end
+
+@testset "mixed-precision ldiv!! handles a 0 × 0 factor ($T, $A)" for T in MIXED_ELTYPES,
+    A in ARRAY_BACKENDS
+
+    allowscalar(false)
+    for M in (LUFactorization, QRFactorization, CholeskyFactorization, LDLTFactorization,
+        SVDFactorization)
+        m = M(Float32)
+        fac = factorize!!(dense_factor(m, nothing, A(zeros(T, 0)), nothing), m,
+            A(zeros(T, 0, 0)))
+        @test returncode(fac) === SUCCESS
+        d = A(zeros(T, 0))
+        r = A(zeros(T, 0))
+        x_sol = @inferred ldiv!!(d, fac, r)
+        @test x_sol === d
+        @test eltype(x_sol) === T
+        @test isempty(x_sol)
+        @test_throws r"^DimensionMismatch: r has length 1, the factor \(0, 0\)" ldiv!!(
+            d, fac, A(ones(T, 1)))
+        @test_throws r"^DimensionMismatch: d has length 1, the factor \(0, 0\)" ldiv!!(
+            A(ones(T, 1)), fac, r)
     end
 end

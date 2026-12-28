@@ -163,9 +163,12 @@ end
     fs = factorize!!(nothing, m, SMatrix{0, 0, Float64}())
     @test returncode(fs) === SUCCESS
     @test fs.scale_exponent == 0
+    @test @inferred(ldiv!!(nothing, fs, SVector{0, Float64}())) === SVector{0, Float64}()
     fd = factorize!!(dense_factor(m, nothing, Float64[], nothing), m, zeros(0, 0))
     @test returncode(fd) === SUCCESS
     @test fd.scale_exponent == 0
+    d = Float64[]
+    @test @inferred(ldiv!!(d, fd, Float64[])) === d
 end
 
 @testset "the static Cholesky exponent of a matrix of subnormal entries, $T" for T in filter(

@@ -141,7 +141,14 @@ function GeometricSolvers.backsolve!(
         fac::DeviceSVD{<:CuMatrix{T}},
         d::CuVector{T}
 ) where {T <: BlasFloat}
-    GeometricSolvers.ka_svd_backsolve!(fac, d, d, false)
+    m_rows, n = size(fac.U, 1), size(fac.U, 2)
+    length(d) == m_rows || throw(DimensionMismatch(
+        "d has length $(length(d)), the SVD factor ($m_rows, $n)"))
+    if m_rows == n
+        GeometricSolvers.ka_svd_backsolve!(fac, d, d, false)
+    else
+        GeometricSolvers.ka_svd_backsolve!(fac, view(d, 1:n), d, false)
+    end
     return d
 end
 
