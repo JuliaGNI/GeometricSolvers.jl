@@ -642,7 +642,7 @@ end
 # When the quadratic expansion is non-positive, it falls back to the scaled norm difference of
 # `F + Jδ`.
 @inline function lm_pred_rel(Fx, Jδ, fnorm::R, Ft_buf) where {R <: AbstractFloat}
-    isfinite(fnorm) || return R(NaN)
+    (isfinite(fnorm) && fnorm > zero(R)) || return R(NaN)
     pred_rel = R(NaN)
     fnorm2 = fnorm * fnorm
     if isfinite(fnorm2) && fnorm2 >= floatmin(R) && fnorm2 <= floatmax(R) / 16

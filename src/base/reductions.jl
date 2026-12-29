@@ -1,5 +1,6 @@
 # The one reduction seam: every norm, dot product and merit value of the package goes through
-# the reductions of this file, `norm2`, `rnorm`, `rmaxnorm` and `rdot`, and each returns `real(T)`.
+# the reductions of this file, `norm2`, `rnorm`, `rmaxnorm`, `rdot` and `scaled_rdot`, and each
+# returns `real(T)`.
 # A widened or compensated accumulator, if one is ever needed, is a change here and nowhere else.
 # They use no scalar indexing, so they run on an `Array`, on a GPU array and on an `SVector`
 # inside a kernel.

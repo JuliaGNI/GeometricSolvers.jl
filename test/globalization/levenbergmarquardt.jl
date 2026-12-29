@@ -1541,9 +1541,11 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
                 @test lm_norm_diff_rel(fnorm, zero(R)) === one(R)
                 @test lm_norm_diff_rel(fnorm, fnorm) === zero(R)
             end
-            # Non-finite `fnorm` returns `NaN` without throwing on `exponent(Inf)`.
+            # Non-finite or non-positive `fnorm` returns `NaN` without throwing on `exponent`.
             @test isnan(lm_pred_rel(SVector{2, R}(R(Inf), zero(R)),
                 SVector{2, R}(-one(R), zero(R)), R(Inf), nothing))
+            @test isnan(lm_pred_rel(SVector{2, R}(zero(R), zero(R)),
+                SVector{2, R}(-one(R), zero(R)), zero(R), nothing))
             # Huge `‖Jδ‖ / ‖F‖` is rejected (never positive).
             Fx_lo = SVector{2, R}(s_tiny, zero(R))
             Jδ_hi = SVector{2, R}(-s_huge, zero(R))
