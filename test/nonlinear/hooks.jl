@@ -237,6 +237,112 @@ function vp_callback_r!(r, x, p)
     return r
 end
 
+# Device-compatible `VariableProjection` residual reading `(t, d)` from `p` without scalar indexing.
+function vp_callback_dev!(r, x, p)
+    t, d = p
+    y = view(x, 1:1)
+    z = view(x, 2:2)
+    r .= y .* exp.(.-z .* t) .- d
+    return r
+end
+
+# Nonlinear-in-`y` separable least-squares residual for testing `VariableProjection` with
+# `linear_inner = false` across a diagnostic refresh.
+function vp_nonlinear_r!(r, x, p)
+    T = eltype(x)
+    y, z = x[1], x[2]
+    r[1] = y^2 - (T(2) + (T(1) / 10) * z)
+    r[2] = y - T(3) / 2
+    r[3] = z - one(T)
+    return r
+end
+
+# Device-compatible coupled 2-variable system for `BlockEliminated` on `JLArray`.
+function block_cb_dev!(y, x, p)
+    x1 = view(x, 1:1)
+    x2 = view(x, 2:2)
+    view(y, 1:1) .= x1 .- x2 .^ 2
+    view(y, 2:2) .= x2 .^ 2 .- p
+    return y
+end
+
+# Test-only method returning `STALLED` with a zero residual on step 1, to exercise the
+# `_accepted_step(info)` guard on the `residual_converged` exit.
+struct StalledConverge end
+struct StalledConvergeState end
+GS.init_state(::StalledConverge, prob, x, p) = StalledConvergeState()
+GS.residual_buffer(::StalledConvergeState) = nothing
+function GS.step!!(s::StalledConvergeState, ::StalledConverge, prob, x, Fx, p)
+    R = real(eltype(x))
+    return zero(x), zero(Fx), s,
+    StepInfo{R}(STALLED, zero(R), R(1e-3), Int32(0), false, false)
+end
+
+# Test-only method returning `LINESEARCH_FAILED` with zero `stepnorm` while stationarity holds,
+# to exercise the `_accepted_step(info)` guard on the `stationary_converged` exit and the
+# `!iszero(info.stepnorm)` condition.
+struct LSFailZeroStat{M}
+    m::M
+end
+struct LSFailZeroStatState{S}
+    inner::S
+end
+function GS.init_state(w::LSFailZeroStat, prob, x, p)
+    return LSFailZeroStatState(GS.init_state(w.m, prob, x, p))
+end
+GS.residual_buffer(s::LSFailZeroStatState) = GS.residual_buffer(s.inner)
+function GS.start!!(s::LSFailZeroStatState, w::LSFailZeroStat, prob, x, Fx, p, fnorm₀)
+    return LSFailZeroStatState(GS.start!!(s.inner, w.m, prob, x, Fx, p, fnorm₀))
+end
+GS.state_jnorm(::LSFailZeroStatState) = 1.0
+GS.state_gradratio(::LSFailZeroStatState) = 0.0
+function GS.step!!(s::LSFailZeroStatState, ::LSFailZeroStat, prob, x, Fx, p)
+    R = real(eltype(x))
+    return x, Fx, s,
+    StepInfo{R}(LINESEARCH_FAILED, rnorm(Fx), zero(R), Int32(1), false, false)
+end
+
+# Test-only method taking a zero-step `SUCCESS` whose stationarity holds only after
+# `refresh_diagnostics!!`, to exercise the post-refresh `stationary_converged` exit.
+struct ZeroStepStat{M}
+    m::M
+end
+struct ZeroStepStatState{S}
+    inner::S
+    refreshes::Base.RefValue{Int}
+end
+function GS.init_state(w::ZeroStepStat, prob, x, p)
+    return ZeroStepStatState(GS.init_state(w.m, prob, x, p), Ref(0))
+end
+GS.residual_buffer(s::ZeroStepStatState) = GS.residual_buffer(s.inner)
+GS.state_jnorm(::ZeroStepStatState) = 1.0
+GS.state_gradratio(s::ZeroStepStatState) = s.refreshes[] == 0 ? 1.0 : 0.0
+function GS.refresh_diagnostics!!(s::ZeroStepStatState, ::ZeroStepStat, prob, x, Fx, p)
+    s.refreshes[] += 1
+    return s
+end
+function GS.step!!(s::ZeroStepStatState, ::ZeroStepStat, prob, x, Fx, p)
+    R = real(eltype(x))
+    return x, Fx, s, StepInfo{R}(SUCCESS, rnorm(Fx), zero(R), Int32(0), false, false)
+end
+
+# Test-only method whose step norms `(1.0, 0.5, 0.6)` have rate `0.5 < 1` on step 2 and
+# `1.2 ≥ 1` on step 3, triggering `roundoff_stop` cleanly on step 3.
+struct RoundoffTurn end
+mutable struct RoundoffTurnState
+    step::Int
+end
+GS.init_state(::RoundoffTurn, prob, x, p) = RoundoffTurnState(0)
+GS.residual_buffer(::RoundoffTurnState) = nothing
+function GS.step!!(s::RoundoffTurnState, ::RoundoffTurn, prob, x, Fx, p)
+    R = real(eltype(x))
+    s.step += 1
+    h = s.step == 1 ? one(R) : (s.step == 2 ? R(0.5) : R(0.6))
+    x₊ = x .+ h
+    F₊ = prob.F(x₊, p)
+    return x₊, F₊, s, StepInfo{R}(SUCCESS, rnorm(F₊), h, Int32(0), false, false)
+end
+
 # Coupled 2-variable system `F₁ = x₁ - x₂²`, `F₂ = x₂² - p` for `BlockEliminated`.
 block_cb_F(x, p) = SVector(x[1] - x[2]^2, x[2]^2 - p)
 function block_cb_F!(y, x, p)
@@ -560,29 +666,66 @@ end
     @test x_osc == seen_osc[1]
     @test st_osc.fnorm == fnorms_osc[1]
 
-    # (d) `VariableProjection` with `GaussNewton(; globalization = LevenbergMarquardt())` (R1 & R3)
-    vp_s = VariableProjection(LeastSquaresProblem(vp_callback_r, 5), (1,))
-    x₀_vp_s = SVector{2, T}(T(1), T(5))
-    seen_vp_s = SVector{2, T}[]
-    x_vp_s, st_vp_s = solve(vp_s, x₀_vp_s, m_lm; max_iterations = 20,
-        callback = (x, Fx, st) -> (push!(seen_vp_s, x); st.iterations == Int32(2)))
-    @test st_vp_s.code === STALLED
-    @test st_vp_s.iterations == Int32(2)
-    @test length(seen_vp_s) == 2
-    @test x_vp_s == seen_vp_s[2]
-    @test x_vp_s[1] != x₀_vp_s[1] && x_vp_s[2] != x₀_vp_s[2]
+    # Same `best = true` early-stop restoration on `Array` (R3)
+    prob_osc_a = LeastSquaresProblem(
+        (r, x, _) -> (r[1] = x[1]^2 + one(T); r[2] = T(1) / 10; r), 2)
+    seen_osc_a = Vector{T}[]
+    fnorms_osc_a = T[]
+    x_osc_a, st_osc_a = solve(prob_osc_a, T[-0.75],
+        GaussNewton(; globalization = Static(), best = true);
+        max_iterations = 20,
+        callback = (x, Fx, st) -> (
+            push!(seen_osc_a, copy(x)); push!(fnorms_osc_a, st.fnorm);
+            st.iterations == Int32(2)))
+    @test st_osc_a.code === STALLED
+    @test st_osc_a.iterations == Int32(2)
+    @test fnorms_osc_a[2] > fnorms_osc_a[1]
+    @test x_osc_a == seen_osc_a[1]
+    @test st_osc_a.fnorm == fnorms_osc_a[1]
 
-    x_vp_s_ref, _ = solve(vp_s, x₀_vp_s, m_lm; max_iterations = 2)
-    @test x_vp_s == x_vp_s_ref
+    # (d) `VariableProjection` with `GaussNewton(; globalization = LevenbergMarquardt())` (R1 & R3),
+    # across `:kaufman`/`:golub_pereyra`, `linear_inner = true`/`false`, and `JLArray`
+    for jm in (:kaufman, :golub_pereyra), li in (true, false)
+
+        vp_s = VariableProjection(LeastSquaresProblem(vp_callback_r, 5), (1,);
+            jacobian_mode = jm, linear_inner = li)
+        x₀_vp_s = SVector{2, T}(T(1), T(5))
+        seen_vp_s = SVector{2, T}[]
+        lens_vp_s = Int[]
+        fnorms_vp_s = Bool[]
+        x_vp_s, st_vp_s = solve(vp_s, x₀_vp_s, m_lm; max_iterations = 20,
+            callback = (x, Fx, st) -> (
+                push!(seen_vp_s, x);
+                push!(lens_vp_s, length(Fx));
+                push!(fnorms_vp_s, isapprox(st.fnorm, rnorm(Fx); rtol = 8 * eps(T)));
+                st.iterations == Int32(2)))
+        @test st_vp_s.code === STALLED
+        @test st_vp_s.iterations == Int32(2)
+        @test length(seen_vp_s) == 2
+        @test lens_vp_s == [5, 5]
+        @test all(fnorms_vp_s)
+        @test x_vp_s == seen_vp_s[2]
+        @test x_vp_s[1] != x₀_vp_s[1] && x_vp_s[2] != x₀_vp_s[2]
+        x_vp_s_ref, _ = solve(vp_s, x₀_vp_s, m_lm; max_iterations = 2)
+        @test x_vp_s == x_vp_s_ref
+    end
 
     vp_a = VariableProjection(LeastSquaresProblem(vp_callback_r!, 5), (1,))
     x₀_vp_a = T[1, 5]
     seen_vp_a = Vector{T}[]
+    lens_vp_a = Int[]
+    fnorms_vp_a = Bool[]
     x_vp_a, st_vp_a = solve(vp_a, x₀_vp_a, m_lm; max_iterations = 20,
-        callback = (x, Fx, st) -> (push!(seen_vp_a, copy(x)); st.iterations == Int32(2)))
+        callback = (x, Fx, st) -> (
+            push!(seen_vp_a, copy(x));
+            push!(lens_vp_a, length(Fx));
+            push!(fnorms_vp_a, isapprox(st.fnorm, rnorm(Fx); rtol = 8 * eps(T)));
+            st.iterations == Int32(2)))
     @test st_vp_a.code === STALLED
     @test st_vp_a.iterations == Int32(2)
     @test length(seen_vp_a) == 2
+    @test lens_vp_a == [5, 5]
+    @test all(fnorms_vp_a)
     @test x_vp_a == seen_vp_a[2]
     x_vp_a_ref, _ = solve(vp_a, x₀_vp_a, m_lm; max_iterations = 2)
     @test x_vp_a == x_vp_a_ref
@@ -593,6 +736,93 @@ end
         callback = (x, Fx, st) -> (calls_vp[] += 1; st.iterations == Int32(2)))
     @test st_vp_b.code === STALLED && st_vp_b.iterations == Int32(2) && calls_vp[] == 2
     @test x_vp_b == x_vp_a
+
+    # `VariableProjection` on `JLArray` under `allowscalar(false)`
+    allowscalar(false)
+    t_vp_d = JLArray(T.(collect(VP_TS)))
+    d_vp_d = JLArray(T.(collect(VP_YS)))
+    vp_d = VariableProjection(LeastSquaresProblem(vp_callback_dev!, 5), (1,))
+    lm_dev = GaussNewton(; linsolve = SVDFactorization(),
+        globalization = LevenbergMarquardt(; scaling = :none))
+    x₀_vp_d = JLArray(T[1, 5])
+    calls_vp_d = Ref(0)
+    fnorms_vp_d = Bool[]
+    x_vp_d, st_vp_d = solve(vp_d, x₀_vp_d, lm_dev, (t_vp_d, d_vp_d); max_iterations = 20,
+        callback = (x, Fx, st) -> (
+            calls_vp_d[] += 1;
+            push!(fnorms_vp_d, isapprox(st.fnorm, rnorm(Fx); rtol = 8 * eps(T)));
+            st.iterations == Int32(2)))
+    x_vp_d_ref, _ = solve(vp_d, x₀_vp_d, lm_dev, (t_vp_d, d_vp_d); max_iterations = 2)
+    @test st_vp_d.code === STALLED && st_vp_d.iterations == Int32(2) && calls_vp_d[] == 2
+    @test Array(x_vp_d) == Array(x_vp_d_ref) && all(fnorms_vp_d)
+
+    # Array-backed `VariableProjection` with `linear_inner = false`: diagnostic refresh re-runs
+    # the inner solve into `ws.Fz_buf`, so `callback` must receive a pre-refresh `Fx` consistent
+    # with `x` and `status.fnorm` on both `step_converged` and `stationary_converged` exits.
+    vp_nl_a = VariableProjection(LeastSquaresProblem(vp_nonlinear_r!, 3), (1,);
+        linear_inner = false, inner_options = Options(T; max_iterations = 1))
+    opt_vp_step = Options(
+        T; f_abstol = 0, f_reltol = 0, x_abstol = T(100), kappa = T(1e-6),
+        max_iterations = 5)
+    vp_step_ok = Bool[]
+    _, st_vp_step = solve(vp_nl_a, T[10, 5], GaussNewton(); options = opt_vp_step,
+        callback = (x, Fx, st) -> begin
+            r_x = zeros(T, 3)
+            vp_nonlinear_r!(r_x, x, nothing)
+            push!(vp_step_ok,
+                isapprox(st.fnorm, rnorm(Fx); rtol = 8 * eps(T)) &&
+                    isapprox(Fx, r_x; rtol = 8 * eps(T)))
+            return false
+        end)
+    @test st_vp_step.code === STALLED && st_vp_step.iterations == Int32(1)
+    @test vp_step_ok == [true]
+
+    opt_vp_stat = Options(
+        T; f_abstol = 0, f_reltol = 0, g_tol = T(1), max_iterations = 5)
+    vp_stat_ok = Bool[]
+    _, st_vp_stat = solve(vp_nl_a, T[10, 5], GaussNewton(); options = opt_vp_stat,
+        callback = (x, Fx, st) -> begin
+            r_x = zeros(T, 3)
+            vp_nonlinear_r!(r_x, x, nothing)
+            push!(vp_stat_ok,
+                isapprox(st.fnorm, rnorm(Fx); rtol = 8 * eps(T)) &&
+                    isapprox(Fx, r_x; rtol = 8 * eps(T)))
+            return false
+        end)
+    @test st_vp_stat.code === SUCCESS && st_vp_stat.stationary === true
+    @test !isempty(vp_stat_ok) && all(vp_stat_ok)
+
+    # (e) `JLArray` early stop under `allowscalar(false)` on `NonlinearProblem` and
+    # `LeastSquaresProblem`
+    prob_nl_d = NonlinearProblem((y, x, p) -> (y .= x .* x .- p; y))
+    calls_nl_d = Ref(0)
+    x_nl_d, st_nl_d = solve(prob_nl_d, JLArray(T[30, 50]), Newton(), JLArray(T[4, 9]);
+        max_iterations = 20,
+        callback = (x, Fx, st) -> (calls_nl_d[] += 1; st.iterations == Int32(2)))
+    @test st_nl_d.code === STALLED && st_nl_d.iterations == Int32(2) &&
+          calls_nl_d[] == 2 && x_nl_d isa JLArray
+
+    prob_ls_d = LeastSquaresProblem(lsq_callback_r!, 3)
+    calls_ls_d = Ref(0)
+    x_ls_d, st_ls_d = solve(prob_ls_d, JLArray(T[30, 50]), lm_dev, JLArray(T[4, 9, 5]);
+        max_iterations = 20,
+        callback = (x, Fx, st) -> (calls_ls_d[] += 1; st.iterations == Int32(2)))
+    @test st_ls_d.code === STALLED && st_ls_d.iterations == Int32(2) &&
+          calls_ls_d[] == 2 && x_ls_d isa JLArray
+end
+
+@testset "callback early stop on complex NonlinearProblem, $T" for T in filter(
+    t -> t <: Complex, ELTYPES)
+    prob = square_problem()
+    x₀ = SVector{2, T}(30 + 1im, 50 - 2im)
+    p = SVector{2, T}(4, 9)
+    seen = SVector{2, T}[]
+    x, st = solve(prob, x₀, Newton(), p; max_iterations = 20,
+        callback = (x, Fx, st) -> (push!(seen, x); st.iterations == Int32(2)))
+    @test st.code === STALLED
+    @test st.iterations == Int32(2)
+    @test length(seen) == 2
+    @test x == seen[2] && eltype(x) === T
 end
 
 @testset "non-accepted, zero-iteration and discarded steps never invoke callback, $T" for T in REAL_ELTYPES
@@ -690,6 +920,44 @@ end
     @test abs(x_kss[1]) <= 8 * eps(T)
     @test length(seen_kss) == 1
     @test abs(seen_kss[1][1]) <= 8 * eps(T)
+
+    # Same discarded `keeps_step_start` step on `Array` (R3)
+    prob_kss_a = LeastSquaresProblem(
+        (r, x, _) -> (r[1] = r1(x[1]); r[2] = one(T); r),
+        (J, x, _) -> (J[1, 1] = r1(x[1]) * dL(x[1]); J[2, 1] = zero(T); J),
+        2)
+    seen_kss_a = Vector{T}[]
+    x_kss_a, st_kss_a = solve(prob_kss_a, T[1], GaussNewton();
+        callback = (x, Fx, st) -> (push!(seen_kss_a, copy(x)); false))
+    @test st_kss_a.code === SUCCESS && st_kss_a.stationary === true &&
+          st_kss_a.iterations == Int32(1)
+    @test abs(x_kss_a[1]) <= 8 * eps(T) && length(seen_kss_a) == 1
+
+    # (f) Non-accepted steps reaching `residual_converged` (`STALLED`) or `stationary_converged`
+    # (zero-step `LINESEARCH_FAILED`) never invoke `callback`
+    c_sc = StalledConverge()
+    opt_sc = Options(T; f_abstol = T(0.5), x_abstol = 0, x_reltol = 0, max_iterations = 5)
+    calls_sc = Ref(0)
+    _, st_sc, _ = solve!!(
+        init_state(c_sc, prob_one, x1, nothing), prob_one, x1, c_sc, nothing, opt_sc;
+        callback = (x, Fx, st) -> (calls_sc[] += 1; false))
+    @test st_sc.code === SUCCESS
+    @test st_sc.iterations == Int32(1)
+    @test calls_sc[] == 0
+
+    prob_ls_stat = LeastSquaresProblem((x, _) -> SVector(x[1], one(T)), 2)
+    w_lsf = LSFailZeroStat(GaussNewton())
+    x0_ls_stat = SVector{1, T}(zero(T))
+    opt_lsf = Options(T; f_abstol = 0, f_reltol = 0, min_iterations = 0)
+    calls_lsf = Ref(0)
+    _, st_lsf, _ = solve!!(
+        init_state(w_lsf, prob_ls_stat, x0_ls_stat, nothing), prob_ls_stat, x0_ls_stat,
+        w_lsf, nothing, opt_lsf;
+        callback = (x, Fx, st) -> (calls_lsf[] += 1; false))
+    @test st_lsf.code === SUCCESS
+    @test st_lsf.stationary === true
+    @test st_lsf.iterations == Int32(1)
+    @test calls_lsf[] == 0
 end
 
 @testset "accepted steps ending by a solver test still invoke callback, $T" for T in REAL_ELTYPES
@@ -765,6 +1033,42 @@ end
         callback = (x, Fx, st) -> (push!(log_zero, st.code); false))
     @test st_zero.code === STALLED && st_zero.iterations == Int32(1)
     @test log_zero == [STALLED]
+
+    # (f) Post-refresh `stationary_converged` exit (reached after `refresh_diagnostics!!` on
+    # zero-step `SUCCESS`) invokes `callback` with `(SUCCESS, true)` and keeps `SUCCESS` on `true`
+    prob_ls_zstat = LeastSquaresProblem((x, _) -> SVector(x[1], one(T)), 2)
+    w_zstat = ZeroStepStat(GaussNewton())
+    x0_zstat = SVector{1, T}(zero(T))
+    opt_zstat = Options(
+        T; f_abstol = 0, f_reltol = 0, x_abstol = 0, x_reltol = 0, min_iterations = 1)
+    log_zstat = Tuple{GS.ReturnCode, Bool}[]
+    _, st_zstat, _ = solve!!(
+        init_state(w_zstat, prob_ls_zstat, x0_zstat, nothing), prob_ls_zstat, x0_zstat,
+        w_zstat, nothing, opt_zstat;
+        callback = (x, Fx, st) -> (push!(log_zstat, (st.code, st.stationary)); true))
+    @test st_zstat.code === SUCCESS && st_zstat.stationary === true
+    @test log_zstat == [(SUCCESS, true)]
+
+    # (g) `roundoff_stop` (`STALLED`) invokes `callback` on the closing step
+    m_ro = RoundoffTurn()
+    opt_ro = Options(T; f_reltol = 0, f_abstol = 0, x_abstol = 0, x_reltol = 0,
+        roundoff = true, min_iterations = 1, max_iterations = 10)
+    x_ro_ref, st_ro_ref, _ = solve!!(
+        init_state(m_ro, prob_one, x1, nothing), prob_one, x1, m_ro, nothing, opt_ro)
+    log_ro = Tuple{GS.ReturnCode, Int32}[]
+    x_ro, st_ro, _ = solve!!(
+        init_state(m_ro, prob_one, x1, nothing), prob_one, x1, m_ro, nothing, opt_ro;
+        callback = (x, Fx, st) -> (push!(log_ro, (st.code, st.iterations)); false))
+    @test st_ro_ref.code === STALLED && st_ro_ref.iterations == Int32(3)
+    @test x_ro == x_ro_ref && st_ro == st_ro_ref
+    @test length(log_ro) == 3
+    @test log_ro[end] == (STALLED, Int32(3))
+    log_ro_t = Tuple{GS.ReturnCode, Int32}[]
+    _, st_ro_t, _ = solve!!(
+        init_state(m_ro, prob_one, x1, nothing), prob_one, x1, m_ro, nothing, opt_ro;
+        callback = (x, Fx, st) -> (
+            push!(log_ro_t, (st.code, st.iterations)); st.iterations == Int32(3)))
+    @test st_ro_t == st_ro_ref && log_ro_t[end] == (STALLED, Int32(3))
 end
 
 @testset "non-Bool callback return raises ArgumentError, $T" for T in REAL_ELTYPES
@@ -796,7 +1100,18 @@ end
 
     for mode in (:solve, :options, :solve_bang, :solve_bang_bang)
         seen = SVector{1, T}[]
-        cb = (x, Fx, st) -> (push!(seen, x); st.iterations == Int32(1))
+        inner_ok = Bool[]
+        scaled_ok = Bool[]
+        defl_diff = Bool[]
+        cb = (x, Fx, st) -> begin
+            push!(seen, x)
+            fn_in = rnorm(prob_def_s.F(x, nothing))
+            M = GS._deflate_scale(def_s, x)
+            push!(inner_ok, isapprox(st.fnorm, fn_in; rtol = 8 * eps(T)))
+            push!(scaled_ok, isapprox(st.fnorm, rnorm(Fx) / M; rtol = 8 * eps(T)))
+            push!(defl_diff, !isapprox(fn_in, rnorm(Fx); rtol = 1e-3))
+            return st.iterations == Int32(1)
+        end
         if mode === :solve
             x, st = solve(def_s, x₀_def_s, Newton(); callback = cb)
         elseif mode === :options
@@ -812,6 +1127,7 @@ end
         @test st.code === STALLED
         @test st.iterations == Int32(1)
         @test length(seen) == 1
+        @test all(inner_ok) && all(scaled_ok) && all(defl_diff)
         @test x == seen[1] && x != x₀_def_s
     end
 
@@ -823,7 +1139,16 @@ end
     @test st_da.code === STALLED && st_da.iterations == Int32(1)
     @test length(seen_da) == 1 && x_da == seen_da[1]
 
-    # (b) `BlockEliminated(::NonlinearProblem, inner)` in R1 and R3 across `solve`, `solve!`, `solve!!`
+    allowscalar(false)
+    def_jl = Deflated(prob_def_a, (JLArray(T[-2]),))
+    calls_djl = Ref(0)
+    x_djl, st_djl = solve(def_jl, JLArray(T[10]), Newton();
+        callback = (x, Fx, st) -> (calls_djl[] += 1; st.iterations == Int32(1)))
+    @test st_djl.code === STALLED && st_djl.iterations == Int32(1) &&
+          calls_djl[] == 1 && x_djl isa JLArray
+
+    # (b) `BlockEliminated(::NonlinearProblem, inner)` in R1, R3 and `JLArray` across
+    # `solve`, `solve!`, `solve!!`
     elim_s = BlockEliminated(NonlinearProblem(block_cb_F), (1,))
     x₀_el_s = SVector{2, T}(T(1), T(10))
     for mode in (:solve, :options, :solve_bang, :solve_bang_bang)
@@ -857,6 +1182,13 @@ end
     @test st_ea.code === STALLED && st_ea.iterations == Int32(1)
     @test length(seen_ea) == 1 && x_ea == seen_ea[1]
 
+    elim_jl = BlockEliminated(NonlinearProblem(block_cb_dev!), (1,))
+    calls_ejl = Ref(0)
+    x_ejl, st_ejl = solve(elim_jl, JLArray(T[1, 10]), Newton(), JLArray(T[4]);
+        callback = (x, Fx, st) -> (calls_ejl[] += 1; st.iterations == Int32(1)))
+    @test st_ejl.code === STALLED && st_ejl.iterations == Int32(1) &&
+          calls_ejl[] == 1 && x_ejl isa JLArray
+
     # (c) `BlockEliminated(::StationarityProblem, inner)` via `solve!` (`_solve_elim_stationarity_solver!`)
     S_be(x, _) = T(1) / 2 * (x[1] - x[2]^2)^2 + T(1) / 4 * (x[2]^2 - T(4))^2
     elim_st = BlockEliminated(StationarityProblem(S_be), (1,))
@@ -870,52 +1202,120 @@ end
 
 @testset "unsupported paths refuse non-nothing callback and preserve state, $T" for T in REAL_ELTYPES
     cb = (x, Fx, st) -> false
-    refusal = r"^ArgumentError: keyword `callback` is not supported for "
+    refusal_dual = r"^ArgumentError: keyword `callback` is not supported for ForwardDiff\.Dual inputs$"
+    refusal_sp = r"^ArgumentError: keyword `callback` is not supported for StationarityProblem$"
+    refusal_dsp = r"^ArgumentError: keyword `callback` is not supported for Deflated\{<:StationarityProblem\}$"
+    refusal_rep = r"^ArgumentError: keyword `callback` is not supported for Reparametrized$"
+    refusal_fb = r"^ArgumentError: keyword `callback` is not supported for Fallback$"
+    refusal_cont = r"^ArgumentError: keyword `callback` is not supported for Continuation$"
 
-    # (a) `ForwardDiff.Dual` in `x₀` or `p` across supported problem types
+    # (a) `ForwardDiff.Dual` in `x₀` or `p` across `solve`, `solve!` and `solve!!`
     d_x0 = SVector(ForwardDiff.Dual(T(3), one(T)))
     d_p = SVector(ForwardDiff.Dual(T(4), one(T)))
     prob_d = NonlinearProblem((x, p) -> x .* x .- p)
-    @test_throws refusal solve(prob_d, d_x0, Newton(), SVector(T(4)); callback = cb)
-    @test_throws refusal solve(prob_d, SVector(T(3)), Newton(), d_p; callback = cb)
+    @test_throws refusal_dual solve(prob_d, d_x0, Newton(), SVector(T(4)); callback = cb)
+    @test_throws refusal_dual solve(prob_d, SVector(T(3)), Newton(), d_p; callback = cb)
     # `callback = nothing` with duals still succeeds
     _, st_d_ok = solve(prob_d, SVector(T(3)), Newton(), d_p; callback = nothing)
     @test st_d_ok.code === SUCCESS
 
-    prob_ls_d = LeastSquaresProblem((x, p) -> SVector(x[1]^2 - p[1], x[1] - T(2)), 2)
-    @test_throws refusal solve(prob_ls_d, d_x0, GaussNewton(), SVector(T(4)); callback = cb)
-    @test_throws refusal solve(prob_ls_d, SVector(T(3)), GaussNewton(), d_p; callback = cb)
+    # Direct `solve!!` refuses dual `p` before evaluating the residual (even when `F` ignores `p`
+    # so the residual stays primal) and refuses dual `x₀` before `check_options`.
+    prob_ignore_p = NonlinearProblem((x, p) -> x * x - T(4))
+    m_n = Adapt.adapt(ToReal{T}(), Newton())
+    st_ip = init_state(m_n, prob_ignore_p, T(3), T(1))
+    calls_ip = Ref(0)
+    cb_cnt = (x, Fx, st) -> (calls_ip[] += 1; false)
+    @test_throws refusal_dual solve!!(
+        st_ip, prob_ignore_p, T(3), m_n, ForwardDiff.Dual(T(1), one(T)), Options(T);
+        callback = cb_cnt)
+    @test_throws refusal_dual solve!!(
+        st_ip, prob_ignore_p, ForwardDiff.Dual(T(3), one(T)), m_n, T(1), Options(T);
+        callback = cb_cnt)
+    @test calls_ip[] == 0
+    # `callback = nothing` preserves the existing `solve!!` path when the residual is primal
+    _, st_ip_ok, _ = solve!!(
+        st_ip, prob_ignore_p, T(3), m_n, ForwardDiff.Dual(T(1), one(T)), Options(T);
+        callback = nothing)
+    @test st_ip_ok.code === SUCCESS
 
-    elim_d = BlockEliminated(NonlinearProblem(block_cb_F), (1,))
-    @test_throws refusal solve(
-        elim_d, SVector(ForwardDiff.Dual(T(1), one(T)), ForwardDiff.Dual(T(3), zero(T))),
-        Newton(), T(4); callback = cb)
-    @test_throws refusal solve(
-        elim_d, SVector{2, T}(T(1), T(3)), Newton(), ForwardDiff.Dual(T(4), one(T));
+    # `solve!` with dual `x` or `p` and `callback !== nothing` refuses with `callback` message
+    # and leaves solver unchanged
+    solver_d = init(prob_d, SVector(T(3)), Newton(), SVector(T(4)))
+    @test_throws refusal_dual solve!(solver_d, d_x0, SVector(T(4)); callback = cb)
+    @test_throws refusal_dual solve!(solver_d, SVector(T(3)), d_p; callback = cb)
+    @test solver_d.x == SVector(T(3)) && solver_d.p == SVector(T(4))
+
+    prob_ls_d = LeastSquaresProblem((x, p) -> SVector(x[1]^2 - p[1], x[1] - T(2)), 2)
+    @test_throws refusal_dual solve(prob_ls_d, d_x0, GaussNewton(), SVector(T(4));
+        callback = cb)
+    @test_throws refusal_dual solve(prob_ls_d, SVector(T(3)), GaussNewton(), d_p;
+        callback = cb)
+    # Scalar `LeastSquaresProblem` `solve!!` with dual `x₀` or `p`
+    prob_ls_sc = LeastSquaresProblem((x, p) -> SVector(x^2 - T(4), x - T(2)), 2)
+    m_gn = Adapt.adapt(ToReal{T}(), GaussNewton())
+    st_ls_sc = init_state(m_gn, prob_ls_sc, T(3), T(1))
+    @test_throws refusal_dual solve!!(
+        st_ls_sc, prob_ls_sc, T(3), m_gn, ForwardDiff.Dual(T(1), one(T)), Options(T);
+        callback = cb)
+    @test_throws refusal_dual solve!!(
+        st_ls_sc, prob_ls_sc, ForwardDiff.Dual(T(3), one(T)), m_gn, T(1), Options(T);
         callback = cb)
 
-    vp_d = VariableProjection(LeastSquaresProblem(vp_callback_r, 5), (1,))
-    @test_throws refusal solve(
+    elim_d = BlockEliminated(NonlinearProblem(block_cb_F), (1,))
+    @test_throws refusal_dual solve(
+        elim_d, SVector(ForwardDiff.Dual(T(1), one(T)), ForwardDiff.Dual(T(3), zero(T))),
+        Newton(), T(4); callback = cb)
+    @test_throws refusal_dual solve(
+        elim_d, SVector{2, T}(T(1), T(3)), Newton(), ForwardDiff.Dual(T(4), one(T));
+        callback = cb)
+    S_be_d(x, _) = T(1) / 2 * (x[1] - x[2]^2)^2 + T(1) / 4 * (x[2]^2 - T(4))^2
+    elim_st_d = BlockEliminated(StationarityProblem(S_be_d), (1,))
+    dual_b = [ForwardDiff.Dual(T(0), one(T)), ForwardDiff.Dual(T(0), zero(T))]
+    @test_throws refusal_dual solve(
+        elim_st_d, T[1, 10], Newton(); b = dual_b, callback = cb)
+    solver_es_d = init(elim_st_d, T[1, 10], Newton())
+    @test_throws refusal_dual solve!(solver_es_d; b = dual_b, callback = cb)
+    @test solver_es_d.x == T[1, 10]
+
+    vp_d = VariableProjection(
+        LeastSquaresProblem(
+            (x, p) -> SVector{5}(
+                ntuple(i -> x[1] * exp(-x[2] * T(VP_TS[i])) - p[i], Val(5))), 5),
+        (1,))
+    p_vp_primal = SVector{5, T}(ntuple(i -> T(VP_YS[i]), Val(5)))
+    p_vp_dual = SVector{5}(
+        ntuple(i -> ForwardDiff.Dual(T(VP_YS[i]), i == 1 ? one(T) : zero(T)), Val(5)))
+    @test_throws refusal_dual solve(
         vp_d, SVector(ForwardDiff.Dual(T(1), one(T)), ForwardDiff.Dual(T(2), zero(T))),
-        GaussNewton(); callback = cb)
+        GaussNewton(), p_vp_primal; callback = cb)
+    @test_throws refusal_dual solve(
+        vp_d, SVector{2, T}(T(1), T(2)), GaussNewton(), p_vp_dual; callback = cb)
 
     def_d = Deflated(prob_d, (SVector(T(-2)),))
-    @test_throws refusal solve(def_d, d_x0, Newton(), SVector(T(4)); callback = cb)
-    @test_throws refusal solve(def_d, SVector(T(3)), Newton(), d_p; callback = cb)
+    @test_throws refusal_dual solve(def_d, d_x0, Newton(), SVector(T(4)); callback = cb)
+    @test_throws refusal_dual solve(def_d, SVector(T(3)), Newton(), d_p; callback = cb)
+    st_def_d = init_state(m_n, def_d, SVector(T(3)), SVector(T(4)))
+    @test_throws refusal_dual solve!!(
+        st_def_d, def_d, d_x0, m_n, SVector(T(4)), Options(T); callback = cb)
+    @test_throws refusal_dual solve!!(
+        st_def_d, def_d, SVector(T(3)), m_n, d_p, Options(T); callback = cb)
 
     # (b) `StationarityProblem` (R1 and R3): `solve`, `solve!`, `solve!!`
     S_quad(x, p) = T(1) / 2 * sum(abs2, x .- p)
     sp = StationarityProblem(S_quad)
     p_sp_s = SVector{2, T}(2, 3)
     x₀_sp_s = SVector{2, T}(5, 6)
-    @test_throws refusal solve(sp, x₀_sp_s, Newton(), p_sp_s; callback = cb)
-    @test_throws refusal solve(
+    @test_throws refusal_sp solve(sp, x₀_sp_s, Newton(), p_sp_s; callback = cb)
+    @test_throws refusal_sp solve(
+        sp, SVector(ForwardDiff.Dual(T(5), one(T)), ForwardDiff.Dual(T(6), zero(T))),
+        Newton(), p_sp_s; callback = cb)
+    @test_throws refusal_sp solve(
         StationarityProblem((x, _) -> S_quad(x, p_sp_s)), x₀_sp_s; callback = cb)
-    m_n = Adapt.adapt(ToReal{T}(), Newton())
     st_sp_s = init_state(m_n, sp, x₀_sp_s, p_sp_s)
-    @test_throws refusal solve!!(st_sp_s, sp, x₀_sp_s, m_n, p_sp_s, Options(T);
+    @test_throws refusal_sp solve!!(st_sp_s, sp, x₀_sp_s, m_n, p_sp_s, Options(T);
         callback = cb)
-    @test_throws refusal solve!!(st_sp_s, sp, x₀_sp_s, m_n, p_sp_s; callback = cb)
+    @test_throws refusal_sp solve!!(st_sp_s, sp, x₀_sp_s, m_n, p_sp_s; callback = cb)
     @test solve(sp, x₀_sp_s, Newton(), p_sp_s; callback = nothing)[2].code === SUCCESS
 
     x₀_sp_a = T[5, 6]
@@ -926,30 +1326,34 @@ end
     state_before = solver_sp.state
     x_new = T[8, 9]
     p_new = T[1, 1]
-    @test_throws refusal solve!(solver_sp; refactorize = true, callback = cb)
-    @test_throws refusal solve!(solver_sp, x_new, p_new; refactorize = true, callback = cb)
+    @test_throws refusal_sp solve!(solver_sp; refactorize = true, callback = cb)
+    @test_throws refusal_sp solve!(solver_sp, x_new, p_new; refactorize = true,
+        callback = cb)
     @test solver_sp.x == x_before
     @test solver_sp.p == p_before
     @test solver_sp.state === state_before
     @test x_new == T[8, 9]
-    @test_throws refusal solve!!(
+    @test_throws refusal_sp solve!!(
         solver_sp.state, sp, copy(x₀_sp_a), solver_sp.method, p_sp_a, Options(T);
         callback = cb)
-    @test_throws refusal solve!!(
+    @test_throws refusal_sp solve!!(
         solver_sp.state, sp, copy(x₀_sp_a), solver_sp.method, p_sp_a; callback = cb)
 
     # (c) `Deflated(::StationarityProblem, ...)` (R1 and R3): `solve`, `solve!`, `solve!!`
     S_dw(x, p) = T(1) / 4 * (x[1]^2 - p)^2
     sp_dw = StationarityProblem(S_dw)
     dsp_s = Deflated(sp_dw, (SVector{1, T}(T(-2)),))
-    @test_throws refusal solve(dsp_s, SVector{1, T}(T(5)), Newton(), T(4); callback = cb)
-    @test_throws refusal solve(
+    @test_throws refusal_dsp solve(dsp_s, SVector{1, T}(T(5)), Newton(), T(4);
+        callback = cb)
+    @test_throws refusal_dsp solve(
+        dsp_s, SVector(ForwardDiff.Dual(T(5), one(T))), Newton(), T(4); callback = cb)
+    @test_throws refusal_dsp solve(
         Deflated(StationarityProblem((x, _) -> S_dw(x, T(4))), (SVector{1, T}(T(-2)),)),
         SVector{1, T}(T(5)); callback = cb)
     st_dsp_s = init_state(m_n, dsp_s, SVector{1, T}(T(5)), T(4))
-    @test_throws refusal solve!!(
+    @test_throws refusal_dsp solve!!(
         st_dsp_s, dsp_s, SVector{1, T}(T(5)), m_n, T(4), Options(T); callback = cb)
-    @test_throws refusal solve!!(
+    @test_throws refusal_dsp solve!!(
         st_dsp_s, dsp_s, SVector{1, T}(T(5)), m_n, T(4); callback = cb)
 
     dsp_a = Deflated(sp_dw, (T[-2],))
@@ -958,16 +1362,18 @@ end
     p_dsp_before = solver_dsp.p
     st_dsp_before = solver_dsp.state
     x_dsp_new = T[9]
-    @test_throws refusal solve!(solver_dsp; refactorize = true, callback = cb)
-    @test_throws refusal solve!(solver_dsp, x_dsp_new, T(9); refactorize = true,
+    @test_throws refusal_dsp solve!(solver_dsp; refactorize = true, callback = cb)
+    @test_throws refusal_dsp solve!(solver_dsp, x_dsp_new, T(9); refactorize = true,
         callback = cb)
+    @test_throws refusal_dsp solve!(
+        solver_dsp, [ForwardDiff.Dual(T(5), one(T))], T(4); callback = cb)
     @test solver_dsp.x == x_dsp_before
     @test solver_dsp.p == p_dsp_before
     @test solver_dsp.state === st_dsp_before
     @test x_dsp_new == T[9]
-    @test_throws refusal solve!!(
+    @test_throws refusal_dsp solve!!(
         solver_dsp.state, dsp_a, T[5], solver_dsp.method, T(4), Options(T); callback = cb)
-    @test_throws refusal solve!!(
+    @test_throws refusal_dsp solve!!(
         solver_dsp.state, dsp_a, T[5], solver_dsp.method, T(4); callback = cb)
     @test solve(dsp_a, T[5], Newton(), T(4); callback = nothing)[2].code === SUCCESS
 
@@ -975,9 +1381,9 @@ end
     rep_s = Reparametrized(square_problem(), (y, _) -> y .+ one(T))
     y₀_s = SVector{2, T}(5, 6)
     p_r_s = SVector{2, T}(4, 9)
-    @test_throws refusal solve(rep_s, y₀_s, Newton(), p_r_s; callback = cb)
+    @test_throws refusal_rep solve(rep_s, y₀_s, Newton(), p_r_s; callback = cb)
     st_rep_s = init_state(m_n, rep_s, y₀_s, p_r_s)
-    @test_throws refusal solve!!(
+    @test_throws refusal_rep solve!!(
         st_rep_s, rep_s, y₀_s, m_n, p_r_s, Options(T); callback = cb)
     @test solve(rep_s, y₀_s, Newton(), p_r_s; callback = nothing)[2].code === SUCCESS
 
@@ -991,25 +1397,30 @@ end
     st_rep_before = solver_rep.state
     y_rep_new = T[8, 9]
     p_rep_new = T[1, 1]
-    @test_throws refusal solve!(solver_rep; refactorize = true, callback = cb)
-    @test_throws refusal solve!(solver_rep, y_rep_new, p_rep_new; refactorize = true,
+    @test_throws refusal_rep solve!(solver_rep; refactorize = true, callback = cb)
+    @test_throws refusal_rep solve!(solver_rep, y_rep_new, p_rep_new; refactorize = true,
         callback = cb)
     @test solver_rep.y == y_rep_before
     @test solver_rep.x == x_rep_before
     @test solver_rep.p == p_rep_before
     @test solver_rep.state === st_rep_before
     @test y_rep_new == T[8, 9]
-    @test_throws refusal solve!!(
+    @test_throws refusal_rep solve!!(
         solver_rep.state, rep_a, T[5, 6], solver_rep.method, T[4, 9], Options(T);
         callback = cb)
 
     # (e) `Fallback` (R1 and R3): `solve`, `solve!`, `solve!!`
     fb = Fallback(Anderson(4), Newton())
     m_fb = Adapt.adapt(ToReal{T}(), fb)
-    @test_throws refusal solve(square_problem(), SVector{2, T}(5, 6), fb, p_r_s;
+    @test_throws refusal_fb solve(square_problem(), SVector{2, T}(5, 6), fb, p_r_s;
         callback = cb)
+    solver_fb_s = init(square_problem(), SVector{2, T}(5, 6), fb, p_r_s)
+    @test_throws refusal_fb solve!(solver_fb_s; callback = cb)
+    @test_throws refusal_fb solve!(solver_fb_s, SVector{2, T}(8, 9), SVector{2, T}(1, 1);
+        callback = cb)
+    @test solver_fb_s.x == SVector{2, T}(5, 6) && solver_fb_s.p == p_r_s
     st_fb_s = init_state(m_fb, square_problem(), SVector{2, T}(5, 6), p_r_s)
-    @test_throws refusal solve!!(
+    @test_throws refusal_fb solve!!(
         st_fb_s, square_problem(), SVector{2, T}(5, 6), m_fb, p_r_s, Options(T);
         callback = cb)
     @test solve(square_problem(), SVector{2, T}(5, 6), fb, p_r_s;
@@ -1022,24 +1433,29 @@ end
     st_fb_before = solver_fb.state
     x_fb_new = T[8, 9]
     p_fb_new = T[1, 1]
-    @test_throws refusal solve!(solver_fb; refactorize = true, callback = cb)
-    @test_throws refusal solve!(solver_fb, x_fb_new, p_fb_new; refactorize = true,
+    @test_throws refusal_fb solve!(solver_fb; refactorize = true, callback = cb)
+    @test_throws refusal_fb solve!(solver_fb, x_fb_new, p_fb_new; refactorize = true,
         callback = cb)
     @test solver_fb.x == x_fb_before
     @test solver_fb.p == p_fb_before
     @test solver_fb.state === st_fb_before
     @test x_fb_new == T[8, 9]
-    @test_throws refusal solve!!(
+    @test_throws refusal_fb solve!!(
         solver_fb.state, prob_nl_a, T[5, 6], solver_fb.method, T[4, 9], Options(T);
         callback = cb)
 
     # (f) `Continuation` (R1 and R3): `solve`, `solve!`, `solve!!`
     cont = Continuation(NewtonHomotopy())
     m_cont = Adapt.adapt(ToReal{T}(), cont)
-    @test_throws refusal solve(square_problem(), SVector{2, T}(5, 6), cont, p_r_s;
+    @test_throws refusal_cont solve(square_problem(), SVector{2, T}(5, 6), cont, p_r_s;
         callback = cb)
+    solver_cont_s = init(square_problem(), SVector{2, T}(5, 6), cont, p_r_s)
+    @test_throws refusal_cont solve!(solver_cont_s; callback = cb)
+    @test_throws refusal_cont solve!(
+        solver_cont_s, SVector{2, T}(8, 9), SVector{2, T}(1, 1); callback = cb)
+    @test solver_cont_s.x == SVector{2, T}(5, 6) && solver_cont_s.p == p_r_s
     st_cont_s = init_state(m_cont, square_problem(), SVector{2, T}(5, 6), p_r_s)
-    @test_throws refusal solve!!(
+    @test_throws refusal_cont solve!!(
         st_cont_s, square_problem(), SVector{2, T}(5, 6), m_cont, p_r_s, Options(T);
         callback = cb)
     @test solve(square_problem(), SVector{2, T}(5, 6), cont, p_r_s;
@@ -1051,14 +1467,14 @@ end
     st_cont_before = solver_cont.state
     x_cont_new = T[8, 9]
     p_cont_new = T[1, 1]
-    @test_throws refusal solve!(solver_cont; refactorize = true, callback = cb)
-    @test_throws refusal solve!(solver_cont, x_cont_new, p_cont_new; refactorize = true,
-        callback = cb)
+    @test_throws refusal_cont solve!(solver_cont; refactorize = true, callback = cb)
+    @test_throws refusal_cont solve!(solver_cont, x_cont_new, p_cont_new;
+        refactorize = true, callback = cb)
     @test solver_cont.x == x_cont_before
     @test solver_cont.p == p_cont_before
     @test solver_cont.state === st_cont_before
     @test x_cont_new == T[8, 9]
-    @test_throws refusal solve!!(
+    @test_throws refusal_cont solve!!(
         solver_cont.state, prob_nl_a, T[5, 6], solver_cont.method, T[4, 9], Options(T);
         callback = cb)
 end

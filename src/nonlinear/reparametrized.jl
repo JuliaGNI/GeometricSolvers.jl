@@ -882,7 +882,7 @@ end
         s::StaticReparamState, reparam::Reparametrized, y₀, m,
         p = nothing, opt::Options{R} = Options(eltype(y₀));
         callback = nothing) where {R <: Real}
-    _refuse_callback(callback, "Reparametrized")
+    _refuse_callback(callback, _callback_unsupported_problem(reparam))
     y_star, status, state₊ = _solve_static_reparam!(s, reparam, y₀, m, p, opt)
     return reparam.g(y_star, p), status, state₊
 end
@@ -891,7 +891,7 @@ function solve!!(
         s::DenseReparamState, reparam::Reparametrized, y₀::AbstractVector, method,
         p = nothing, options::Options{R} = Options(eltype(y₀));
         callback = nothing) where {R <: Real}
-    _refuse_callback(callback, "Reparametrized")
+    _refuse_callback(callback, _callback_unsupported_problem(reparam))
     m_r = Adapt.adapt(ToReal{real(eltype(y₀))}(), method)
     ws = s.ws
     iprob = _InnerReparametrized(reparam, ws)
@@ -970,7 +970,7 @@ function _solve_reparametrized_solver!(
     p isa Q || throw(ArgumentError(
         "`solve!` needs parameters of type $Q, like those given to `init`; " *
         "got type $(typeof(p))"))
-    _refuse_callback(callback, "Reparametrized")
+    _refuse_callback(callback, _callback_unsupported_problem(solver.prob))
     refactorize && (solver.state = drop_factor!!(solver.state, solver.method))
     solver.y = y
     solver.p = p
@@ -1084,7 +1084,7 @@ end
 
 function solve(reparam::Reparametrized, y₀, m = Newton(), p = nothing;
         b = nothing, options = nothing, callback = nothing, kw...)
-    _refuse_callback(callback, "Reparametrized")
+    _refuse_callback(callback, _callback_unsupported_problem(reparam))
     return _solve_reparametrized(_with_datum(reparam, b), y₀, m, p, options, kw)
 end
 

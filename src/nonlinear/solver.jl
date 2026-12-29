@@ -275,6 +275,21 @@ end
 @inline _wrap_scalar_callback(::Nothing) = nothing
 @inline _wrap_scalar_callback(cb::CB) where {CB} = _ScalarCallback(cb)
 
+# Snapshot `Fx` before `refresh_diagnostics!!` when a non-`nothing` callback may read it,
+# because an array-backed `VariableProjection` aliases `Fx` to its workspace buffer `Fz_buf`,
+# which `refresh_diagnostics!!` overwrites when re-running the inner solve.
+@inline _callback_residual_snapshot(::Nothing, Fx) = Fx
+@inline function _callback_residual_snapshot(_, Fx)
+    return Fx isa Union{StaticArray, Number} ? Fx : copy(Fx)
+end
+
+# Invoke `callback` on an accepted closing step and finish the solve through `finish!!`.
+@inline function _close_solve!!(
+        state, method, prob, x, Fx, Fx_cb, info, closing, callback::CB) where {CB}
+    _accepted_step(info) && _invoke_callback(callback, x, Fx_cb, closing)
+    return finish!!(state, method, prob, x, Fx, closing)
+end
+
 """
     solve!!(state, prob::AbstractNonlinearProblem, x₀, method, p = nothing, options = Options(eltype(x₀));
             callback = nothing)
@@ -348,15 +363,21 @@ Reaching `options.max_iterations` without convergence returns `MAXITERS`.
 With `callback !== nothing`, `solve!!` calls `callback(x, Fx, status)::Bool` once after each
 accepted step (a `SUCCESS` step, or a `LINESEARCH_FAILED` step with nonzero `stepnorm`) that is
 not discarded by returning the step's start point. It does not call `callback` at `0` iterations or
-on `SINGULAR`, `NONFINITE`, `MAXITERS`, `STALLED` or zero-step `LINESEARCH_FAILED` steps. When a
-solver stopping test ends the solve on an accepted step, `callback` receives the closing status
-before `finish!!`, and a `SUCCESS` exit stays `SUCCESS` whatever `Bool` `callback` returns.
-Otherwise, returning `true` stops the solve immediately with `STALLED` through `finish!!`, before
-checking `max_iterations`. A non-`Bool` return raises an `ArgumentError`. When
-`callback === nothing`, no callback code runs. Passing `callback !== nothing` to a
-[`StationarityProblem`](@ref), a [`Deflated`](@ref)`{<:StationarityProblem}`, a
-[`Reparametrized`](@ref), a [`Fallback`](@ref) or a [`Continuation`](@ref) raises an
-`ArgumentError`.
+on `SINGULAR`, `NONFINITE`, `MAXITERS`, `STALLED` or zero-step `LINESEARCH_FAILED` steps. On a
+scalar [`LeastSquaresProblem`](@ref), `callback` receives the unwrapped `Number` iterate; on
+[`BlockEliminated`](@ref) and [`VariableProjection`](@ref), `x` is the full `(y*(z), z)` iterate
+(`BlockEliminated` passes the outer residual `Fz` as `Fx`, while `VariableProjection` passes the
+full residual); and on [`Deflated`](@ref)`{<:NonlinearProblem}`, `Fx` is the deflated residual
+`M F` while `status.fnorm` is the inner residual norm `‖F‖ = ‖M F‖ / M`. For array iterates, `x`
+and `Fx` are live solver buffers that later steps overwrite, so a callback that retains them must
+copy them. When a solver stopping test ends the solve on an accepted step, `callback` receives the
+closing status before `finish!!`, and a `SUCCESS` exit stays `SUCCESS` whatever `Bool` `callback`
+returns. Otherwise, returning `true` stops the solve immediately with `STALLED` through `finish!!`,
+before checking `max_iterations`. A non-`Bool` return raises an `ArgumentError`. When
+`callback === nothing`, no callback code runs. Passing `callback !== nothing` with a
+`ForwardDiff.Dual` in `x₀` or `p`, or to a [`StationarityProblem`](@ref), a
+[`Deflated`](@ref)`{<:StationarityProblem}`, a [`Reparametrized`](@ref), a [`Fallback`](@ref) or
+a [`Continuation`](@ref) raises an `ArgumentError` before evaluating the residual.
 
 [`record`](@ref) measures the rate ``θ_k = \\|Δ_k\\| / \\|Δ_{k-1}\\|`` of each step into
 `status.rate`. The rate test of [`Options`](@ref) joins the step test: after a step that is
@@ -376,6 +397,9 @@ function solve!!(
         state, prob::AbstractNonlinearProblem, x₀, method, p = nothing,
         options::Options{R} = Options(eltype(x₀));
         callback::CB = nothing) where {R <: Real, CB}
+    if callback !== nothing && (has_dual_type(typeof(x₀)) || has_dual_type(typeof(p)))
+        _refuse_callback(callback, "ForwardDiff.Dual inputs")
+    end
     check_options(eltype(x₀), options)
     x = x₀
     Fx = primal_residual!!(residual_buffer(state), prob, x, p)
@@ -416,19 +440,20 @@ function solve!!(
         end
         tested = test_status(options.norm, state, prob, x, Fx, recorded, status)
         if residual_converged(options, tested, ftest₀)
-            closing = ok_status(status)
-            _accepted_step(info) && _invoke_callback(callback, x, Fx, closing)
-            return finish!!(state, method, prob, x, Fx, closing)
+            return _close_solve!!(
+                state, method, prob, x, Fx, Fx, info, ok_status(status), callback)
         end
         # the diagnostics are re-measured at `x` at most once per step
         refreshed = false
+        Fx_cb = Fx
         if stationary_converged(prob, options, state, status)
+            Fx_cb = _callback_residual_snapshot(callback, Fx)
             state = refresh_diagnostics!!(state, method, prob, x, Fx, p)
             refreshed = true
             if stationary_converged(prob, options, state, status)
-                closing = stationary_status(status)
-                _accepted_step(info) && _invoke_callback(callback, x, Fx, closing)
-                return finish!!(state, method, prob, x, Fx, closing)
+                return _close_solve!!(
+                    state, method, prob, x, Fx, Fx_cb, info,
+                    stationary_status(status), callback)
             end
             # the step left, without lowering `‖F‖`, a start point that its factorisation there
             # reads stationary: the solve returns that point, with its status, in which the
@@ -458,20 +483,23 @@ function solve!!(
             (info.code == SUCCESS && iszero(info.stepnorm) &&
              status.iterations >= options.min_iterations) ||
             roundoff_stop(options, status, status_k.rate))
-            refreshed || (state = refresh_diagnostics!!(state, method, prob, x, Fx, p))
+            if !refreshed
+                Fx_cb = _callback_residual_snapshot(callback, Fx)
+                state = refresh_diagnostics!!(state, method, prob, x, Fx, p)
+            end
             if stationary_converged(prob, options, state, status)
-                closing = stationary_status(status)
-                _accepted_step(info) && _invoke_callback(callback, x, Fx, closing)
-                return finish!!(state, method, prob, x, Fx, closing)
+                return _close_solve!!(
+                    state, method, prob, x, Fx, Fx_cb, info,
+                    stationary_status(status), callback)
             end
             if contracted
-                closing = contracted_status(status)
-                _accepted_step(info) && _invoke_callback(callback, x, Fx, closing)
-                return finish!!(state, method, prob, x, Fx, closing)
+                return _close_solve!!(
+                    state, method, prob, x, Fx, Fx_cb, info,
+                    contracted_status(status), callback)
             end
-            closing = end_status(status, STALLED)
-            _accepted_step(info) && _invoke_callback(callback, x, Fx, closing)
-            return finish!!(state, method, prob, x, Fx, closing)
+            return _close_solve!!(
+                state, method, prob, x, Fx, Fx_cb, info,
+                end_status(status, STALLED), callback)
         end
         if info.code == STALLED
             stalls += one(Int32)
@@ -481,7 +509,7 @@ function solve!!(
         else
             stalls = Int32(0)
         end
-        if _accepted_step(info) && _invoke_callback(callback, x, Fx, status)
+        if _accepted_step(info) && _invoke_callback(callback, x, Fx_cb, status)
             return finish!!(state, method, prob, x, Fx, end_status(status, STALLED))
         end
         if status.iterations >= options.max_iterations
@@ -495,6 +523,9 @@ end
 function solve!!(state, prob::LeastSquaresProblem, x₀::Number, method, p = nothing,
         options::Options{R} = Options(eltype(x₀));
         callback::CB = nothing) where {R <: Real, CB}
+    if callback !== nothing && (has_dual_type(typeof(x₀)) || has_dual_type(typeof(p)))
+        _refuse_callback(callback, "ForwardDiff.Dual inputs")
+    end
     prob, method, x₀ = lift_scalar_iterate(prob, method, x₀)
     x, status, state₊ = solve!!(
         state, prob, x₀, method, p, options; callback = _wrap_scalar_callback(callback))
@@ -624,6 +655,7 @@ function solve!(solver::NonlinearSolver{T, P, M, O, S, X, Q}, x,
         options::Options = solver.options,
         callback::CB = nothing) where {T, P, M, O, S, X, Q, CB}
     if has_dual_type(typeof(x)) || has_dual_type(typeof(p))
+        _refuse_callback(callback, "ForwardDiff.Dual inputs")
         throw(ArgumentError(
             "solve! does not accept ForwardDiff.Dual inputs; use solve(prob, x₀, method, p) for implicit differentiation"))
     end

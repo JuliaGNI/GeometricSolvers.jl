@@ -519,7 +519,7 @@ end
 @inline function solve!!(
         s::StaticStatState, prob::StatProb, x₀, m, p,
         opt::Options{R}; b = nothing, callback = nothing) where {R <: Real}
-    _refuse_callback(callback, "StationarityProblem")
+    _refuse_callback(callback, _callback_unsupported_problem(prob))
     p_sys = p isa _StationaritySysParams ? p.p : p
     b_sys = p isa _StationaritySysParams && b === nothing ? p.b : b
     b_eff = _reduced_datum(prob, x₀, _datum_source(prob, b_sys), p_sys)
@@ -539,7 +539,7 @@ end
 function solve!!(
         s::DenseStatState, prob::StatProb, x₀, method, p,
         options::Options{R}; b = nothing, callback = nothing) where {R <: Real}
-    _refuse_callback(callback, "StationarityProblem")
+    _refuse_callback(callback, _callback_unsupported_problem(prob))
     b_src = _datum_source(prob, b)
     b_raw = _eval_datum(b_src, p)
     rprob = s.rprob
@@ -726,8 +726,8 @@ init(pr::StatProb, x₀; kw...) = init(pr, x₀, default_method(pr, x₀), nothi
 
 function solve(pr::StatProb, x₀, m, p = nothing;
         b = nothing, options = nothing, callback = nothing, kw...)
+    _refuse_callback(callback, _callback_unsupported_problem(pr))
     _refuse_stationarity_duals(:solve, x₀, p)
-    _refuse_callback(callback, "StationarityProblem")
     return _solve_stationarity(pr, x₀, m, p, b, options, kw)
 end
 

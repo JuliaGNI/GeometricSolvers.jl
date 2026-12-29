@@ -144,10 +144,11 @@ state from `init_state(method_R, prob, x₀, p)` and runs the loop in R1 and R3 
 when non-`nothing`, `callback(x, Fx, status)::Bool` runs once after each accepted step (not
 discarded by returning the step's start point) and stops a non-converged solve early with `STALLED`
 through `finish!!` when it returns `true`, while `callback === nothing` compiles away with zero
-overhead. Passing a non-`nothing` `callback` with `ForwardDiff.Dual` inputs or on
-[`StationarityProblem`](@ref), [`Deflated`](@ref)`{<:StationarityProblem}`,
-[`Reparametrized`](@ref), [`Fallback`](@ref) or [`Continuation`](@ref) raises an `ArgumentError`
-without mutating solver state. On a batch
+overhead. For array iterates, `x` and `Fx` are live solver buffers overwritten by later steps, so a
+callback that retains them must copy them. Passing a non-`nothing` `callback` with
+`ForwardDiff.Dual` inputs or on [`StationarityProblem`](@ref),
+[`Deflated`](@ref)`{<:StationarityProblem}`, [`Reparametrized`](@ref), [`Fallback`](@ref) or
+[`Continuation`](@ref) raises an `ArgumentError` without mutating solver state. On a batch
 `X` of independent small systems, [`solve_batch!`](@ref) solves each in place on `get_backend(X)`
 with one work-item per system, and [`PerSystem`](@ref) wraps an indexable collection of
 per-system parameters so system `i` receives `p.data[i]`.

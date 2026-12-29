@@ -112,7 +112,7 @@ end
 function solve!!(
         state::FallbackState, prob::CombinatorProblem, x₀, method::Fallback, p = nothing,
         options::Options{R} = Options(eltype(x₀)); callback = nothing) where {R <: Real}
-    _refuse_callback(callback, "Fallback")
+    _refuse_callback(callback, _callback_unsupported_method(method))
     saved = copy!!(state.x₀, x₀)
     x, status, states, k = _fallback_solve!!(
         state.states, method.members, prob, x₀, saved, p, options,

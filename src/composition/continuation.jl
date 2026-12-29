@@ -386,7 +386,7 @@ function solve!!(
         state::ContinuationState, prob::CombinatorProblem, x₀, method::Continuation,
         p = nothing, options::Options{R} = Options(eltype(x₀));
         callback = nothing) where {R <: Real}
-    _refuse_callback(callback, "Continuation")
+    _refuse_callback(callback, _callback_unsupported_method(method))
     check_options(eltype(x₀), options)
     T = eltype(x₀)
     n = length(x₀)
