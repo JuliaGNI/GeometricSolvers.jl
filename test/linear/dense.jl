@@ -253,7 +253,7 @@ end
 end
 
 @testset "Generic DenseSVD (Float16, ComplexF16, BigFloat, Complex{BigFloat})" begin
-    generic_types = (Float16, ComplexF16, BigFloat, Complex{BigFloat})
+    generic_types = (Float16, Complex{Float16}, BigFloat, Complex{BigFloat})
 
     @testset "square and rectangular reconstruction, orthogonality and ldiv!! ($T)" for T in generic_types
         rng = Xoshiro(450 + hash(T))
@@ -463,7 +463,7 @@ end
     @testset "subnormal Float16 / ComplexF16 and extreme-scale BigFloat / Complex{BigFloat}" begin
         m_svd = SVDFactorization()
 
-        for T in (Float16, ComplexF16)
+        for T in (Float16, Complex{Float16})
             R = real(T)
             E = exponent(floatmin(R)) - 8
             B = T[i + j for i in 1:4, j in 1:4]

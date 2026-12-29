@@ -926,7 +926,7 @@ end
 end
 
 @testset "Generic host SVD LinearProblem: $T, $m × $n" for T in (
-        Float16, ComplexF16, Complex{BigFloat}),
+        Float16, Complex{Float16}, Complex{BigFloat}),
     (m, n) in ((4, 4), (5, 3), (3, 5))
 
     A = wellcond(T, m, n)

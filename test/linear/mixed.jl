@@ -222,8 +222,7 @@ end
 end
 
 @testset "Mixed-precision SVDFactorization(Float16)" begin
-    @testset "DenseSVD factorize!! and ldiv!! ($T)" for T in (
-        Float32, Float64, ComplexF32, ComplexF64)
+    @testset "DenseSVD factorize!! and ldiv!! ($T)" for T in ELTYPES
         rng = Xoshiro(1300 + hash(T))
         m = SVDFactorization(Float16)
 
@@ -290,7 +289,7 @@ end
     @testset "Newton and LevenbergMarquardt with SVDFactorization(Float16) and Float16" begin
         nl_f!(r, x, p) = (r[1] = x[1]^2 - 2; r[2] = x[2]^2 - 3; r)
         prob_nl = NonlinearProblem(nl_f!)
-        for T in (Float32, Float64), g in (Backtracking(), LevenbergMarquardt())
+        for T in REAL_ELTYPES, g in (Backtracking(), LevenbergMarquardt())
 
             x_sol, st = solve(
                 prob_nl, T[1, 1], Newton(; linsolve = SVDFactorization(Float16),

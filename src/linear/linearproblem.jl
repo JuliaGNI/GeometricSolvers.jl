@@ -466,9 +466,8 @@ end
 
 # --- the m < n solves of a dense or device matrix ---
 
-# `x = U Σ⁺ Vᴴ b · 2^-e` from the SVD `U Σ Vᴴ` of `Aᴴ / 2^e`, truncated at its rank: the device SVD
-# zeroes the columns of `U` past the rank and the host SVD does not, so the coordinates past it
-# are zeroed here. `mul!` and broadcasts alone, so that a device array is read with no scalar index.
+# Host half-precision matvec widens dot products to `svd_acc_type(F)`; every other host type and
+# every device array use `mul!` with no scalar index.
 @inline function svd_matvec!(
         y::AbstractVector{F}, A::AbstractMatrix{F}, x::AbstractVector{F}) where {F}
     if !(y isa AbstractGPUArray) && svd_acc_type(F) !== F
@@ -486,6 +485,9 @@ end
     return mul!(y, A, x)
 end
 
+# `x = U Σ⁺ Vᴴ b · 2^-e` from the SVD `U Σ Vᴴ` of `Aᴴ / 2^e`, truncated at its rank: the device SVD
+# zeroes the columns of `U` past the rank and the host SVD does not, so the coordinates past it
+# are zeroed here. Device arrays stay on `mul!` and broadcasts alone, with no scalar index.
 function wide_solve!(x::AbstractVector{T}, fac::Union{DenseSVD, DeviceSVD},
         b::AbstractVector{T}, y, e::Int) where {T}
     F = eltype(fac.U)
