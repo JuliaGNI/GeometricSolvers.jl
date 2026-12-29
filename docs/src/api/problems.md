@@ -137,7 +137,17 @@ caller can give a [`NonlinearProblem`](@ref) a `J` that is never called. `init`,
 `solve` are the
 functions of CommonSolve.jl, which the package extends on its own types, and
 `solve!(init(args...))` returns what `solve(args...)` returns on primal inputs. [`solve!!`](@ref) takes a solver
-state from `init_state(method_R, prob, x₀, p)` and runs the loop in R1 and R3 alike. On a batch
+state from `init_state(method_R, prob, x₀, p)` and runs the loop in R1 and R3 alike. On
+[`NonlinearProblem`](@ref), [`LeastSquaresProblem`](@ref), [`BlockEliminated`](@ref),
+[`VariableProjection`](@ref) and [`Deflated`](@ref)`{<:NonlinearProblem}`, [`solve`](@ref),
+[`solve!`](@ref) and [`solve!!`](@ref) accept an optional `callback = nothing` keyword argument;
+when non-`nothing`, `callback(x, Fx, status)::Bool` runs once after each accepted step (not
+discarded by returning the step's start point) and stops a non-converged solve early with `STALLED`
+through `finish!!` when it returns `true`, while `callback === nothing` compiles away with zero
+overhead. Passing a non-`nothing` `callback` with `ForwardDiff.Dual` inputs or on
+[`StationarityProblem`](@ref), [`Deflated`](@ref)`{<:StationarityProblem}`,
+[`Reparametrized`](@ref), [`Fallback`](@ref) or [`Continuation`](@ref) raises an `ArgumentError`
+without mutating solver state. On a batch
 `X` of independent small systems, [`solve_batch!`](@ref) solves each in place on `get_backend(X)`
 with one work-item per system, and [`PerSystem`](@ref) wraps an indexable collection of
 per-system parameters so system `i` receives `p.data[i]`.
