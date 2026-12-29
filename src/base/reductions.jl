@@ -83,3 +83,28 @@ function rdot(a, b)
     products = Broadcast.instantiate(Broadcast.broadcasted((x, y) -> real(conj(x) * y), a, b))
     return R(sum(products))
 end
+
+# The summand of `scaled_rdot`. A functor rather than a closure so that it stays `isbits` inside
+# a device kernel (see `ScaledSquares`).
+struct ScaledRealProduct{S}
+    ea::Int
+    eb::Int
+end
+
+@inline function (m::ScaledRealProduct{S})(x, y) where {S}
+    return S(real(conj(ldexp2(x, m.ea)) * ldexp2(y, m.eb)))
+end
+
+# The real part of the inner product of `2^ea a` and `2^eb b`, accumulated in at least `Float32`
+# so that a `Float16` sum of O(1) entries does not overflow, and returned in
+# `real(promote_type(eltype(a), eltype(b)))`.
+function scaled_rdot(a, ea::Int, b, eb::Int)
+    axes(a) == axes(b) ||
+        throw(DimensionMismatch("scaled_rdot arguments have different axes"))
+    R = real(promote_type(eltype(a), eltype(b)))
+    isempty(a) && return zero(R)
+    S = promote_type(R, Float32)
+    products = Broadcast.instantiate(
+        Broadcast.broadcasted(ScaledRealProduct{S}(ea, eb), a, b))
+    return R(sum(products))
+end

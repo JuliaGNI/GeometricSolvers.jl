@@ -1,4 +1,4 @@
-using GeometricSolvers: norm2, rnorm, rdot, rmaxnorm
+using GeometricSolvers: norm2, rnorm, rdot, rmaxnorm, scaled_rdot
 using ForwardDiff: ForwardDiff, Dual
 using JET: JET, @test_opt
 using JLArrays: JLArray
@@ -292,4 +292,73 @@ end
     r = rnorm(SVector(Dual(3.0, 1.0), Dual(4.0, 0.0)))
     @test ForwardDiff.value(r) === 5.0
     @test abs(ForwardDiff.partials(r)[1] - 0.6) <= 8eps()
+end
+
+@testset "scaled_rdot across ELTYPES, backends, scalars and extreme scales" begin
+    for T in ELTYPES, AT in (ARRAY_BACKENDS..., SVector)
+
+        R = real(T)
+        for top in range_tops(R)
+            v = range_vector(T, top)
+            w = reverse(v)
+            e = exponent(top)
+            a = AT === SVector ? SVector{4}(v) : AT(v)
+            b = AT === SVector ? SVector{4}(w) : AT(w)
+            val = scaled_rdot(a, -e, b, -e)
+            ref = real(sum(conj.(big.(v) .* exp2(big(-e))) .* (big.(w) .* exp2(big(-e)))))
+            @test val isa R
+            @test isfinite(val)
+            @test abs(val - ref) <= 8 * eps(R) * abs(ref)
+        end
+    end
+
+    for T in ELTYPES
+        R = real(T)
+        @test scaled_rdot(T[], 0, T[], 0) === zero(R)
+        a_sc = T(floatmin(R) / 8) + (T <: Complex ? T(im) * T(floatmin(R) / 4) : zero(T))
+        b_sc = T(floatmax(R) / 8) - (T <: Complex ? T(im) * T(floatmax(R) / 4) : zero(T))
+        ea = exponent(rnorm(a_sc))
+        eb = exponent(rnorm(b_sc))
+        val = @inferred scaled_rdot(a_sc, -ea, b_sc, -eb)
+        ref = real(conj(big(a_sc) * exp2(big(-ea))) * (big(b_sc) * exp2(big(-eb))))
+        @test val isa R
+        @test abs(val - ref) <= 8 * eps(R) * abs(ref)
+
+        a_sv = SVector{4, T}(range_vector(T, floatmin(R) / 4))
+        b_sv = SVector{4, T}(range_vector(T, floatmax(R) / 4))
+        e_lo = exponent(floatmin(R) / 4)
+        e_hi = exponent(floatmax(R) / 4)
+        a_v, b_v = Vector(a_sv), Vector(b_sv)
+        @test @inferred(scaled_rdot(a_sv, -e_lo, b_sv, -e_hi)) isa R
+        @test min_allocated(collect, a_sv) > 0
+        @test min_allocated(scaled_rdot, a_sc, -ea, b_sc, -eb) == 0
+        @test min_allocated(scaled_rdot, a_sv, -e_lo, b_sv, -e_hi) == 0
+        @test min_allocated(scaled_rdot, a_v, -e_lo, b_v, -e_hi) == 0
+        @jet begin
+            @test_opt scaled_rdot(a_sc, -ea, b_sc, -eb)
+            @test_opt scaled_rdot(a_sv, -e_lo, b_sv, -e_hi)
+            @test_opt scaled_rdot(a_v, -e_lo, b_v, -e_hi)
+        end
+    end
+
+    @test_throws r"^DimensionMismatch: scaled_rdot arguments have different axes$" scaled_rdot(
+        [1.0], 0, [1.0, 2.0], 0)
+    @test_throws r"^DimensionMismatch: scaled_rdot arguments have different axes$" scaled_rdot(
+        [1.0, 2.0], 0, [1.0 2.0], 0)
+end
+
+@kernel function scaled_rdot_kernel!(d, xs, ys, ea::Int, eb::Int)
+    i = @index(Global)
+    @inbounds d[i] = scaled_rdot(xs[i], ea, ys[i], eb)
+end
+
+@testset "scaled_rdot of an SVector in a KernelAbstractions kernel, $T" for T in ELTYPES
+    R = real(T)
+    e = exponent(floatmin(R) / 4)
+    xs = [SVector{4}(range_vector(T, floatmin(R) / 4)) for _ in 1:8]
+    ys = [SVector{4}(reverse(range_vector(T, floatmin(R) / 4))) for _ in 1:8]
+    out = zeros(R, 8)
+    scaled_rdot_kernel!(KA_BACKEND)(out, xs, ys, -e, -e; ndrange = 8)
+    KernelAbstractions.synchronize(KA_BACKEND)
+    @test out == [scaled_rdot(xs[i], -e, ys[i], -e) for i in 1:8]
 end
