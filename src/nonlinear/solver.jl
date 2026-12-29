@@ -231,8 +231,8 @@ end
     return Fx
 end
 
-# Whether a step was accepted by the solver loop: a `SUCCESS` step or a `LINESEARCH_FAILED` step
-# with nonzero step length. Non-accepted steps do not invoke `callback`.
+# Whether the solver loop accepts a step: a `SUCCESS` step or a `LINESEARCH_FAILED` step with
+# nonzero step length. Non-accepted steps do not invoke `callback`.
 @inline function _accepted_step(info::StepInfo)
     return info.code == SUCCESS ||
            (info.code == LINESEARCH_FAILED && !iszero(info.stepnorm))
@@ -241,7 +241,7 @@ end
 # Invoke the per-step `callback(x, Fx, status)` and check that it returns a `Bool`.
 # With `callback === nothing`, this compiles away with zero overhead.
 @inline _invoke_callback(::Nothing, x, Fx, status) = false
-@inline function _invoke_callback(callback, x, Fx, status)
+@inline function _invoke_callback(callback::CB, x, Fx, status) where {CB}
     stop = callback(x, Fx, status)
     stop isa Bool || throw(ArgumentError(
         "`callback` must return a `Bool`, got $(typeof(stop))"))
@@ -273,7 +273,7 @@ struct _ScalarCallback{F}
 end
 @inline (sc::_ScalarCallback)(xv, Fx, st) = sc.cb(first(xv), Fx, st)
 @inline _wrap_scalar_callback(::Nothing) = nothing
-@inline _wrap_scalar_callback(cb) = _ScalarCallback(cb)
+@inline _wrap_scalar_callback(cb::CB) where {CB} = _ScalarCallback(cb)
 
 """
     solve!!(state, prob::AbstractNonlinearProblem, x₀, method, p = nothing, options = Options(eltype(x₀));
@@ -374,7 +374,8 @@ step, where a [`Newton`](@ref) with `reuse` reads it.
 """
 function solve!!(
         state, prob::AbstractNonlinearProblem, x₀, method, p = nothing,
-        options::Options{R} = Options(eltype(x₀)); callback = nothing) where {R <: Real}
+        options::Options{R} = Options(eltype(x₀));
+        callback::CB = nothing) where {R <: Real, CB}
     check_options(eltype(x₀), options)
     x = x₀
     Fx = primal_residual!!(residual_buffer(state), prob, x, p)
@@ -492,7 +493,8 @@ end
 # A one-variable least-squares problem iterates on the one-entry vector path, and its result goes
 # back to the caller as the `Number` it is: the state is the lifted state that `init_state` built.
 function solve!!(state, prob::LeastSquaresProblem, x₀::Number, method, p = nothing,
-        options::Options{R} = Options(eltype(x₀)); callback = nothing) where {R <: Real}
+        options::Options{R} = Options(eltype(x₀));
+        callback::CB = nothing) where {R <: Real, CB}
     prob, method, x₀ = lift_scalar_iterate(prob, method, x₀)
     x, status, state₊ = solve!!(
         state, prob, x₀, method, p, options; callback = _wrap_scalar_callback(callback))
@@ -613,13 +615,14 @@ members, and for a [`LeftPreconditioned`](@ref) that of its outer method. For a 
 keeps no factor across its steps, the keyword changes nothing.
 """
 function solve!(solver::NonlinearSolver; b = nothing, refactorize::Bool = false,
-        options::Options = solver.options, callback = nothing)
+        options::Options = solver.options, callback::CB = nothing) where {CB}
     return solve!(solver, solver.x, solver.p; b, refactorize, options, callback)
 end
 
 function solve!(solver::NonlinearSolver{T, P, M, O, S, X, Q}, x,
         p = solver.p; b = nothing, refactorize::Bool = false,
-        options::Options = solver.options, callback = nothing) where {T, P, M, O, S, X, Q}
+        options::Options = solver.options,
+        callback::CB = nothing) where {T, P, M, O, S, X, Q, CB}
     if has_dual_type(typeof(x)) || has_dual_type(typeof(p))
         throw(ArgumentError(
             "solve! does not accept ForwardDiff.Dual inputs; use solve(prob, x₀, method, p) for implicit differentiation"))
@@ -703,7 +706,8 @@ its primal buffer raises the `MethodError` of that conversion instead.
 """
 function solve(
         prob::AbstractNonlinearProblem, x₀, method, p = nothing;
-        options::Union{Nothing, Options} = nothing, callback = nothing, kwargs...)
+        options::Union{Nothing, Options} = nothing,
+        callback::CB = nothing, kwargs...) where {CB}
     if has_dual_type(typeof(x₀)) || has_dual_type(typeof(p))
         _refuse_callback(callback, "ForwardDiff.Dual inputs")
         return solve_implicit(prob, x₀, method, p, options, kwargs)

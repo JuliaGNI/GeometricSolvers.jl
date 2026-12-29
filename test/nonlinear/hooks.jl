@@ -5,7 +5,7 @@
 using Adapt: Adapt
 using ForwardDiff: ForwardDiff
 using GPUArraysCore: allowscalar
-using LinearAlgebra: Diagonal, norm
+using LinearAlgebra: Diagonal
 using StaticArrays: SMatrix, SVector
 using Test
 
@@ -1069,9 +1069,17 @@ function solve_cb_nothing(
     return solve!!(state, prob, x, m, p, opt; callback = nothing)
 end
 
+function solve_cb_fn(
+        state::S, prob::P, x::X, m::M, p::Q, opt::O, cb::CB) where {
+        S, P, X, M, Q, O, CB}
+    return solve!!(state, prob, x, m, p, opt; callback = cb)
+end
+
 @testset "callback = nothing has zero overhead and is inferred in R1, $T" for T in REAL_ELTYPES
     # Positive control: `allocations` detects a real allocation
     @test allocations(collect, T[1, 2]) > 0
+
+    cb_stop2 = (x, Fx, st) -> st.iterations == Int32(2)
 
     prob_nl = square_problem()
     x₀_nl = SVector{2, T}(30, 50)
@@ -1082,7 +1090,9 @@ end
     @test isbits(state_nl)
     x1, st1, _ = @inferred solve!!(state_nl, prob_nl, x₀_nl, m_nl, p_nl, opt)
     x2, st2, _ = @inferred solve_cb_nothing(state_nl, prob_nl, x₀_nl, m_nl, p_nl, opt)
+    x3, st3, _ = @inferred solve_cb_fn(state_nl, prob_nl, x₀_nl, m_nl, p_nl, opt, cb_stop2)
     @test x1 == x2 && st1 == st2
+    @test st3.code === STALLED && st3.iterations == Int32(2) && x3 != x₀_nl
 
     prob_sc = LeastSquaresProblem((x, _) -> SVector(x^2 - T(4), x - T(2)), 2)
     x₀_sc = T(30)
@@ -1091,14 +1101,23 @@ end
     @test isbits(state_sc)
     xs1, sts1, _ = @inferred solve!!(state_sc, prob_sc, x₀_sc, m_sc, nothing, opt)
     xs2, sts2, _ = @inferred solve_cb_nothing(state_sc, prob_sc, x₀_sc, m_sc, nothing, opt)
+    xs3, sts3, _ = @inferred solve_cb_fn(
+        state_sc, prob_sc, x₀_sc, m_sc, nothing, opt, cb_stop2)
     @test xs1 == xs2 && sts1 == sts2
+    @test sts3.code === STALLED && sts3.iterations == Int32(2) && xs3 != x₀_sc
 
     # skipped where a run forces --check-bounds=yes
     if Base.JLOptions().check_bounds != 1
         @test allocations(solve!!, state_nl, prob_nl, x₀_nl, m_nl, p_nl, opt) == 0
         @test allocations(solve_cb_nothing, state_nl, prob_nl, x₀_nl, m_nl, p_nl, opt) == 0
+        @test allocations(
+            solve_cb_fn, state_nl, prob_nl, x₀_nl, m_nl, p_nl, opt, cb_stop2) ==
+              0
         @test allocations(solve!!, state_sc, prob_sc, x₀_sc, m_sc, nothing, opt) == 0
         @test allocations(solve_cb_nothing, state_sc, prob_sc, x₀_sc, m_sc, nothing, opt) ==
+              0
+        @test allocations(
+            solve_cb_fn, state_sc, prob_sc, x₀_sc, m_sc, nothing, opt, cb_stop2) ==
               0
     end
 end

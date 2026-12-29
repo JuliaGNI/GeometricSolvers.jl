@@ -3337,7 +3337,7 @@ end
 
 function _solve_elim_stationarity_solver!(
         solver::NonlinearSolver{T, P, M, O, S, X, Q}, x, p, b,
-        options, callback = nothing) where {T, P, M, O, S, X, Q}
+        options, callback::CB = nothing) where {T, P, M, O, S, X, Q, CB}
     if has_dual_type(typeof(b))
         throw(ArgumentError(
             "solve! does not accept ForwardDiff.Dual inputs; use solve(prob, x₀, method, p) for implicit differentiation"))
@@ -3434,7 +3434,7 @@ end
 
 function solve(
         prob::Union{BlockEliminated, VariableProjection}, x₀, m = Newton(), p = nothing;
-        b = nothing, options = nothing, callback = nothing, kwargs...)
+        b = nothing, options = nothing, callback::CB = nothing, kwargs...) where {CB}
     if has_dual_type(typeof(b))
         throw(ArgumentError(
             "solve does not accept ForwardDiff.Dual in keyword `b`"))

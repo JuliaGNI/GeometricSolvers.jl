@@ -605,7 +605,8 @@ end
 
 function solve(
         def::Deflated{<:NonlinearProblem}, x₀, method, p = nothing;
-        options::Union{Nothing, Options} = nothing, callback = nothing, kwargs...)
+        options::Union{Nothing, Options} = nothing,
+        callback::CB = nothing, kwargs...) where {CB}
     _check_deflated_method(method)
     if has_dual_type(typeof(x₀)) || has_dual_type(typeof(p))
         _refuse_callback(callback, "ForwardDiff.Dual inputs")
@@ -630,7 +631,8 @@ end
 # `init` never saw, so the checks of a solve start are made here as well.
 @inline function solve!!(
         state, def::Deflated{<:NonlinearProblem}, x₀, method, p = nothing,
-        options::Options{R} = Options(eltype(x₀)); callback = nothing) where {R <: Real}
+        options::Options{R} = Options(eltype(x₀));
+        callback::CB = nothing) where {R <: Real, CB}
     _check_deflated_solve(def, x₀)
     return invoke(solve!!,
         Tuple{Any, AbstractNonlinearProblem, Any, Any, Any, Options{R}},
