@@ -1583,7 +1583,36 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
             p_small = lm_pred_rel(Fx_lo, Jδ_small, rnorm(Fx_lo), nothing)
             @test isapprox(p_small, ldexp(one(R), -29) - ldexp(one(R), -60);
                 rtol = 8 * eps(R))
+            # Extreme scale separation where `2^Δ` underflows to zero still preserves a positive
+            # prediction (both on the scaled path and on the fast path), while orthogonal and
+            # opposing steps stay non-positive.
+            @test lm_pred_rel(s_huge, -s_tiny, s_huge, nothing) === nextfloat(zero(R))
+            s_fast = ldexp(one(R), (2 * exponent(floatmax(R))) ÷ 5)
+            j_fast = ldexp(one(R), (7 * exponent(floatmin(R))) ÷ 8)
+            @test lm_pred_rel(s_fast, -j_fast, s_fast, nothing) === nextfloat(zero(R))
+            @test !(lm_pred_rel(
+                SVector{2, R}(s_huge, zero(R)), SVector{2, R}(zero(R), s_tiny),
+                s_huge, nothing) > zero(R))
+            @test !(lm_pred_rel(s_huge, s_tiny, s_huge, nothing) > zero(R))
         end
+
+        # Scalar QR solve with extreme scale separation (`Fx = 2^500`, `Jδ = -2^-880`) accepts
+        # the residual-reducing trial step instead of rejecting an underflowed `pred_rel`.
+        let s = ldexp(1.0, 500), j = ldexp(1.0, -700), h = ldexp(1.0, -180)
+            prob_sep = NonlinearProblem(
+                (x, _) -> s * (1 - (x / h)^2) + j * x,
+                (x, _) -> -2 * s * (x / h) / h + j)
+            m_sep = Newton(; linsolve = QRFactorization(),
+                globalization = LevenbergMarquardt(; μ₀ = ldexp(1.0, -20)))
+            x_sep, st_sep = solve(prob_sep, 0.0, m_sep)
+            @test st_sep.code == SUCCESS
+            @test st_sep.iterations >= 1
+            @test st_sep.fnorm < s
+            @test isapprox(x_sep, -h; rtol = 8 * eps(Float64))
+        end
+        @test lm_pred_rel(
+            Float16(32768), -ldexp(Float16(1), -15), Float16(32768), nothing) ===
+              nextfloat(zero(Float16))
 
         # Long `Float16` vector exercises widened `scaled_rdot` inside `lm_pred_rel` without
         # subnormal precision loss.

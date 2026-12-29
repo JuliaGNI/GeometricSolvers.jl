@@ -636,11 +636,14 @@ end
 
 # Relative predicted reduction `(‖F‖² - ‖F + Jδ‖²) / ‖F‖²`, scale-free in `‖F‖`. On the fast
 # path where `‖F‖²` stays inside the normal range and the unscaled inner product is finite and
-# above `length(Fx) * floatmin(R)`, it evaluates `(-2 rdot(F, Jδ) - norm2(Jδ)) / ‖F‖²` directly.
-# Outside that range it scales `F` and `Jδ` by their own powers of two through `scaled_rdot` and
-# `rnorm` so that the ratio neither underflows below `√floatmin` nor overflows above `√floatmax`.
-# When the quadratic expansion is non-positive, it falls back to the scaled norm difference of
-# `F + Jδ`.
+# above `length(Fx) * floatmin(R)`, it evaluates `(-2 rdot(F, Jδ) - norm2(Jδ)) / ‖F‖²` directly
+# unless a positive numerator underflows to zero. Outside that range it scales `F` and `Jδ` by
+# their own powers of two through `scaled_rdot` and `rnorm` so that the ratio neither underflows
+# below `√floatmin` nor overflows above `√floatmax`. When a positive scaled reduction underflows
+# the final `ldexp2` to zero, it saturates at `nextfloat(zero(R))` so the gain-ratio check keeps
+# the positive sign (any positive `lm_norm_diff_rel` is at least `eps(R) / 4 ≫ nextfloat(zero(R))`,
+# so `ρ > ρ_accept` for every `ρ_accept < 1`). When the quadratic expansion is non-positive, it
+# falls back to the scaled norm difference of `F + Jδ`.
 @inline function lm_pred_rel(Fx, Jδ, fnorm::R, Ft_buf) where {R <: AbstractFloat}
     (isfinite(fnorm) && fnorm > zero(R)) || return R(NaN)
     pred_rel = R(NaN)
@@ -649,8 +652,9 @@ end
         d = rdot(Fx, Jδ)
         n2 = norm2(Jδ)
         if isfinite(d) && isfinite(n2) && abs(d) >= length(Fx) * floatmin(R)
-            cand = (-2 * d - n2) / fnorm2
-            if isfinite(cand)
+            num = -2 * d - n2
+            cand = num / fnorm2
+            if isfinite(cand) && (cand != zero(R) || num <= zero(R))
                 pred_rel = cand
             end
         end
@@ -668,9 +672,13 @@ end
         jδ_norm_s = ldexp2(jδ_norm, -e_j)
         d_s = scaled_rdot(Fx, -e_f, Jδ, -e_j)
         Δ = e_j - e_f
-        rdot_rel = ldexp2(d_s / (fnorm_s * fnorm_s), Δ)
-        jδ_rel = ldexp2(jδ_norm_s / fnorm_s, Δ)
-        pred_rel = -2 * rdot_rel - jδ_rel * jδ_rel
+        a_s = d_s / (fnorm_s * fnorm_s)
+        q_s = jδ_norm_s / fnorm_s
+        pred_s = -2 * a_s - ldexp2(q_s * q_s, Δ)
+        pred_rel = ldexp2(pred_s, Δ)
+        if pred_s > zero(R) && iszero(pred_rel)
+            return nextfloat(zero(R))
+        end
     end
     if pred_rel <= zero(R)
         Flin = axpby!!(Ft_buf, one(R), Fx, one(R), Jδ)
