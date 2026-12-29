@@ -605,15 +605,16 @@ end
 
 function solve(
         def::Deflated{<:NonlinearProblem}, x₀, method, p = nothing;
-        options::Union{Nothing, Options} = nothing, kwargs...)
+        options::Union{Nothing, Options} = nothing, callback = nothing, kwargs...)
     _check_deflated_method(method)
     if has_dual_type(typeof(x₀)) || has_dual_type(typeof(p))
+        _refuse_callback(callback, "ForwardDiff.Dual inputs")
         return solve_implicit(def, x₀, method, p, options, kwargs)
     end
     _check_deflated_solve(def, x₀)
     return invoke(
         solve, Tuple{AbstractNonlinearProblem, Any, Any, Any}, def, x₀, method, p;
-        options = options, kwargs...)
+        options = options, callback = callback, kwargs...)
 end
 
 function init(
@@ -629,11 +630,11 @@ end
 # `init` never saw, so the checks of a solve start are made here as well.
 @inline function solve!!(
         state, def::Deflated{<:NonlinearProblem}, x₀, method, p = nothing,
-        options::Options{R} = Options(eltype(x₀))) where {R <: Real}
+        options::Options{R} = Options(eltype(x₀)); callback = nothing) where {R <: Real}
     _check_deflated_solve(def, x₀)
     return invoke(solve!!,
         Tuple{Any, AbstractNonlinearProblem, Any, Any, Any, Options{R}},
-        state, def, x₀, method, p, options)
+        state, def, x₀, method, p, options; callback = callback)
 end
 
 # The derivative of the deflated solve at a dual input is the derivative of the **undeflated**
@@ -880,9 +881,14 @@ end
     return _deflated_stat_state_r3(m, def, x₀, p, b)
 end
 
+@inline function _callback_unsupported_problem(::Deflated{<:StationarityProblem})
+    return "Deflated{<:StationarityProblem}"
+end
+
 @inline function solve!!(
         s::StaticDeflatedState, def::Deflated{<:StationarityProblem}, x₀, m, p,
-        opt::Options{R}; b = nothing) where {R <: Real}
+        opt::Options{R}; b = nothing, callback = nothing) where {R <: Real}
+    _refuse_callback(callback, "Deflated{<:StationarityProblem}")
     p_sys = p isa _StationaritySysParams ? p.p : p
     b_sys = p isa _StationaritySysParams && b === nothing ? p.b : b
     b_raw = _resolve_datum(def.prob, p_sys, b_sys)
@@ -896,13 +902,14 @@ end
 
 @inline function solve!!(
         s::StaticDeflatedState, def::Deflated{<:StationarityProblem}, x₀, m,
-        p = nothing; b = nothing)
-    return solve!!(s, def, x₀, m, p, Options(eltype(x₀)); b = b)
+        p = nothing; b = nothing, callback = nothing)
+    return solve!!(s, def, x₀, m, p, Options(eltype(x₀)); b = b, callback = callback)
 end
 
 function solve!!(
         s::DenseDeflatedState, def::Deflated{<:StationarityProblem}, x₀, method, p,
-        options::Options{R}; b = nothing) where {R <: Real}
+        options::Options{R}; b = nothing, callback = nothing) where {R <: Real}
+    _refuse_callback(callback, "Deflated{<:StationarityProblem}")
     b_raw = _resolve_datum(def.prob, p, b)
     rprob = s.dprob.prob
     if b_raw isa AbstractVector
@@ -920,8 +927,9 @@ end
 
 function solve!!(
         s::DenseDeflatedState, def::Deflated{<:StationarityProblem}, x₀, method,
-        p = nothing; b = nothing)
-    return solve!!(s, def, x₀, method, p, Options(eltype(x₀)); b = b)
+        p = nothing; b = nothing, callback = nothing)
+    return solve!!(
+        s, def, x₀, method, p, Options(eltype(x₀)); b = b, callback = callback)
 end
 
 # Implicit differentiation of a `StationarityProblem` is not implemented, so a deflated one refuses
@@ -976,7 +984,10 @@ end
 
 function solve(
         def::Deflated{<:StationarityProblem}, x₀, method, p = nothing;
-        b = nothing, options::Union{Nothing, Options} = nothing, kwargs...)
+        b = nothing, options::Union{Nothing, Options} = nothing,
+        callback = nothing, kwargs...)
+    _refuse_deflated_stationarity_duals(:solve, x₀, p)
+    _refuse_callback(callback, "Deflated{<:StationarityProblem}")
     return _solve_deflated_stationarity(def, x₀, method, p, b, options, kwargs)
 end
 
@@ -989,7 +1000,7 @@ end
 function solve!(
         solver::NonlinearSolver{T, P, M, O, S, X, Q}, x, p = solver.p;
         b = nothing, refactorize::Bool = false,
-        options::Options = solver.options) where {
+        options::Options = solver.options, callback = nothing) where {
         T, P <: Deflated{<:StationarityProblem}, M, O, S, X, Q}
     if has_dual_type(typeof(x)) || has_dual_type(typeof(p))
         throw(ArgumentError(
@@ -1006,6 +1017,7 @@ function solve!(
         "`solve!` needs parameters of type $Q, like those given to `init`; " *
         "got type $(typeof(p))"))
     check_options(T, options)
+    _refuse_callback(callback, "Deflated{<:StationarityProblem}")
     refactorize && (solver.state = drop_factor!!(solver.state, solver.method))
     solver.x = x
     solver.p = p

@@ -3337,7 +3337,7 @@ end
 
 function _solve_elim_stationarity_solver!(
         solver::NonlinearSolver{T, P, M, O, S, X, Q}, x, p, b,
-        options) where {T, P, M, O, S, X, Q}
+        options, callback = nothing) where {T, P, M, O, S, X, Q}
     if has_dual_type(typeof(b))
         throw(ArgumentError(
             "solve! does not accept ForwardDiff.Dual inputs; use solve(prob, x₀, method, p) for implicit differentiation"))
@@ -3346,7 +3346,8 @@ function _solve_elim_stationarity_solver!(
     _validate_elim_x(prob_b, x, p)
     solver.x = x
     solver.p = p
-    x₊, status, state = solve!!(solver.state, prob_b, x, solver.method, p, options)
+    x₊, status, state = solve!!(
+        solver.state, prob_b, x, solver.method, p, options; callback = callback)
     solver.x = x₊
     solver.state === state || (solver.state = state)
     return solver.x, status
@@ -3433,17 +3434,19 @@ end
 
 function solve(
         prob::Union{BlockEliminated, VariableProjection}, x₀, m = Newton(), p = nothing;
-        b = nothing, options = nothing, kwargs...)
+        b = nothing, options = nothing, callback = nothing, kwargs...)
     if has_dual_type(typeof(b))
         throw(ArgumentError(
             "solve does not accept ForwardDiff.Dual in keyword `b`"))
     end
     prob_b = _with_datum(prob, b)
     if has_dual_type(typeof(x₀)) || has_dual_type(typeof(p))
+        _refuse_callback(callback, "ForwardDiff.Dual inputs")
         return solve_implicit(prob_b, x₀, m, p, options, kwargs)
     end
+    _check_callback(callback, prob_b, m)
     x, m_ad, opt, state = prepare_solve(prob_b, x₀, m, p, options, kwargs)
-    x_star, status, _ = solve!!(state, prob_b, x, m_ad, p, opt)
+    x_star, status, _ = solve!!(state, prob_b, x, m_ad, p, opt; callback = callback)
     return x_star, status
 end
 
