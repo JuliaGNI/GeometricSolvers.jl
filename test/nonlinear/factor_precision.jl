@@ -39,7 +39,6 @@ function solve_row(prob, x0, m)
 end
 
 @testset "a wider factor at T = Float16 solves without a promotion" begin
-    # A refactorisation in `T` of `SVDFactorization(Float32)` at `T = Float16` has no method.
     x0 = Float16[0, 1]
     m = Newton(; linsolve = SVDFactorization(Float32), globalization = Backtracking())
     x, st, fac_T = solve_row(PROB, x0, m)
@@ -77,12 +76,11 @@ end
 # The rows with `TF = T`, a solve in `T`, and with `TF` narrower than `T`, a mixed-precision
 # solve: an LU factor is singular at the first step, the SVD step stalls after 2 steps under
 # `Static` and 3 under `Backtracking`, and a narrower factor promotes once, which counts one
-# failed stage. The SVD factor in `Float16` has no factorisation method (known issue K190) and
-# has no row.
+# failed stage.
 const UNCHANGED = [(T, TF, L, g)
                    for (T, TF) in PAIRS if !narrower(T, TF)
                    for L in (SVDFactorization, LUFactorization)
-                   for g in GLOBALIZATIONS if !(L === SVDFactorization && TF === Float16)]
+                   for g in GLOBALIZATIONS]
 
 @testset "unchanged: T = $T, TF = $TF, $(factor_kind(L)), $(nameof(typeof(g)))" for (T, TF, L, g) in UNCHANGED
     promoted = narrower(TF, T)

@@ -1,11 +1,11 @@
 # Dense CPU linear factorisations (R3): LAPACK (`LAPACK.getrf!`, `geqrf!`, `lapack_gesvd`,
 # `sytrf!`, `sytrs!`, `hetrf!`, `hetrs!`, `LAPACK.potrf!`, `LAPACK.potrs!`) for
 # `StridedMatrix{<:BlasFloat}` with held workspace buffers, or `recursive_lu!` of `recursive_lu.jl`
-# for an LU in the band of `use_recursive_lu`, and `LinearAlgebra`'s generic `lu!` and
-# `qr!` (or `generic_ldlt!` of `static/ldlt.jl` and `generic_cholesky!` of `static/cholesky.jl`)
-# for any other `AbstractMatrix`. `geqrf!`, `lapack_gesvd`, `sytrf!` and `hetrf!` take
-# `lwork = -1` for a workspace query, which writes the optimal size into `work[1]` and factorises
-# nothing.
+# for an LU in the band of `use_recursive_lu`, and `LinearAlgebra`'s generic `lu!` and `qr!`,
+# `generic_dense_svd!`, `generic_ldlt!` of `static/ldlt.jl` and `generic_cholesky!` of
+# `static/cholesky.jl` for any other `AbstractMatrix`. `geqrf!`, `lapack_gesvd`, `sytrf!` and
+# `hetrf!` take `lwork = -1` for a workspace query, which writes the optimal size into `work[1]`
+# and factorises nothing.
 
 for (geqrf, ormqr, gesvd, elty, relty) in (
     (:dgeqrf_, :dormqr_, :dgesvd_, :Float64, :Float64),
@@ -151,8 +151,8 @@ end
 
 # The lengths of the host QR, SVD and LDLᵀ workspaces of `dense_factor`: the optimal sizes that a
 # workspace query of `geqrf`, `gesvd`, `sytrf` and `hetrf` returns, for the buffers that the
-# factorisation then takes. Another element type factorises through `qr!` or `generic_ldlt!`, or
-# has no SVD method, and does not use its one-element workspace.
+# factorisation then takes. Another element type factorises through `qr!`, `generic_dense_svd!` or
+# `generic_ldlt!`, and does not use its one-element workspace.
 function qr_work_length(A::StridedMatrix{F}, τ::AbstractVector{F}) where {F <: BlasFloat}
     work = Vector{F}(undef, 1)
     geqrf!(A, τ, work, BlasInt(-1))
@@ -164,6 +164,10 @@ function svd_work_length(A::StridedMatrix{F}, S, U, VT, rwork) where {F <: BlasF
     work = Vector{F}(undef, 1)
     lapack_gesvd(A, S, U, VT, work, rwork, BlasInt(-1))
     return Int(real(work[1]))
+end
+function svd_work_length(
+        A::AbstractMatrix{<:Union{Float16, ComplexF16}}, S, U, VT, rwork)
+    max(2, 2 * size(A, 2))
 end
 svd_work_length(A::AbstractMatrix, S, U, VT, rwork) = 1
 
@@ -332,6 +336,13 @@ end
 
 # --- DenseSVD ---
 
+# Accumulator element type for `O(m)` dot products and squared column norms in generic dense SVD
+# kernels: `Float32` / `ComplexF32` for `Float16` / `ComplexF16` so sums do not stall or overflow
+# in half precision, and `T` itself for every other element type.
+@inline svd_acc_type(::Type{Float16}) = Float32
+@inline svd_acc_type(::Type{ComplexF16}) = ComplexF32
+@inline svd_acc_type(::Type{T}) where {T} = T
+
 function factorize!!(fac::DenseSVD{<:StridedMatrix{<:BlasFloat}}, method::SVDFactorization,
         J::AbstractMatrix)
     # `J / 2^e` for every element type of `J`, as the static and device SVDs divide it, so that a
@@ -362,6 +373,161 @@ function factorize!!(fac::DenseSVD{<:StridedMatrix{<:BlasFloat}}, method::SVDFac
         status, rank, e)
 end
 
+# One-sided round-robin Jacobi SVD on host matrices of any non-`BlasFloat` element type `F`.
+# Rotates columns of `U` (`m × n`) in place, accumulates the right singular vectors `V` (`n × n`)
+# in `V`, writes the non-increasing singular values `σ̂` of `J / 2^e` into `σ̂[1:n]`, and returns
+# whether the sweep converged within `JACOBI_MAX_SWEEPS`.
+function generic_dense_svd!(U::AbstractMatrix{F}, V::AbstractMatrix{F},
+        σ̂::AbstractVector{R}, m::Int, n::Int, rtol = nothing) where {F, R <: Real}
+    AccF = svd_acc_type(F)
+    AccR = real(AccF)
+    fill!(V, zero(F))
+    @inbounds for j in 1:n
+        V[j, j] = one(F)
+    end
+    converged = n <= 1
+    if n >= 2
+        tol = sqrt(AccR(m)) * AccR(eps(R))
+        cutoff = rtol === nothing ? tol : min(tol, AccR(rank_tolerance(rtol, m, R)))
+        m_pad = n + Int(isodd(n))
+        n_pairs = m_pad ÷ 2
+        for _ in 1:JACOBI_MAX_SWEEPS
+            αmax = zero(AccR)
+            @inbounds for j in 1:n
+                s = zero(AccR)
+                for i in 1:m
+                    s += abs2(AccF(U[i, j]))
+                end
+                αmax = max(αmax, s)
+            end
+            isfinite(αmax) || break
+            negligible = αmax * cutoff * cutoff
+            rotations = 0
+            for r in 0:(m_pad - 2), k in 0:(n_pairs - 1)
+
+                p, q = jacobi_pair(n, r, k)
+                p > n && continue
+                α = zero(AccR)
+                β = zero(AccR)
+                γ = zero(AccF)
+                @inbounds for i in 1:m
+                    up = AccF(U[i, p])
+                    uq = AccF(U[i, q])
+                    α += abs2(up)
+                    β += abs2(uq)
+                    γ += conj(up) * uq
+                end
+                (α <= negligible || β <= negligible) && continue
+                abs(γ) <= tol * sqrt(α * β) && continue
+                cs, sn = jacobi_rotation(α, β, γ)
+                sc = conj(sn)
+                @inbounds for i in 1:m
+                    up = AccF(U[i, p])
+                    uq = AccF(U[i, q])
+                    U[i, p] = F(cs * up - sc * uq)
+                    U[i, q] = F(sn * up + cs * uq)
+                end
+                @inbounds for i in 1:n
+                    vp = AccF(V[i, p])
+                    vq = AccF(V[i, q])
+                    V[i, p] = F(cs * vp - sc * vq)
+                    V[i, q] = F(sn * vp + cs * vq)
+                end
+                rotations += 1
+            end
+            if iszero(rotations)
+                converged = true
+                break
+            end
+        end
+    end
+    @inbounds for j in 1:n
+        s = zero(AccR)
+        for i in 1:m
+            s += abs2(AccF(U[i, j]))
+        end
+        σ̂[j] = R(sqrt(s))
+    end
+    @inbounds for j in 1:(n - 1)
+        k = j
+        σk = σ̂[j]
+        for i in (j + 1):n
+            σi = σ̂[i]
+            if σi > σk
+                k = i
+                σk = σi
+            end
+        end
+        k == j && continue
+        σ̂[k] = σ̂[j]
+        σ̂[j] = σk
+        for i in 1:m
+            U[i, j], U[i, k] = U[i, k], U[i, j]
+        end
+        for i in 1:n
+            V[i, j], V[i, k] = V[i, k], V[i, j]
+        end
+    end
+    return converged
+end
+
+function factorize!!(fac::DenseSVD{<:AbstractMatrix{F}}, method::SVDFactorization,
+        J::AbstractMatrix) where {F}
+    m, n = size(fac.U)
+    e = svd_exponent(J)
+    fac.factors .= ldexp2.(J, -e)
+    if !all(isfinite, fac.factors)
+        return DenseSVD(
+            fac.factors, fac.U, fac.S, fac.VT, fac.work, fac.rwork, fac.tmp, fac.rhs,
+            1, 0, e)
+    end
+    if m == 0 || n == 0
+        fill!(fac.S, zero(real(F)))
+        @inbounds for j in 1:n
+            fac.rwork[j] = zero(real(F))
+        end
+        fill!(fac.VT, zero(F))
+        @inbounds for j in 1:n
+            fac.VT[j, j] = one(F)
+        end
+        return DenseSVD(
+            fac.factors, fac.U, fac.S, fac.VT, fac.work, fac.rwork, fac.tmp, fac.rhs,
+            0, 0, 0)
+    end
+    copyto!(fac.U, fac.factors)
+    σ̂ = view(fac.rwork, 1:n)
+    converged = generic_dense_svd!(fac.U, fac.VT, σ̂, m, n, method.rtol)
+    ok = converged && all(isfinite, σ̂)
+    status = ok ? 0 : 1
+    rank = ok ? svd_rank(σ̂, m, method.rtol) : 0
+    @inbounds for j in 1:n
+        σj = σ̂[j]
+        if j <= rank
+            for i in 1:m
+                fac.U[i, j] /= σj
+            end
+        else
+            for i in 1:m
+                fac.U[i, j] = zero(F)
+            end
+        end
+        fac.S[j] = ldexp2(σj, e)
+    end
+    # transpose-conjugate `V` in place into `VT = Vᴴ`
+    @inbounds for j in 1:n
+        fac.VT[j, j] = conj(fac.VT[j, j])
+        for i in 1:(j - 1)
+            a = fac.VT[i, j]
+            b = fac.VT[j, i]
+            fac.VT[i, j] = conj(b)
+            fac.VT[j, i] = conj(a)
+        end
+    end
+    return DenseSVD(
+        fac.factors, fac.U, fac.S, fac.VT, fac.work, fac.rwork, fac.tmp, fac.rhs,
+        status, rank, e)
+end
+
 # The number of the non-increasing singular values `S` of an `m_rows × n` matrix above the rank
 # cutoff `rtol · S[1]`, by default `√m_rows · eps(R) · S[1]`: the rows, not the columns, are what
 # the residual of a truncated direction accumulates over.
@@ -371,8 +537,8 @@ function svd_rank(S::AbstractVector{R}, m_rows::Integer, rtol) where {R <: Real}
     return count(>(cutoff), S)
 end
 
-function backsolve!(fac::DenseSVD{<:StridedMatrix{T}}, d::AbstractVector{T}) where {T <:
-                                                                                    BlasFloat}
+function backsolve!(fac::DenseSVD{<:AbstractMatrix{T}}, d::AbstractVector{T}) where {T <:
+                                                                                     Number}
     n = size(fac.U, 2)
     if length(d) == n
         svd_solve!(fac, d, d, false)
@@ -382,51 +548,94 @@ function backsolve!(fac::DenseSVD{<:StridedMatrix{T}}, d::AbstractVector{T}) whe
     return d
 end
 
-function backsolve_shifted!(fac::DenseSVD{<:StridedMatrix{T}},
-        d::AbstractVector{T}) where {T <: BlasFloat}
+function backsolve_shifted!(fac::DenseSVD{<:AbstractMatrix{T}},
+        d::AbstractVector{T}) where {T <: Number}
     return svd_solve!(fac, d, d, true)
 end
 
-function backsolve_shifted!(fac::DenseSVD{<:StridedMatrix{T}},
-        d::AbstractVector{T}, rhs::AbstractVector{T}) where {T <: BlasFloat}
+function backsolve_shifted!(fac::DenseSVD{<:AbstractMatrix{T}},
+        d::AbstractVector{T}, rhs::AbstractVector{T}) where {T <: Number}
     return svd_solve!(fac, d, rhs, true)
+end
+
+function svd_mul_adj_u!(y::AbstractVector{T}, U::AbstractMatrix{T},
+        r::AbstractVector{T}, rank::Int) where {T}
+    m, n = size(U)
+    Acc = svd_acc_type(T)
+    @inbounds for j in 1:n
+        if j <= rank
+            s = zero(Acc)
+            for i in 1:m
+                s += conj(Acc(U[i, j])) * Acc(r[i])
+            end
+            y[j] = T(s)
+        else
+            y[j] = zero(T)
+        end
+    end
+    return y
+end
+
+function svd_mul_adj_vt!(d::AbstractVector{T}, VT::AbstractMatrix{T},
+        y::AbstractVector{T}, rank::Int) where {T}
+    n = size(VT, 2)
+    Acc = svd_acc_type(T)
+    @inbounds for i in 1:n
+        s = zero(Acc)
+        for j in 1:rank
+            s += conj(Acc(VT[j, i])) * Acc(y[j])
+        end
+        d[i] = T(s)
+    end
+    return d
 end
 
 # The solve with the factors of `J / 2^e` divides by their singular values `σ̂` in `rwork`, the
 # same-type solve by `σ̂ 2^t`, `t` the `divisor_exponent` of the coordinates `Uᴴ r`; returns `t`.
-function svd_solve!(fac::DenseSVD{<:StridedMatrix{T}}, d::AbstractVector{T},
-        r::AbstractVector{T}, shift::Bool) where {T <: BlasFloat}
+function svd_solve!(fac::DenseSVD{<:AbstractMatrix{T}}, d::AbstractVector{T},
+        r::AbstractVector{T}, shift::Bool) where {T <: Number}
     # a failed factor, whose vectors can hold `NaN`, and a zero matrix give the zero step
     iszero(fac.rank) && (fill!(d, zero(T)); return 0)
-    mul!(fac.tmp, adjoint(fac.U), r)
-    t = shift ? divisor_exponent(fac.tmp, fac.rwork, fac.rank) : 0
-    @inbounds for i in 1:length(fac.S)
-        σ = iszero(t) ? fac.rwork[i] : ldexp2(fac.rwork[i], t)
-        fac.tmp[i] = i <= fac.rank ? fac.tmp[i] / σ : zero(T)
+    if T <: BlasFloat && fac.U isa StridedMatrix && r isa StridedVector
+        mul!(fac.tmp, adjoint(fac.U), r)
+    else
+        svd_mul_adj_u!(fac.tmp, fac.U, r, fac.rank)
     end
-    mul!(d, adjoint(fac.VT), fac.tmp)
+    t = shift ? divisor_exponent(fac.tmp, fac.rwork, fac.rank) : 0
+    Acc = svd_acc_type(T)
+    AccR = real(Acc)
+    @inbounds for i in 1:length(fac.S)
+        σ = iszero(t) ? AccR(fac.rwork[i]) : ldexp2(AccR(fac.rwork[i]), t)
+        fac.tmp[i] = i <= fac.rank ? T(Acc(fac.tmp[i]) / σ) : zero(T)
+    end
+    if T <: BlasFloat && fac.VT isa StridedMatrix && d isa StridedVector
+        mul!(d, adjoint(fac.VT), fac.tmp)
+    else
+        svd_mul_adj_vt!(d, fac.VT, fac.tmp, fac.rank)
+    end
     return t
 end
 
 function dense_svd_nullnorm!(
-        p::AbstractVector{TF}, U::StridedMatrix{TF}, rk::Int,
+        p::AbstractVector{TF}, U::AbstractMatrix{TF}, rk::Int,
         r::AbstractVector{TF}) where {TF}
     copyto!(p, r)
     n = length(r)
+    Acc = svd_acc_type(TF)
     @inbounds for j in 1:rk
-        s = zero(TF)
+        s = zero(Acc)
         for i in 1:n
-            s += conj(U[i, j]) * r[i]
+            s += conj(Acc(U[i, j])) * Acc(r[i])
         end
         for i in 1:n
-            p[i] -= U[i, j] * s
+            p[i] = TF(Acc(p[i]) - Acc(U[i, j]) * s)
         end
     end
     return rnorm(p)
 end
 
 function factor_diagnostics(
-        d::AbstractVector{T}, fac::DenseSVD{<:StridedMatrix{TF}},
+        d::AbstractVector{T}, fac::DenseSVD{<:AbstractMatrix{TF}},
         r::AbstractVector{T}, fnorm::R) where {T, TF, R <: Real}
     fac.info == 0 || return Int32(-1), R(NaN)
     rk = fac.rank

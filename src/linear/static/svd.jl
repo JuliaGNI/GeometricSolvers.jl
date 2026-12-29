@@ -30,6 +30,7 @@ const JACOBI_MAX_SWEEPS = 30
 # `nothing`: `√n · eps(R)`, where `R = real(TF)`. `√n` and not a constant, because `n` roundings
 # accumulate along a column.
 jacobi_tolerance(n, ::Type{R}) where {R <: Real} = sqrt(R(n)) * eps(R)
+jacobi_tolerance(n, ::Type{Float16}) = Float16(sqrt(Float32(n)) * Float32(eps(Float16)))
 
 # The relative rank cutoff of an SVD factor in `R` of a matrix of `m` rows: a singular value at or
 # below it times `σ̂₁` counts as zero. `rtol` is converted to `R` here, and not by the caller,
@@ -85,11 +86,13 @@ end
 # The exponent of the largest |re| or |im| of `J`, and 0 for an empty, zero or non-finite `J`:
 # `matrix_exponent`, and for a largest entry below `floatmin`, where `matrix_exponent` clamps, its
 # own `exponent`, which a subnormal has too. `ldexp2` divides by it exactly.
-function svd_exponent(J::StaticMatrix)
+function svd_exponent(J::AbstractMatrix)
     isempty(J) && return 0
     e = matrix_exponent(J)
-    e == -exponent(floatmax(float(real(eltype(J))))) || return e
-    return exponent(maximum(a -> max(abs(real(a)), abs(imag(a))), J))
+    R = typeof(scale_value(zero(real(eltype(J)))))
+    e == -exponent(floatmax(float(R))) || return e
+    return exponent(float(maximum(
+        a -> max(abs(scale_value(real(a))), abs(scale_value(imag(a)))), J)))
 end
 
 # `J` in the factor element type `F` as an `SMatrix`, and the exponent `e` of the power of two

@@ -160,9 +160,8 @@ host matrix `A::Matrix{T}`, of any order. It is computed from the types alone, s
 give a field that holds such a solver a concrete type before any matrix exists.
 `method` and `T` are those that `init` takes, a factorisation precision included: the factors take
 the element type `factor_eltype(method, T)`. A method that `init` refuses raises the same
-`ArgumentError`; a method that `init` takes but cannot factorise with, such as
-`SVDFactorization()` of a `BigFloat` matrix, still has a type. The type does not hold for a
-rectangular matrix, a static matrix or a device array.
+`ArgumentError`. The type does not hold for a rectangular matrix, a static matrix or a device
+array.
 
 The factor part of the type is the one that `init_linear` asserts on every factor that it builds
 on a host `Vector`, so that the two cannot differ.
@@ -467,9 +466,28 @@ end
 
 # --- the m < n solves of a dense or device matrix ---
 
+# Host half-precision matvec widens dot products to `svd_acc_type(F)`; every other host type and
+# every device array use `mul!` with no scalar index.
+@inline function svd_matvec!(
+        y::AbstractVector{F}, A::AbstractMatrix{F}, x::AbstractVector{F}) where {F}
+    if !(y isa AbstractGPUArray) && svd_acc_type(F) !== F
+        Acc = svd_acc_type(F)
+        m, n = size(A)
+        @inbounds for i in 1:m
+            s = zero(Acc)
+            for j in 1:n
+                s += Acc(A[i, j]) * Acc(x[j])
+            end
+            y[i] = F(s)
+        end
+        return y
+    end
+    return mul!(y, A, x)
+end
+
 # `x = U Σ⁺ Vᴴ b · 2^-e` from the SVD `U Σ Vᴴ` of `Aᴴ / 2^e`, truncated at its rank: the device SVD
 # zeroes the columns of `U` past the rank and the host SVD does not, so the coordinates past it
-# are zeroed here. `mul!` and broadcasts alone, so that a device array is read with no scalar index.
+# are zeroed here. Device arrays stay on `mul!` and broadcasts alone, with no scalar index.
 function wide_solve!(x::AbstractVector{T}, fac::Union{DenseSVD, DeviceSVD},
         b::AbstractVector{T}, y, e::Int) where {T}
     F = eltype(fac.U)
@@ -478,29 +496,54 @@ function wide_solve!(x::AbstractVector{T}, fac::Union{DenseSVD, DeviceSVD},
     c = fac.tmp
     σ̂ = svd_divisors(fac, m)
     if F === T
-        mul!(c, fac.VT, b)
-        wide_coordinates!(c, σ̂, rk, m)
-        mul!(x, fac.U, c)
-        iszero(e) || (x .= ldexp2.(x, -e))
+        iszero(rk) && return fill!(x, zero(T))
+        svd_matvec!(c, fac.VT, b)
+        t = wide_divisor_exponent(fac, c, σ̂, rk, m)
+        wide_coordinates!(c, σ̂, rk, m, t)
+        svd_matvec!(x, fac.U, c)
+        iszero(t - e) || (x .= ldexp2.(x, t - e))
         return x
     end
     s = maximum(abs, b)
     iszero(s) && return fill!(x, zero(T))
     y .= F.(b ./ s)
-    mul!(c, fac.VT, y)
-    wide_coordinates!(c, σ̂, rk, m)
+    svd_matvec!(c, fac.VT, y)
+    wide_coordinates!(c, σ̂, rk, m, 0)
     z = fac.rhs::AbstractVector
-    mul!(z, fac.U, c)
+    svd_matvec!(z, fac.U, c)
     frac, ex = frexp(s)
     x .= T.(ldexp2.(z .* frac, ex - e))
     return x
 end
 
-# The coordinates `Vᴴ b` divided by the singular values `σ̂` of the first `rk` directions, and zero
-# past them.
-function wide_coordinates!(c::AbstractVector, σ̂::AbstractVector, rk::Int, m::Int)
-    view(c, 1:rk) ./= view(σ̂, 1:rk)
-    fill!(view(c, (rk + 1):m), zero(eltype(c)))
+wide_divisor_exponent(::DenseSVD, c, σ̂, rk::Int, ::Int) = divisor_exponent(c, σ̂, rk)
+function wide_divisor_exponent(fac::DeviceSVD, c, σ̂, rk::Int, m::Int)
+    rk < m && fill!(view(c, (rk + 1):m), zero(eltype(c)))
+    return ka_divisor_exponent(fac, eltype(c), m)
+end
+
+# The coordinates `Vᴴ b` divided by the shifted singular values `σ̂ · 2^t` of the first `rk`
+# directions, and zero past them.
+function wide_coordinates!(
+        c::AbstractVector{F}, σ̂::AbstractVector, rk::Int, m::Int, t::Int = 0) where {F}
+    if !(c isa AbstractGPUArray)
+        Acc = svd_acc_type(F)
+        AccR = real(Acc)
+        @inbounds for i in 1:rk
+            σ = iszero(t) ? AccR(σ̂[i]) : ldexp2(AccR(σ̂[i]), t)
+            c[i] = F(Acc(c[i]) / σ)
+        end
+        @inbounds for i in (rk + 1):m
+            c[i] = zero(F)
+        end
+        return c
+    end
+    if iszero(t)
+        view(c, 1:rk) ./= view(σ̂, 1:rk)
+    else
+        view(c, 1:rk) .= view(c, 1:rk) ./ ldexp2.(view(σ̂, 1:rk), t)
+    end
+    rk < m && fill!(view(c, (rk + 1):m), zero(F))
     return c
 end
 

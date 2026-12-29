@@ -46,13 +46,13 @@ by [`init_linear`](@ref).
 `J` is written into `fac.factors`, divided by `2^e` as for a static matrix, and `fac.factors` is
 factorised in place; `J === fac.factors` takes the same division in place. A [`DenseSVD`](@ref)
 or [`DeviceSVD`](@ref) divides `J` by `2^e` unconditionally, `J === fac.factors` too: into
-`fac.factors` on the host before `gesvd`, and into `fac.U` on a device before the one-sided Jacobi
-sweep. For [`DenseSVD`](@ref),
-`info` is `1` where `J` has a non-finite entry, which is refused before `gesvd` and
-leaves `U`, `S` and `VT` unwritten, `gesvd`'s non-convergence code where it fails, or `1` where a
-singular value of `J / 2^e` is not finite; for [`DeviceSVD`](@ref) it is `1` where the Jacobi
-sweep reaches its sweep cap without converging or meets a non-finite entry; `rank` is the
-numerical rank as for a static matrix. An `Inf` in a dense `J` does not throw; the SVD, LDLᵀ and
+`fac.factors` on the host before `gesvd` or the one-sided Jacobi sweep, and into `fac.U` on a
+device before the one-sided Jacobi sweep. For [`DenseSVD`](@ref),
+`info` is `1` where `J` has a non-finite entry, which is refused before factorisation and
+leaves `U`, `S` and `VT` unwritten, `gesvd`'s non-convergence code or `1` where the Jacobi sweep
+reaches its sweep cap without converging, or `1` where a singular value of `J / 2^e` is not
+finite; for [`DeviceSVD`](@ref) it is `1` where the Jacobi sweep reaches its sweep cap without
+converging or meets a non-finite entry; `rank` is the numerical rank as for a static matrix. An `Inf` in a dense `J` does not throw; the SVD, LDLᵀ and
 Cholesky factors then report `SINGULAR`, and the step that the LU or QR factors give is not
 specified.
 
@@ -273,15 +273,17 @@ The singular value decomposition factors `U * Diagonal(S) * VT` of a dense `m ×
 (`m ≥ n`), with `factors` the `m × n` Jacobian buffer in the factor element type, `U` the thin
 `m × n` and `VT` the `n × n` unitary factors, `S` the vector of the singular values `σ̂ · 2^e` of
 the matrix in the real factor type, which overflow to `Inf` where they exceed `floatmax`, `work`
-the LAPACK workspace buffer, `rwork` the real LAPACK workspace during `gesvd` and the singular
-values `σ̂` of the matrix divided by `2^e` in its first `n` entries after `gesvd`, `tmp` the
+the LAPACK workspace buffer (or half-precision accumulation buffer for `Float16` / `ComplexF16`), `rwork` the real LAPACK workspace during `gesvd` and the singular
+values `σ̂` of the matrix divided by `2^e` in its first `n` entries after factorisation, `tmp` the
 vector workspace buffer, `rhs` the right-hand-side buffer of the factor element type, which is
 `nothing` only where the working element type is the factor's and the problem is not a
 `LeastSquaresProblem`, `info` `1` where the matrix has a non-finite entry, which is refused before
-`gesvd`, `gesvd`'s non-convergence code, `1` where a `σ̂` is not finite, or `0`, `rank` the number
-of singular values above the cutoff `rtol · σ̂₁` of [`SVDFactorization`](@ref), by default
-`√m · eps(real(TF)) · σ̂₁`, and 0 where `info ≠ 0`, and `scale_exponent` the exponent `e` of the
-power of two `2^e` that the matrix was divided by.
+factorisation, `gesvd`'s non-convergence code or `1` where the Jacobi sweep reaches its sweep cap,
+`1` where a `σ̂` is not finite, or `0`, `rank` the number of singular values above the cutoff
+`rtol · σ̂₁` of [`SVDFactorization`](@ref), by default `√m · eps(real(TF)) · σ̂₁`, and 0 where
+`info ≠ 0`, and `scale_exponent` the exponent `e` of the power of two `2^e` that the matrix was
+divided by. A `BlasFloat` matrix is factorised by LAPACK `gesvd`, another element type by
+one-sided Jacobi sweeps (`generic_dense_svd!`).
 """
 struct DenseSVD{A <: AbstractMatrix, S <: AbstractVector, W <: AbstractVector,
     RW <: AbstractVector, T <: AbstractVector,
@@ -938,9 +940,11 @@ headroom(n::Integer) = 2 + 8sizeof(Int) - leading_zeros(n - 1)
 # the solve divides by `σ̂` itself, as it does without this exponent.
 function divisor_exponent(y::AbstractVector, σ̂::AbstractVector, rank::Integer)
     c = coordinate_bound(eltype(y), length(y))
-    q = zero(real(eltype(y)))
+    Acc = svd_acc_type(eltype(y))
+    AccR = real(Acc)
+    q = zero(AccR)
     @inbounds for j in 1:rank
-        q = max(q, coordinate_ratio(y[j], σ̂[j], c))
+        q = max(q, coordinate_ratio(Acc(y[j]), AccR(σ̂[j]), c))
     end
     return shift_exponent(q)
 end

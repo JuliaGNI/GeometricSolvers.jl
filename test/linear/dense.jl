@@ -1,9 +1,10 @@
 using GeometricSolvers
 using GeometricSolvers: DenseLU, DenseQR, DenseSVD, DeviceLU, DeviceQR, DeviceSVD,
-                        factor_eltype, factorize!!, dense_factor, ldiv!!, returncode
+                        factor_diagnostics, factor_eltype, factorize!!, dense_factor,
+                        init_linear, ldiv!!, returncode
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
-using LinearAlgebra: BlasFloat, BlasInt, Diagonal, I, norm, opnorm, qr
+using LinearAlgebra: BlasFloat, BlasInt, Diagonal, I, cond, norm, opnorm, qr
 using Random: Xoshiro
 using Test
 
@@ -215,20 +216,13 @@ end
         end
 
         xb = zeros(BigFloat, 4)
-        for (m, D) in ((LUFactorization(), DenseLU), (QRFactorization(), DenseQR))
+        for (m, D) in ((LUFactorization(), DenseLU), (QRFactorization(), DenseQR),
+            (SVDFactorization(), DenseSVD))
             fac = dense_factor(m, nothing, xb, nothing)
             w = which(factorize!!, Tuple{typeof(fac), typeof(m), typeof(fac.factors)})
             @test !(w.sig <: Tuple{Any, D{<:StridedMatrix{<:BlasFloat}}, Any, Any})
             @test w.sig <: Tuple{Any, D{<:AbstractMatrix}, Any, Any}
         end
-    end
-
-    @testset "no SVD on BigFloat" begin
-        x = zeros(BigFloat, 4)
-        m = SVDFactorization()
-        fac = dense_factor(m, nothing, x, nothing)
-        copyto!(fac.factors, Matrix{BigFloat}(I, 4, 4))
-        @test_throws MethodError factorize!!(fac, m, fac.factors)
     end
 end
 
@@ -244,7 +238,7 @@ end
             A = bigfloat_matrix(rng, n, κ_target)
             b = randn(rng, BigFloat, n)
             x_ref, κ = bigfloat_ref_and_cond(A, b)
-            for m in (LUFactorization(), QRFactorization())
+            for m in (LUFactorization(), QRFactorization(), SVDFactorization())
                 fac = dense_factor(m, nothing, x, nothing)
                 copyto!(fac.factors, A)
                 fac = factorize!!(fac, m, fac.factors)
@@ -255,6 +249,314 @@ end
                 @test err <= 4 * n * ε * κ
             end
         end
+    end
+end
+
+@testset "Generic DenseSVD (Float16, ComplexF16, BigFloat, Complex{BigFloat})" begin
+    @testset "square and rectangular reconstruction, orthogonality and ldiv!! ($T)" for T in GENERIC_ELTYPES
+        rng = Xoshiro(450 + hash(T))
+        R = real(T)
+        W = T <: Complex ? ComplexF64 : Float64
+        m_svd = SVDFactorization()
+
+        for (m, n) in ((1, 1), (4, 4), (8, 8), (7, 4), (12, 3))
+            Q1_raw = T <: Complex ? Complex.(randn(rng, m, n), randn(rng, m, n)) :
+                     randn(rng, m, n)
+            Q2_raw = T <: Complex ? Complex.(randn(rng, n, n), randn(rng, n, n)) :
+                     randn(rng, n, n)
+            Q1 = Matrix(qr(Q1_raw).Q)
+            Q2 = Matrix(qr(Q2_raw).Q)
+            σ_target = n == 1 ? [2.0] : [10.0^(-(i - 1) / (n - 1)) for i in 1:n]
+            A = T.(Q1 * Diagonal(σ_target) * Q2')
+            A0 = copy(A)
+            fac = m == n ? dense_factor(m_svd, nothing, zeros(T, n), nothing) :
+                  init_linear(m_svd, nothing, zeros(T, n), m)
+            fac = @inferred factorize!!(fac, m_svd, A)
+            @test A == A0
+            @test fac.info == 0
+            @test fac.rank == n
+            @test returncode(fac) === SUCCESS
+            @test issorted(fac.S; rev = true)
+            @test all(isfinite, fac.U) && all(isfinite, fac.S) && all(isfinite, fac.VT)
+
+            if R === Float16
+                rec = W.(fac.U) * Diagonal(Float64.(fac.S)) * W.(fac.VT)
+                @test norm(rec - W.(A)) <= 16 * m * Float64(eps(R)) * norm(W.(A))
+                @test norm(W.(fac.U)' * W.(fac.U) - I) <= 16 * m * Float64(eps(R))
+                @test norm(W.(fac.VT) * W.(fac.VT)' - I) <= 16 * n * Float64(eps(R))
+            else
+                rec = fac.U * Diagonal(fac.S) * fac.VT
+                @test norm(rec - A) <= 16 * m * eps(R) * norm(A)
+                @test norm(fac.U' * fac.U - I) <= 16 * m * eps(R)
+                @test norm(fac.VT * fac.VT' - I) <= 16 * n * eps(R)
+            end
+
+            x_raw = T <: Complex ? Complex.(randn(rng, n), randn(rng, n)) : randn(rng, n)
+            x_true = T.(x_raw)
+            b = A * x_true
+            d = similar(x_true)
+            x_sol = @inferred ldiv!!(d, fac, b)
+            @test x_sol === d
+            @test eltype(x_sol) === T
+            if R === Float16
+                @test norm(W.(x_sol) - W.(x_true)) <=
+                      8 * Float64(eps(R)) * cond(W.(A)) * norm(W.(x_true))
+                @test norm(W.(A) * W.(x_sol) - W.(b)) <=
+                      16 * Float64(eps(R)) * norm(W.(A)) * norm(W.(x_sol))
+            else
+                @test norm(A * x_sol - b) <= 32 * m * eps(R) * norm(A) * norm(x_sol)
+                @test norm(x_sol - x_true) <= 64 * m * eps(R) * norm(x_true) * 1e3
+            end
+
+            # Aliasing: J === fac.factors and J === fac.U, and d === r for square
+            S_ref = copy(fac.S)
+            copyto!(fac.factors, A)
+            fac_alias = factorize!!(fac, m_svd, fac.factors)
+            @test fac_alias.info == 0 && fac_alias.rank == n
+            @test fac_alias.S == S_ref
+            copyto!(fac.U, A)
+            fac_u = factorize!!(fac, m_svd, fac.U)
+            @test fac_u.info == 0 && fac_u.rank == n
+            @test fac_u.S == S_ref
+            if m == n
+                d_in = copy(b)
+                @test ldiv!!(d_in, fac, d_in) === d_in
+                @test d_in == x_sol
+            end
+        end
+
+        # Direct rectangular m < n factorisation
+        A_wide = T[1 2 3 4; 5 6 7 8]
+        fac_w = init_linear(m_svd, nothing, zeros(T, 4), 2)
+        fac_w = factorize!!(fac_w, m_svd, A_wide)
+        @test fac_w.info == 0 && fac_w.rank == 2 && returncode(fac_w) === SUCCESS
+        @test all(iszero, fac_w.U[:, 3:4])
+        if R === Float16
+            rec_w = W.(fac_w.U) * Diagonal(Float64.(fac_w.S)) * W.(fac_w.VT)
+            @test norm(rec_w - W.(A_wide)) <= 32 * Float64(eps(R)) * norm(W.(A_wide))
+        else
+            rec_w = fac_w.U * Diagonal(fac_w.S) * fac_w.VT
+            @test norm(rec_w - A_wide) <= 32 * eps(R) * norm(A_wide)
+        end
+
+        if R === Float16
+            A4 = T.(T <: Complex ? Complex.(randn(rng, 4, 4), randn(rng, 4, 4)) :
+                    randn(rng, 4, 4))
+            b4 = T.(T <: Complex ? Complex.(randn(rng, 4), randn(rng, 4)) : randn(rng, 4))
+            d4 = similar(b4)
+            fac4 = dense_factor(m_svd, nothing, zeros(T, 4), nothing)
+            fac4 = factorize!!(fac4, m_svd, A4)
+            @test dense_factorize_allocs(fac4, m_svd, A4) == 0
+            @test dense_ldiv_allocs(d4, fac4, b4) == 0
+        end
+    end
+
+    @testset "rank-deficient, negligible-column guard, and factor_diagnostics ($T)" for T in GENERIC_ELTYPES
+        rng = Xoshiro(460 + hash(T))
+        R = real(T)
+        W = T <: Complex ? ComplexF64 : Float64
+        m_svd = SVDFactorization()
+
+        for (m, n, r) in ((8, 8, 3), (10, 5, 2))
+            B_raw = T <: Complex ? Complex.(randn(rng, m, r), randn(rng, m, r)) :
+                    randn(rng, m, r)
+            C_raw = T <: Complex ? Complex.(randn(rng, n, r), randn(rng, n, r)) :
+                    randn(rng, n, r)
+            A = T.(B_raw) * T.(C_raw)'
+            x0 = T.(T <: Complex ? Complex.(randn(rng, n), randn(rng, n)) : randn(rng, n))
+            b = A * x0
+            fac = m == n ? dense_factor(m_svd, nothing, zeros(T, n), nothing) :
+                  init_linear(m_svd, nothing, zeros(T, n), m)
+            fac = factorize!!(fac, m_svd, A)
+            @test fac.info == 0
+            @test fac.rank == r
+            @test returncode(fac) === SUCCESS
+            @test all(iszero, fac.U[:, (r + 1):n])
+
+            d = zeros(T, n)
+            ldiv!!(d, fac, b)
+            @test all(isfinite, d)
+            if R === Float16
+                @test norm(W.(A) * W.(d) - W.(b)) <=
+                      16 * m * Float64(eps(R)) * opnorm(W.(A), 2) * norm(W.(d))
+                @test norm(W.(d)) <= (1 + 16 * m * Float64(eps(R))) * norm(W.(x0))
+            else
+                @test norm(A * d - b) <= 16 * m * eps(R) * norm(A) * norm(d)
+                @test norm(d) <= (1 + 16 * m * eps(R)) * norm(x0)
+            end
+        end
+
+        # Negligible-column guard matches StaticSVD
+        n = 4
+        ε = eps(R) / 2
+        A_neg = Matrix{T}(I, n, n)
+        A_neg[n, n] = zero(T)
+        A_neg[1, n] = T(ε)
+        fac_neg = factorize!!(
+            dense_factor(m_svd, nothing, zeros(T, n), nothing), m_svd, A_neg)
+        @test fac_neg.info == 0
+        @test fac_neg.rank == n - 1
+        @test fac_neg.S[n] == ε
+
+        # Custom rtol
+        A_diag = Diagonal(T[one(T), T(0.1), T(0.01), T(0.001)]) |> Matrix
+        m_rtol = SVDFactorization(; rtol = 0.05)
+        fac_rtol = factorize!!(
+            dense_factor(m_rtol, nothing, zeros(T, 4), nothing), m_rtol, A_diag)
+        @test fac_rtol.info == 0 && fac_rtol.rank == 2
+
+        # factor_diagnostics on rank-1 rectangular matrix
+        A_rk1 = T[1 2; 2 4; 3 6]
+        fac_rk1 = factorize!!(
+            init_linear(m_svd, nothing, zeros(T, 2), 3), m_svd, A_rk1)
+        @test fac_rk1.info == 0 && fac_rk1.rank == 1
+        rk_in, rel_in = factor_diagnostics(fac_rk1, T[1, 2, 3])
+        @test rk_in == 1 && rel_in <= 16 * eps(R)
+        rk_out, rel_out = factor_diagnostics(fac_rk1, T[1, -2, 1])
+        @test rk_out == 1 && isapprox(rel_out, one(R); rtol = 16 * eps(R))
+    end
+
+    @testset "zero, empty, and non-finite matrices ($T)" for T in GENERIC_ELTYPES
+        R = real(T)
+        m_svd = SVDFactorization()
+
+        # Zero square and rectangular
+        for (m, n) in ((4, 4), (6, 3))
+            A_z = zeros(T, m, n)
+            fac = m == n ? dense_factor(m_svd, nothing, zeros(T, n), nothing) :
+                  init_linear(m_svd, nothing, zeros(T, n), m)
+            fac = factorize!!(fac, m_svd, A_z)
+            @test fac.info == 0 && fac.rank == 0 && returncode(fac) === SUCCESS
+            d = ones(T, n)
+            ldiv!!(d, fac, ones(T, m))
+            @test d == zeros(T, n)
+        end
+
+        # Empty shapes: 0×0, 3×0, 0×3
+        for (m, n) in ((0, 0), (3, 0), (0, 3))
+            A_e = zeros(T, m, n)
+            fac = m == n ? dense_factor(m_svd, nothing, zeros(T, n), nothing) :
+                  init_linear(m_svd, nothing, zeros(T, n), m)
+            fac = factorize!!(fac, m_svd, A_e)
+            @test fac.info == 0 && fac.rank == 0 && returncode(fac) === SUCCESS
+            d = ones(T, n)
+            ldiv!!(d, fac, zeros(T, m))
+            @test d == zeros(T, n)
+        end
+
+        # Non-finite entries: info = 1, rank = 0, zero step, U/S/VT untouched
+        for bad in (R(NaN), R(Inf), -R(Inf))
+            A_bad = T[2 1; 1 3]
+            A_bad[2, 1] = T(bad)
+            fac = dense_factor(m_svd, nothing, zeros(T, 2), nothing)
+            fill!(fac.U, T(7))
+            fill!(fac.S, R(7))
+            fill!(fac.VT, T(7))
+            fac = factorize!!(fac, m_svd, A_bad)
+            @test fac.info == 1 && fac.rank == 0 && returncode(fac) === SINGULAR
+            @test all(==(T(7)), fac.U) && all(==(R(7)), fac.S) && all(==(T(7)), fac.VT)
+            d = ones(T, 2)
+            ldiv!!(d, fac, ones(T, 2))
+            @test d == zeros(T, 2)
+        end
+    end
+
+    @testset "subnormal Float16 / ComplexF16 and extreme-scale BigFloat / Complex{BigFloat}" begin
+        m_svd = SVDFactorization()
+
+        for T in HALF_ELTYPES
+            R = real(T)
+            E = exponent(floatmin(R)) - 8
+            B = T[i + j for i in 1:4, j in 1:4]
+            A = ldexp(one(R), E) * B
+            @test all(x -> abs(x) < floatmin(R), A)
+            fac_sub = factorize!!(
+                dense_factor(m_svd, nothing, zeros(T, 4), nothing), m_svd, A)
+            fac_ref = factorize!!(
+                dense_factor(m_svd, nothing, zeros(T, 4), nothing), m_svd, B)
+            @test fac_sub.info == 0 && fac_sub.rank == fac_ref.rank
+            @test all(isfinite, fac_sub.U) && all(isfinite, fac_sub.VT) &&
+                  all(isfinite, fac_sub.S)
+            @test fac_sub.U == fac_ref.U && fac_sub.VT == fac_ref.VT
+            @test all(abs.(fac_sub.S .- ldexp.(fac_ref.S, E)) .<= 8 * nextfloat(zero(R)))
+        end
+
+        for T in (BigFloat, Complex{BigFloat}), exp_s in (-5000, 5000)
+
+            A0 = T[2 1 0; 1 3 1; 0 1 4]
+            A = ldexp(one(BigFloat), exp_s) .* A0
+            b = T[1, -2, 3]
+            fac = factorize!!(
+                dense_factor(m_svd, nothing, zeros(T, 3), nothing), m_svd, A)
+            @test fac.info == 0 && fac.rank == 3 && returncode(fac) === SUCCESS
+            @test fac.scale_exponent == exp_s + 2
+            d = similar(b)
+            ldiv!!(d, fac, b)
+            @test all(isfinite, d)
+            @test norm(A * d - b) <= 64 * eps(BigFloat) * norm(b)
+        end
+    end
+
+    @testset "Float16 rtol=0, divisor shift, nullnorm and lm_svd_step edge cases" begin
+        # Near-parallel small columns under rtol = 0 must still be rotated
+        a = Float16(2^-12)
+        A_rtol = Float16[1 0 0; 0 a a; 0 0 0]
+        b_rtol = Float16[0, a, 0]
+        m0 = SVDFactorization(; rtol = 0)
+        fac_rtol = factorize!!(
+            dense_factor(m0, nothing, zeros(Float16, 3), nothing), m0, A_rtol)
+        @test fac_rtol.info == 0 && fac_rtol.rank == 2
+        @test norm(Float64.(fac_rtol.U[:, 1:2])' * Float64.(fac_rtol.U[:, 1:2]) - I) <=
+              4 * Float64(eps(Float16))
+        x_rtol = ldiv!!(zeros(Float16, 3), fac_rtol, b_rtol)
+        @test isapprox(Float64.(x_rtol), [0.0, 0.5, 0.5]; rtol = 4 * Float64(eps(Float16)))
+
+        # divisor_exponent and shifted division must stay finite for small Float16 σ̂ under rtol = 0
+        A_shift = Float16[32768 0; 0 Float16(2^-9)]
+        fac_shift = factorize!!(
+            dense_factor(m0, nothing, zeros(Float16, 2), nothing), m0, A_shift)
+        @test fac_shift.info == 0 && fac_shift.rank == 2
+        @test ldiv!!(zeros(Float16, 2), fac_shift, Float16[0, 64]) == Float16[0, 32768]
+        @test ldiv!!(zeros(Float16, 2), fac_shift, Float16[16384, 64]) ==
+              Float16[0.5, 32768]
+
+        # Normalised 64×64 Hadamard matrix: u₁ᴴ r exceeds floatmax(Float16) while results are finite
+        H = Float64[1;;]
+        for _ in 1:6
+            H = [H H; H -H]
+        end
+        H64 = Float16.(H ./ 8)
+
+        # dense_svd_nullnorm! keeps s = u_jᴴ r in Float32
+        r_big = fill(Float16(10000), 64)
+        p_buf = zeros(Float16, 64)
+        @test GeometricSolvers.dense_svd_nullnorm!(p_buf, H64, 1, r_big) == Float16(0)
+        @test min_allocated(GeometricSolvers.dense_svd_nullnorm!, p_buf, H64, 1, r_big) == 0
+
+        # lm_svd_step keeps y_j, c_j and the VTᴴ c accumulation in Float32
+        m_svd = SVDFactorization()
+        fac_lm = factorize!!(
+            dense_factor(m_svd, nothing, zeros(Float16, 64), nothing), m_svd,
+            Float16(100) * H64)
+        δ_lm = zeros(Float16, 64)
+        GeometricSolvers.lm_svd_step(δ_lm, fac_lm, r_big, Float16(1.0))
+        @test all(isfinite, δ_lm)
+        @test isapprox(Float64(δ_lm[1]), -800.0; rtol = 8 * Float64(eps(Float16)))
+        @test min_allocated(
+            GeometricSolvers.lm_svd_step, δ_lm, fac_lm, r_big, Float16(1.0)) == 0
+
+        # Accumulating 64 terms of different magnitudes in VTᴴ c must not stall in Float16
+        fac_acc = factorize!!(
+            dense_factor(m_svd, nothing, zeros(Float16, 64), nothing), m_svd,
+            Matrix{Float16}(I, 64, 64))
+        fac_acc.U .= Matrix{Float16}(I, 64, 64)
+        fac_acc.VT .= H64
+        fac_acc.rwork .= one(Float16)
+        Fx_acc = Float16[1000.0; fill(Float16(0.2), 63)]
+        δ_acc = zeros(Float16, 64)
+        GeometricSolvers.lm_svd_step(δ_acc, fac_acc, Fx_acc, Float16(0.0))
+        δ_acc_ref = -(Float64.(H64)' * Float64.(Fx_acc))
+        @test isapprox(Float64(δ_acc[1]), δ_acc_ref[1]; rtol = 2 * Float64(eps(Float16)))
     end
 end
 

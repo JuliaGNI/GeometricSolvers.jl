@@ -19,6 +19,8 @@ using LinearAlgebra: Diagonal, I
 
 const REAL_ELTYPES = (Float32, Float64)
 const ELTYPES = (Float32, Float64, ComplexF32, ComplexF64)
+const HALF_ELTYPES = (Float16, ComplexF16)
+const GENERIC_ELTYPES = (Float16, ComplexF16, BigFloat, Complex{BigFloat})
 const ARRAY_BACKENDS = (Array, JLArray)
 const KA_BACKEND = KernelAbstractions.CPU()
 
