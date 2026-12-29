@@ -675,6 +675,9 @@ function solve!(solver::NonlinearSolver{T, P, M, O, S, X, Q}, x,
         throw(ArgumentError(
             "keyword `b` is only supported for a `StationarityProblem` or a `BlockEliminated` `StationarityProblem`"))
     _check_callback(callback, solver.prob, solver.method)
+    if is_elim_stationarity_problem(P) && has_dual_type(typeof(b))
+        _refuse_callback(callback, "ForwardDiff.Dual inputs")
+    end
     refactorize && (solver.state = drop_factor!!(solver.state, solver.method))
     P <: StationarityProblem && return _solve_stationarity_solver!(solver, x, p, b, options)
     is_elim_stationarity_problem(P) &&

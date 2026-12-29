@@ -1342,9 +1342,15 @@ end
     dual_b = [ForwardDiff.Dual(T(0), one(T)), ForwardDiff.Dual(T(0), zero(T))]
     @test_throws refusal_dual solve(
         elim_st_d, T[1, 10], Newton(); b = dual_b, callback = cb)
-    solver_es_d = init(elim_st_d, T[1, 10], Newton())
-    @test_throws refusal_dual solve!(solver_es_d; b = dual_b, callback = cb)
-    @test solver_es_d.x == T[1, 10]
+    solver_es_d = init(elim_st_d, T[4, 2.0001], Newton(; reuse = 5, keep_factor = true))
+    solve!(solver_es_d)
+    x_es_d_before = copy(solver_es_d.x)
+    st_es_d_before = solver_es_d.state
+    @test st_es_d_before.outer_state.rule.age > 0
+    @test_throws refusal_dual solve!(
+        solver_es_d; b = dual_b, refactorize = true, callback = cb)
+    @test solver_es_d.x == x_es_d_before
+    @test solver_es_d.state === st_es_d_before
 
     vp_d = VariableProjection(
         LeastSquaresProblem(
