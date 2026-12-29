@@ -1,4 +1,4 @@
-using GeometricSolvers: norm2, rnorm, rdot, rmaxnorm
+using GeometricSolvers: norm2, rnorm, rdot, rmaxnorm, scaled_rdot
 using ForwardDiff: ForwardDiff, Dual
 using JET: JET, @test_opt
 using JLArrays: JLArray
@@ -292,4 +292,103 @@ end
     r = rnorm(SVector(Dual(3.0, 1.0), Dual(4.0, 0.0)))
     @test ForwardDiff.value(r) === 5.0
     @test abs(ForwardDiff.partials(r)[1] - 0.6) <= 8eps()
+end
+
+@testset "scaled_rdot across ELTYPES, backends, scalars and extreme scales" begin
+    for T in ELTYPES, AT in (ARRAY_BACKENDS..., SVector)
+
+        R = real(T)
+        for top in range_tops(R)
+            v = range_vector(T, top)
+            w = reverse(v)
+            e = exponent(top)
+            a = AT === SVector ? SVector{4}(v) : AT(v)
+            b = AT === SVector ? SVector{4}(w) : AT(w)
+            val = scaled_rdot(a, -e, b, -e)
+            ref = real(sum(conj.(big.(v) .* exp2(big(-e))) .* (big.(w) .* exp2(big(-e)))))
+            @test val isa R
+            @test isfinite(val)
+            @test abs(val - ref) <= 8 * eps(R) * abs(ref)
+        end
+    end
+
+    for T in ELTYPES
+        R = real(T)
+        @test scaled_rdot(T[], 0, T[], 0) === zero(R)
+        a_sc = T(floatmin(R) / 8) + (T <: Complex ? T(im) * T(floatmin(R) / 4) : zero(T))
+        b_sc = T(floatmax(R) / 8) - (T <: Complex ? T(im) * T(floatmax(R) / 4) : zero(T))
+        ea = exponent(rnorm(a_sc))
+        eb = exponent(rnorm(b_sc))
+        val = @inferred scaled_rdot(a_sc, -ea, b_sc, -eb)
+        ref = real(conj(big(a_sc) * exp2(big(-ea))) * (big(b_sc) * exp2(big(-eb))))
+        @test val isa R
+        @test abs(val - ref) <= 8 * eps(R) * abs(ref)
+
+        a_sv = SVector{4, T}(range_vector(T, floatmin(R) / 4))
+        b_sv = SVector{4, T}(range_vector(T, floatmax(R) / 4))
+        e_lo = exponent(floatmin(R) / 4)
+        e_hi = exponent(floatmax(R) / 4)
+        a_v, b_v = Vector(a_sv), Vector(b_sv)
+        @test @inferred(scaled_rdot(a_sv, -e_lo, b_sv, -e_hi)) isa R
+        @test min_allocated(collect, a_sv) > 0
+        @test min_allocated(scaled_rdot, a_sc, -ea, b_sc, -eb) == 0
+        @test min_allocated(scaled_rdot, a_sv, -e_lo, b_sv, -e_hi) == 0
+        @test min_allocated(scaled_rdot, a_v, -e_lo, b_v, -e_hi) == 0
+        @jet begin
+            @test_opt scaled_rdot(a_sc, -ea, b_sc, -eb)
+            @test_opt scaled_rdot(a_sv, -e_lo, b_sv, -e_hi)
+            @test_opt scaled_rdot(a_v, -e_lo, b_v, -e_hi)
+        end
+    end
+
+    @test_throws r"^DimensionMismatch: scaled_rdot arguments have different axes$" scaled_rdot(
+        [1.0], 0, [1.0, 2.0], 0)
+    @test_throws r"^DimensionMismatch: scaled_rdot arguments have different axes$" scaled_rdot(
+        [1.0, 2.0], 0, [1.0 2.0], 0)
+end
+
+@testset "scaled_rdot of long Float16 and ComplexF16 vectors" begin
+    # Products that underflow completely in `Float16` (`(2^-13)^2 = 2^-26 < 2^-24`) still
+    # accumulate accurately because `ScaledRealProduct` widens to `Float32` before scaling and `*`.
+    v_u = fill(Float16(2.0^-13), 10^5)
+    d_u = @inferred scaled_rdot(v_u, 0, v_u, 0)
+    @test d_u isa Float16
+    @test isapprox(d_u, Float16(1e5 * 2.0^-26); rtol = 2 * eps(Float16))
+
+    vc_u = fill(ComplexF16(Float16(2.0^-13), Float16(2.0^-13)), 10^5)
+    dc_u = @inferred scaled_rdot(vc_u, 0, vc_u, 0)
+    @test dc_u isa Float16
+    @test isapprox(dc_u, Float16(2e5 * 2.0^-26); rtol = 2 * eps(Float16))
+
+    # Shifted-exponent scaling where `ldexp2(x, -e)^2` would lose subnormal precision in `Float16`.
+    v_s = fill(Float16(1.3), 10^6)
+    e_s = exponent(rnorm(v_s))
+    d_s = @inferred scaled_rdot(v_s, -e_s, v_s, -e_s)
+    ref_s = Float16(1e6 * (Float64(Float16(1.3)) * exp2(-e_s))^2)
+    @test d_s isa Float16
+    @test isapprox(d_s, ref_s; rtol = 4 * eps(Float16))
+
+    # Partial sum exceeds `floatmax(Float16)` (`512000 > 65504`) before cancelling to `512`.
+    a_ov = fill(Float16(16), 4000)
+    b_ov = [fill(Float16(16), 2000); fill(Float16(-16), 1999); Float16(16)]
+    @test @inferred(scaled_rdot(a_ov, 0, b_ov, 0)) === Float16(512)
+
+    @test min_allocated(scaled_rdot, v_u, 0, v_u, 0) == 0
+    @test min_allocated(scaled_rdot, vc_u, 0, vc_u, 0) == 0
+end
+
+@kernel function scaled_rdot_kernel!(d, xs, ys, ea::Int, eb::Int)
+    i = @index(Global)
+    @inbounds d[i] = scaled_rdot(xs[i], ea, ys[i], eb)
+end
+
+@testset "scaled_rdot of an SVector in a KernelAbstractions kernel, $T" for T in ELTYPES
+    R = real(T)
+    e = exponent(floatmin(R) / 4)
+    xs = [SVector{4}(range_vector(T, floatmin(R) / 4)) for _ in 1:8]
+    ys = [SVector{4}(reverse(range_vector(T, floatmin(R) / 4))) for _ in 1:8]
+    out = zeros(R, 8)
+    scaled_rdot_kernel!(KA_BACKEND)(out, xs, ys, -e, -e; ndrange = 8)
+    KernelAbstractions.synchronize(KA_BACKEND)
+    @test out == [scaled_rdot(xs[i], -e, ys[i], -e) for i in 1:8]
 end

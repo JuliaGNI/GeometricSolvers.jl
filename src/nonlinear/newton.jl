@@ -2229,18 +2229,13 @@ end
         δ, step_ok = lm_trial(trial, μ)
         if step_ok
             Jδ = mul!!(lm_Jδ(state.g), Jreg, δ)
-            pred = -2 * rdot(Fx, Jδ) - norm2(Jδ)
-            if pred <= zero(R)
-                Flin = axpby!!(lm_Ft(state.g), one(R), Fx, one(R), Jδ)
-                flin_norm = rnorm(Flin)
-                pred = (fnorm - flin_norm) * (fnorm + flin_norm)
-            end
+            pred_rel = lm_pred_rel(Fx, Jδ, fnorm, lm_Ft(state.g))
             x₊ = update_iterate!!(lm_xt(state.g), x, one(R), δ)
             F₊ = primal_residual!!(lm_Ft(state.g), prob, x₊, p)
             fnorm₊ = R(rnorm(F₊))
-            if isfinite(fnorm₊) && pred > zero(R)
-                ared = (fnorm - fnorm₊) * (fnorm + fnorm₊)
-                ρ = ared / pred
+            if isfinite(fnorm₊) && pred_rel > zero(R)
+                ared_rel = lm_norm_diff_rel(fnorm, fnorm₊)
+                ρ = ared_rel / pred_rel
                 if ρ > R(lm.ρ_accept)
                     limited = μ > R(lm.μ₀)
                     μ_next = max(μ * R(lm.μ_decrease), μ_min_eff)

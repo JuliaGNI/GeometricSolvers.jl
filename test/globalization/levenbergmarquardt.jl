@@ -30,7 +30,8 @@ using Test
 
 using GeometricSolvers
 using GeometricSolvers: LinearMethod, finish!!, init_state, lm_damping_diagonal,
-                        lm_svd_coord, norm2, rdot, rnorm, start!!, step!!
+                        lm_norm_diff_rel, lm_pred_rel, lm_svd_coord, norm2, rdot, rnorm,
+                        start!!, step!!
 
 include("../helpers/matrix.jl")
 include("../helpers/standard_cells.jl")
@@ -1077,7 +1078,9 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
     @testset "Check 6h: a non-finite damped step is a rejected trial" begin
         # `J = diag(1, 1e-6)` in `Float32` keeps `σ₂` above the factor's cutoff, and a residual of
         # `1e38` overflows the truncated step at `σ₂`: `1e38 / 1e-6` is `Inf`. That trial is a
-        # rejection, and the residual is not evaluated at the non-finite iterate it would build.
+        # rejection, and the residual is not evaluated at the non-finite iterate it would build;
+        # once `μ` brings the damped step into the finite range, the trial reduces `‖F‖` and is
+        # accepted.
         J = SMatrix{2, 2, Float32}([1.0 0.0; 0.0 1e-6])
         b = SVector{2, Float32}(-1.0e38, -1.0e38)
         finite_x = Bool[]
@@ -1091,19 +1094,22 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
         st = start!!(init_state(m, prob, x0, nothing), m, prob, x0, Fx, nothing, rnorm(Fx))
         empty!(finite_x)
         x1, _, _, info = step!!(st, m, prob, x0, Fx, nothing)
-        @test info.code == STALLED
-        @test x1 === x0
+        @test info.code == SUCCESS
+        @test info.failures >= 1
+        @test all(isfinite, x1)
+        @test info.fnorm < rnorm(Fx)
         # The rejections of a non-finite step cost no residual evaluation, so the loop evaluates
-        # `F` fewer times than it counts a failure.
+        # `F` fewer times than the total number of trials (`info.failures + 1`).
         @test !isempty(finite_x)
         @test all(finite_x)
-        @test length(finite_x) < Int(info.failures)
+        @test length(finite_x) < Int(info.failures) + 1
 
         # A scalar iterate is the 1×1 case of the same solve, whose step is one rotation and one
         # division rather than a call of `lm_qr_solve!`, and it reports a non-finite step as a
         # rejected trial the same way. `J = 1e-6` and a residual of `3e38` overflow the damped
-        # minimiser `-J F / (J² + μ)` in `Float32` until `μ` reaches the size of `J²`, so the
-        # smallest trials are non-finite and the loop raises `μ` until it stalls at `μ_max`.
+        # minimiser `-J F / (J² + μ)` in `Float32` until `μ` brings the step into the finite
+        # range, so the smallest trials are rejected without calling `F` and the first finite
+        # damped trial is accepted.
         for ls in (QRFactorization(), LUFactorization()),
             μ₀ in (1.0f-14, 1.0f-20)
 
@@ -1120,8 +1126,10 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
                 nothing, rnorm(Fx_s))
             empty!(scales)
             x_s1, _, _, info_s = step!!(st_s, m_s, prob_s, x_s, Fx_s, nothing)
-            @test info_s.code == STALLED
-            @test x_s1 === x_s
+            @test info_s.code == SUCCESS
+            @test info_s.failures >= 2
+            @test isfinite(x_s1)
+            @test info_s.fnorm < rnorm(Fx_s)
             @test !isempty(scales)
             @test all(scales)
             @test length(scales) < Int(info_s.failures)
@@ -1363,5 +1371,314 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
         end
         @test Newton(; globalization = LevenbergMarquardt(), refinement = false).refinement ===
               NoRefinement()
+    end
+
+    @testset "Scale-free pred and ared below √floatmin and above √floatmax" begin
+        # `pred_rel` and `ared_rel` are normalised by `‖F‖²`, so a residual below `√floatmin(R)`
+        # (including subnormals) does not underflow `pred` to zero, and a residual above
+        # `√floatmax(R)` does not overflow `ared` or `pred` to `Inf` (`Inf / Inf = NaN`).
+        for T in ELTYPES
+            R = real(T)
+            s_sub = ldexp(floatmin(R), -4)
+            s_tiny = ldexp(one(R), (3 * exponent(floatmin(R))) ÷ 4)
+            s_huge = ldexp(one(R), exponent(floatmax(R)) ÷ 2 + exponent(floatmax(R)) ÷ 16)
+            J = SMatrix{2, 2, T}(T(2), T(0.3), T(-0.2), T(3)) +
+                (T <: Complex ? SMatrix{2, 2, T}(T(0), T(0.4im), T(-0.3im), T(0)) :
+                 zero(SMatrix{2, 2, T}))
+            opts_zero = Options(R; f_abstol = zero(R), x_abstol = zero(R),
+                f_reltol = zero(R), x_reltol = zero(R))
+
+            # R1 static vector across subnormal, tiny and huge scales with zero tolerances.
+            for scale in (s_sub, s_tiny, s_huge),
+                ls in (SVDFactorization(), QRFactorization(), LUFactorization()),
+                sc in (:none, :diagonal)
+                x_star = SVector{2, T}(T(1), T(-2)) .* scale
+                b = J * x_star
+                x0 = SVector{2, T}(T(2), T(-1)) .* scale
+                prob = NonlinearProblem((x, _) -> J * x - b, (_, _) -> J)
+                m = Newton(;
+                    linsolve = ls,
+                    globalization = LevenbergMarquardt(R; scaling = sc,
+                        ρ_accept = R(0.25)))
+                f0 = rnorm(prob.F(x0, nothing))
+                x, st = solve(prob, x0, m, nothing; options = opts_zero)
+                @test st.code == SUCCESS
+                @test st.iterations >= 1
+                @test st.fnorm < f0
+                @test norm(x - x_star) <= 100 * eps(R) * norm(x_star)
+            end
+
+            # R1 scalar iterate at tiny and huge scales (zero absolute tolerances, plus all-zero
+            # tolerances on an exact-root real system).
+            Js = T(3) + (T <: Complex ? T(im) : zero(T))
+            opts_abszero = Options(R; f_abstol = zero(R), x_abstol = zero(R),
+                f_reltol = 16 * eps(R), x_reltol = zero(R))
+            for scale in (s_tiny, s_huge),
+                ls in (SVDFactorization(), QRFactorization()),
+                sc in (:none, :diagonal)
+                x_star = T(1) * scale
+                bs = Js * x_star
+                x0 = T(2) * scale
+                prob = NonlinearProblem((x, _) -> Js * x - bs, (_, _) -> Js)
+                m = Newton(;
+                    linsolve = ls,
+                    globalization = LevenbergMarquardt(R; scaling = sc))
+                f0 = rnorm(prob.F(x0, nothing))
+                x, st = solve(prob, x0, m, nothing; options = opts_abszero)
+                @test st.code == SUCCESS
+                @test st.iterations >= 1
+                @test st.fnorm < f0
+                @test abs(x - x_star) <= 100 * eps(R) * abs(x_star)
+
+                # Exact-root scalar system with all four tolerances zero.
+                prob_exact = NonlinearProblem((x, _) -> T(2) * x - T(2) * x_star,
+                    (_, _) -> T(2))
+                xe, ste = solve(prob_exact, x0, m, nothing; options = opts_zero)
+                @test ste.code == SUCCESS
+                @test ste.iterations >= 1
+                @test abs(xe - x_star) <= 100 * eps(R) * abs(x_star)
+            end
+
+            # R3 array iterate (host `Array` and device `JLArray` under `allowscalar(false)`).
+            Jd = Matrix(J)
+            for scale in (s_tiny, s_huge)
+                x_star = Vector(SVector{2, T}(T(1), T(-2)) .* scale)
+                bd = Jd * x_star
+                x0 = Vector(SVector{2, T}(T(2), T(-1)) .* scale)
+                prob_r3 = NonlinearProblem(
+                    (F, x, _) -> (mul!(F, Jd, x); F .-= bd; nothing),
+                    (Jm, _, _) -> (copyto!(Jm, Jd); nothing))
+                for (ls, sc) in ((SVDFactorization(), :none), (QRFactorization(), :none),
+                    (QRFactorization(), :diagonal))
+                    m = Newton(;
+                        linsolve = ls,
+                        globalization = LevenbergMarquardt(R; scaling = sc))
+                    f0 = rnorm(Jd * x0 - bd)
+                    x, st = solve(prob_r3, copy(x0), m, nothing; options = opts_zero)
+                    @test st.code == SUCCESS
+                    @test st.iterations >= 1
+                    @test st.fnorm < f0
+                    @test norm(x - x_star) <= 100 * eps(R) * norm(x_star)
+                end
+
+                # Device array (`JLArray`) with `SVDFactorization()` and `scaling = :none`.
+                Jjl, bjl = JLArray(Jd), JLArray(bd)
+                prob_jl = NonlinearProblem(
+                    (F, x, _) -> (mul!(F, Jjl, x); F .-= bjl; nothing),
+                    (Jm, _, _) -> (copyto!(Jm, Jjl); nothing))
+                m_jl = Newton(;
+                    linsolve = SVDFactorization(),
+                    globalization = LevenbergMarquardt(R))
+                x_jl, st_jl = solve(prob_jl, JLArray(copy(x0)), m_jl, nothing;
+                    options = opts_zero)
+                @test st_jl.code == SUCCESS
+                @test st_jl.iterations >= 1
+                @test norm(Array(x_jl) - x_star) <= 100 * eps(R) * norm(x_star)
+            end
+
+            # Overdetermined `LeastSquaresProblem` at tiny and huge scales.
+            A = SMatrix{3, 2, T}(T(2), T(1), T(-0.5), T(0.3), T(3), T(1.2)) +
+                (T <: Complex ?
+                 SMatrix{3, 2, T}(T(0), T(0.2im), T(0), T(-0.1im), T(0), T(0.3im)) :
+                 zero(SMatrix{3, 2, T}))
+            for scale in (s_tiny, s_huge),
+                (ls, sc) in ((SVDFactorization(), :none), (QRFactorization(), :none),
+                    (QRFactorization(), :diagonal))
+
+                x_star = SVector{2, T}(T(1), T(-2)) .* scale
+                b = A * x_star
+                x0 = SVector{2, T}(T(2), T(-1)) .* scale
+                prob = LeastSquaresProblem((x, _) -> A * x - b, (_, _) -> A;
+                    output_length = 3)
+                m = Newton(;
+                    linsolve = ls,
+                    globalization = LevenbergMarquardt(R; scaling = sc))
+                x, st = solve(prob, x0, m, nothing;
+                    options = Options(R; f_abstol = zero(R), x_abstol = zero(R),
+                        f_reltol = sqrt(eps(R)), x_reltol = zero(R)))
+                @test st.code == SUCCESS
+                @test st.iterations >= 1
+                @test norm(x - x_star) <= 100 * sqrt(eps(R)) * norm(x_star)
+            end
+        end
+
+        # Nonlinear problems starting with `‖F(x0)‖ < √floatmin` and zero tolerances converge
+        # cleanly across multiple iterations with genuinely varying Jacobians.
+        for R in REAL_ELTYPES
+            scale = ldexp(one(R), (3 * exponent(floatmin(R))) ÷ 4)
+            u_star = SVector{2, R}(R(1.5), R(-0.7))
+            c1 = u_star[1] + u_star[1]^2
+            c2 = u_star[2] - R(0.5) * u_star[1] * u_star[2]
+            opts = Options(R; f_abstol = zero(R), x_abstol = zero(R),
+                f_reltol = zero(R), x_reltol = zero(R))
+
+            # Scaled-coordinate nonlinear problem: `‖x‖`, `‖F(x)‖ < √floatmin` while `u = x / scale`
+            # keeps the quadratic terms and Jacobian variation active at `O(1)`.
+            x_star = u_star * scale
+            x0 = SVector{2, R}(R(3.0), R(1.0)) * scale
+            F_nl(x, _) = begin
+                u = x / scale
+                SVector(
+                    (u[1] + u[1]^2 - c1) * scale,
+                    (u[2] - R(0.5) * u[1] * u[2] - c2) * scale)
+            end
+            prob = NonlinearProblem(F_nl)
+            @test rnorm(F_nl(x0, nothing)) < sqrt(floatmin(R))
+            for ls in (SVDFactorization(), QRFactorization())
+                x, st = solve(prob, x0,
+                    Newton(; linsolve = ls, globalization = LevenbergMarquardt(R)),
+                    nothing; options = opts)
+                @test st.code == SUCCESS
+                @test st.iterations > 1
+                @test norm(x - x_star) <= 100 * eps(R) * norm(x_star)
+            end
+
+            # Residual-scaled nonlinear problem at `x = O(1)` with `scaling = :diagonal`:
+            # both `‖F‖` and `‖J‖` start below `√floatmin`.
+            F_res(x, _) = scale .* SVector(
+                x[1] + x[1]^2 - c1,
+                x[2] - R(0.5) * x[1] * x[2] - c2)
+            prob_res = NonlinearProblem(F_res)
+            x0_res = SVector{2, R}(R(3.0), R(1.0))
+            @test rnorm(F_res(x0_res, nothing)) < sqrt(floatmin(R))
+            x_res, st_res = solve(prob_res, x0_res,
+                Newton(; linsolve = QRFactorization(),
+                    globalization = LevenbergMarquardt(R; scaling = :diagonal)),
+                nothing; options = opts)
+            @test st_res.code == SUCCESS
+            @test st_res.iterations > 1
+            @test norm(x_res - u_star) <= 100 * eps(R) * norm(u_star)
+        end
+
+        # Direct unit checks on `lm_pred_rel` and `lm_norm_diff_rel` edge cases.
+        for R in REAL_ELTYPES
+            s_tiny = ldexp(one(R), (3 * exponent(floatmin(R))) ÷ 4)
+            s_huge = ldexp(one(R), exponent(floatmax(R)) ÷ 2 + exponent(floatmax(R)) ÷ 16)
+            for s in (s_tiny, s_huge)
+                Fx = SVector{2, R}(s, R(0.5) * s)
+                fnorm = rnorm(Fx)
+                @test isapprox(lm_pred_rel(Fx, -Fx, fnorm, nothing), one(R);
+                    rtol = 8 * eps(R))
+                @test lm_pred_rel(Fx, zero(Fx), fnorm, nothing) === zero(R)
+                @test lm_pred_rel(Fx, Fx, fnorm, nothing) < zero(R)
+                @test isnan(lm_pred_rel(Fx, SVector{2, R}(R(Inf), zero(R)), fnorm, nothing))
+                @test isnan(lm_pred_rel(Fx, SVector{2, R}(R(NaN), zero(R)), fnorm, nothing))
+                @test isapprox(lm_norm_diff_rel(fnorm, fnorm / 2), R(0.75);
+                    rtol = 8 * eps(R))
+                @test lm_norm_diff_rel(fnorm, zero(R)) === one(R)
+                @test lm_norm_diff_rel(fnorm, fnorm) === zero(R)
+            end
+            # Non-finite or non-positive `fnorm` returns `NaN` without throwing on `exponent`.
+            @test isnan(lm_pred_rel(SVector{2, R}(R(Inf), zero(R)),
+                SVector{2, R}(-one(R), zero(R)), R(Inf), nothing))
+            @test isnan(lm_pred_rel(SVector{2, R}(zero(R), zero(R)),
+                SVector{2, R}(-one(R), zero(R)), zero(R), nothing))
+            # Huge `‖Jδ‖ / ‖F‖` is rejected (never positive).
+            Fx_lo = SVector{2, R}(s_tiny, zero(R))
+            Jδ_hi = SVector{2, R}(-s_huge, zero(R))
+            p_bad = lm_pred_rel(Fx_lo, Jδ_hi, rnorm(Fx_lo), nothing)
+            @test !(p_bad > zero(R))
+            # Tiny step `‖Jδ‖ ≪ ‖F‖` at tiny `‖F‖` keeps full relative `pred_rel`.
+            Jδ_small = -ldexp.(Fx_lo, -30)
+            p_small = lm_pred_rel(Fx_lo, Jδ_small, rnorm(Fx_lo), nothing)
+            @test isapprox(p_small, ldexp(one(R), -29) - ldexp(one(R), -60);
+                rtol = 8 * eps(R))
+            # Extreme scale separation where `2^Δ` underflows to zero still preserves a positive
+            # prediction (both on the scaled path and on the fast path), while orthogonal and
+            # opposing steps stay non-positive.
+            @test lm_pred_rel(s_huge, -s_tiny, s_huge, nothing) === nextfloat(zero(R))
+            s_fast = ldexp(one(R), (2 * exponent(floatmax(R))) ÷ 5)
+            j_fast = ldexp(one(R), (7 * exponent(floatmin(R))) ÷ 8)
+            @test lm_pred_rel(s_fast, -j_fast, s_fast, nothing) === nextfloat(zero(R))
+            @test !(lm_pred_rel(
+                SVector{2, R}(s_huge, zero(R)), SVector{2, R}(zero(R), s_tiny),
+                s_huge, nothing) > zero(R))
+            @test !(lm_pred_rel(s_huge, s_tiny, s_huge, nothing) > zero(R))
+        end
+
+        # Scalar QR solve with extreme scale separation (`Fx = 2^500`, `Jδ = -2^-880`) accepts
+        # the residual-reducing trial step instead of rejecting an underflowed `pred_rel`.
+        let s = ldexp(1.0, 500), j = ldexp(1.0, -700), h = ldexp(1.0, -180)
+            prob_sep = NonlinearProblem(
+                (x, _) -> s * (1 - (x / h)^2) + j * x,
+                (x, _) -> -2 * s * (x / h) / h + j)
+            m_sep = Newton(; linsolve = QRFactorization(),
+                globalization = LevenbergMarquardt(; μ₀ = ldexp(1.0, -20)))
+            x_sep, st_sep = solve(prob_sep, 0.0, m_sep)
+            @test st_sep.code == SUCCESS
+            @test st_sep.iterations >= 1
+            @test st_sep.fnorm < s
+            @test isapprox(x_sep, -h; rtol = 8 * eps(Float64))
+        end
+        @test lm_pred_rel(
+            Float16(32768), -ldexp(Float16(1), -15), Float16(32768), nothing) ===
+              nextfloat(zero(Float16))
+
+        # Long `Float16` vector exercises widened `scaled_rdot` inside `lm_pred_rel` without
+        # subnormal precision loss.
+        Fx16 = fill(Float16(1.3), 10^6)
+        fn16 = rnorm(Fx16)
+        buf16 = similar(Fx16)
+        @test isapprox(lm_pred_rel(Fx16, -Fx16, fn16, buf16), Float16(1);
+            rtol = 4 * eps(Float16))
+        @test isapprox(
+            lm_pred_rel(Fx16, -Float16(0.5) .* Fx16, fn16, buf16), Float16(0.75);
+            rtol = 4 * eps(Float16))
+
+        # Zero allocations on R1 (`Number`, `SVector`) and R3 (`Vector`) on the scaled path.
+        if Base.JLOptions().check_bounds != 1
+            @test min_allocated(collect, [1.0, 2.0]) > 0
+            for T in ELTYPES
+                R = real(T)
+                s_tiny = ldexp(one(R), (3 * exponent(floatmin(R))) ÷ 4)
+                s_huge = ldexp(one(R),
+                    exponent(floatmax(R)) ÷ 2 + exponent(floatmax(R)) ÷ 16)
+                J = SMatrix{2, 2, T}(T(2), T(0.3), T(-0.2), T(3))
+                Jd = Matrix(J)
+                Js = T(3)
+                for scale in (s_tiny, s_huge),
+                    (ls, sc) in ((SVDFactorization(), :none), (QRFactorization(), :none),
+                        (QRFactorization(), :diagonal))
+
+                    m = Newton(;
+                        linsolve = ls,
+                        globalization = LevenbergMarquardt(R; scaling = sc))
+                    # R1 SVector
+                    x_star = SVector{2, T}(T(1), T(-2)) .* scale
+                    b = J * x_star
+                    x0 = SVector{2, T}(T(2), T(-1)) .* scale
+                    prob1 = NonlinearProblem((x, _) -> J * x - b, (_, _) -> J)
+                    Fx1 = prob1.F(x0, nothing)
+                    st1 = start!!(init_state(m, prob1, x0, nothing), m, prob1, x0, Fx1,
+                        nothing, rnorm(Fx1))
+                    @test min_allocated(step!!, st1, m, prob1, x0, Fx1, nothing) == 0
+
+                    # R1 scalar
+                    xs = T(1) * scale
+                    bs = Js * xs
+                    x0s = T(2) * scale
+                    probs = NonlinearProblem((x, _) -> Js * x - bs, (_, _) -> Js)
+                    Fxs = probs.F(x0s, nothing)
+                    sts = start!!(init_state(m, probs, x0s, nothing), m, probs, x0s, Fxs,
+                        nothing, rnorm(Fxs))
+                    @test min_allocated(step!!, sts, m, probs, x0s, Fxs, nothing) == 0
+
+                    # R3 Vector
+                    bd = Vector(b)
+                    x0d = Vector(x0)
+                    prob3 = NonlinearProblem(
+                        (F, x, _) -> (mul!(F, Jd, x); F .-= bd; nothing),
+                        (Jm, _, _) -> (copyto!(Jm, Jd); nothing))
+                    solver = init(prob3, copy(x0d), m)
+                    @test min_allocated(solver, prob3, x0d) do s, pr, x0_
+                        copyto!(s.x, x0_)
+                        pr.F(s.state.Fx, s.x, nothing)
+                        st = start!!(s.state, s.method, pr, s.x, s.state.Fx, nothing,
+                            rnorm(s.state.Fx))
+                        return step!!(st, s.method, pr, s.x, s.state.Fx, nothing)
+                    end == 0
+                end
+            end
+        end
     end
 end

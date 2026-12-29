@@ -648,3 +648,64 @@ end
     δ = lm_svd_step(p.δ, p.fac, p.Fx, μ)
     return δ, (δ isa Number ? isfinite(δ) : all(isfinite, δ))
 end
+
+# Relative reduction `(‖F‖² - ‖F₊‖²) / ‖F‖² = ((‖F‖ - ‖F₊‖) / ‖F‖) · (1 + ‖F₊‖ / ‖F‖)`:
+# scale-free in `‖F‖`, so it neither underflows below `√floatmin` nor overflows above `√floatmax`,
+# and subtracts `fnorm - fnorm₊` before dividing so nearby norms keep full precision.
+@inline function lm_norm_diff_rel(fnorm::R, fnorm₊::R) where {R <: AbstractFloat}
+    return ((fnorm - fnorm₊) / fnorm) * (one(R) + fnorm₊ / fnorm)
+end
+
+# Relative predicted reduction `(‖F‖² - ‖F + Jδ‖²) / ‖F‖²`, scale-free in `‖F‖`. On the fast
+# path where `‖F‖²` stays inside the normal range and the unscaled inner product is finite and
+# above `length(Fx) * floatmin(R)`, it evaluates `(-2 rdot(F, Jδ) - norm2(Jδ)) / ‖F‖²` directly
+# unless a positive numerator underflows to zero. Outside that range it scales `F` and `Jδ` by
+# their own powers of two through `scaled_rdot` and `rnorm` so that the ratio neither underflows
+# below `√floatmin` nor overflows above `√floatmax`. When a positive scaled reduction underflows
+# the final `ldexp2` to zero, it saturates at `nextfloat(zero(R))` so the gain-ratio check keeps
+# the positive sign (any positive `lm_norm_diff_rel` is at least `eps(R) / 4 ≫ nextfloat(zero(R))`,
+# so `ρ > ρ_accept` for every `ρ_accept < 1`). When the quadratic expansion is non-positive, it
+# falls back to the scaled norm difference of `F + Jδ`.
+@inline function lm_pred_rel(Fx, Jδ, fnorm::R, Ft_buf) where {R <: AbstractFloat}
+    (isfinite(fnorm) && fnorm > zero(R)) || return R(NaN)
+    pred_rel = R(NaN)
+    fnorm2 = fnorm * fnorm
+    if isfinite(fnorm2) && fnorm2 >= floatmin(R) && fnorm2 <= floatmax(R) / 16
+        d = rdot(Fx, Jδ)
+        n2 = norm2(Jδ)
+        if isfinite(d) && isfinite(n2) && abs(d) >= length(Fx) * floatmin(R)
+            num = -2 * d - n2
+            cand = num / fnorm2
+            if isfinite(cand) && (cand != zero(R) || num <= zero(R))
+                pred_rel = cand
+            end
+        end
+    end
+    if isnan(pred_rel)
+        jδ_norm = R(rnorm(Jδ))
+        if iszero(jδ_norm)
+            return zero(R)
+        elseif !isfinite(jδ_norm)
+            return R(NaN)
+        end
+        e_f = exponent(fnorm)
+        e_j = exponent(jδ_norm)
+        fnorm_s = ldexp2(fnorm, -e_f)
+        jδ_norm_s = ldexp2(jδ_norm, -e_j)
+        d_s = scaled_rdot(Fx, -e_f, Jδ, -e_j)
+        Δ = e_j - e_f
+        a_s = d_s / (fnorm_s * fnorm_s)
+        q_s = jδ_norm_s / fnorm_s
+        pred_s = -2 * a_s - ldexp2(q_s * q_s, Δ)
+        pred_rel = ldexp2(pred_s, Δ)
+        if pred_s > zero(R) && iszero(pred_rel)
+            return nextfloat(zero(R))
+        end
+    end
+    if pred_rel <= zero(R)
+        Flin = axpby!!(Ft_buf, one(R), Fx, one(R), Jδ)
+        flin_norm = R(rnorm(Flin))
+        pred_rel = lm_norm_diff_rel(fnorm, flin_norm)
+    end
+    return pred_rel
+end
