@@ -7,7 +7,107 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
-## [Unreleased]
+## [0.1.11] — 2026-12-30
+
+### New Features
+
+- **The line searches serve any smooth objective through five public names: `linesearch`,
+  `LineSearchResult`, `φ`, `φ′` and `φφ′`.** A caller defines `φ` and `φ′` for a type of its own
+  and runs `GeometricSolvers.linesearch` along it; none of the names is exported. The new
+  `φφ′(lf, α)` returns the merit and the slope of one evaluation, and `StrongWolfe` evaluates its
+  trials through it. Its default method returns `(φ(lf, α), nothing)`, so a line function without
+  one keeps its evaluation counts.
+
+- **`Backtracking(; expand = false)` can lengthen an accepted first trial.** With `expand = true`
+  it extrapolates by a factor of at most 10 per trial, for at most three trials within `maxiter`
+  and the ceiling, and returns the best step. This serves a direction that is too short, such as an
+  unscaled gradient. The step of an inexact Newton solve is not lengthened.
+
+- **`StrongWolfe(; approximate = false)` can decide by the slope where the merit shows only
+  rounding.** With `approximate = true`, a trial whose merit is within the round-off of `φ(0)` is
+  accepted by the approximate Wolfe condition `φ′(α) ≤ (2c₁ − 1) φ′(0)` and the curvature
+  condition, and its code is `SUCCESS`. A minimisation can then reach a gradient far below
+  `√(eps |f|)`, where a test on values of the objective stops.
+
+  Both options are off by default, and the positional constructors leave them off, so no present
+  solve changes. Each option is a type parameter, `Backtracking{R, E}` and `StrongWolfe{R, A}`,
+  that is read as `ls.expand` and `ls.approximate`; the stored fields stay as they were.
+
+### Bug Fixes
+
+- **Support non-`BlasFloat` element types in `DenseSVD` (`SVDFactorization`).** Host `DenseSVD` now
+  factorises and solves for `BigFloat`, `Complex{BigFloat}`, `Float16`, `ComplexF16`, and other
+  non-`BlasFloat` matrices via one-sided round-robin Jacobi sweeps (`generic_dense_svd!`),
+  enabling mixed-precision `SVDFactorization(Float16)` at `Float32`, `Float64`, `ComplexF32`, and
+  `ComplexF64`, as well as `BigFloat` `VariableProjection` solves with `SVDFactorization()`.
+  Half-precision factorisations, solves, null-space residual projections, and
+  `LevenbergMarquardt` damped SVD steps accumulate in `Float32` / `ComplexF32` with zero heap
+  allocations, and `generic_dense_svd!` honours `rtol = 0` when rotating small columns.
+
+- **Prevent intermediate overflow in same-type wide (`m < n`) and half-precision SVD solves.**
+  Same-type `LinearProblem` solves with `m < n` and `DenseSVD` or `DeviceSVD` now shift singular
+  values by `divisor_exponent` / `ka_divisor_exponent` and unscale by `t - e` (matching `ldiv!!`),
+  and `divisor_exponent` and host SVD coordinate division widen `Float16` / `ComplexF16`
+  intermediates to `Float32` / `ComplexF32`, keeping solutions finite when small singular values
+  (such as under `rtol = 0`) would otherwise overflow intermediate coordinates `Vᴴ b / σ̂`.
+
+- **Scale-free predicted and actual reductions in `LevenbergMarquardt`.** The gain ratio
+  `ρ = ared / pred` is computed in coordinates normalised by `‖F(x)‖₂²` (with power-of-two scaling
+  through `scaled_rdot` and `rnorm` outside the safe square range), preventing `pred` from
+  underflowing to zero below `√floatmin` (around `1e-154` in `Float64` or `1e-19` in `Float32`)
+  and preventing `ared` and `pred` from overflowing to `Inf` above `√floatmax`. Solves with zero
+  absolute tolerances or extreme residual scales converge without rejecting every trial and
+  stalling, with zero heap allocations on static, scalar and host-array paths and full
+  compatibility with device arrays (`AbstractGPUArray`).
+
+- **Validate vector lengths in `ka_svd_backsolve!` and `backsolve!(::DeviceSVD, d)`.**
+  `ka_svd_backsolve!` throws `DimensionMismatch` unless `length(r) == m_rows` and
+  `length(d) == n` for an `(m_rows, n)` factor before returning on `n == 0` or launching kernels.
+  Both the generic `KernelAbstractions` and CUDA `CuVector` methods of `backsolve!(::DeviceSVD, d)`
+  validate `length(d) == m_rows` and pass `view(d, 1:n)` for rectangular (`m_rows != n`) factors.
+
+- **Dense, mixed-precision, and KA linear solves validate vector lengths against the factor.**
+  `ldiv!!` on `DenseFactor` (same-type and mixed-precision `T ≠ TF`) and the KernelAbstractions
+  backsolves (`ka_lu_backsolve!`, `ka_ldlt_backsolve!`, `ka_qr_backsolve!`, and `backsolve_shifted!`
+  for `DeviceQR`) now raise `DimensionMismatch` before indexing or branching when `r` or `d` does
+  not match the dimensions of `fac.factors`, instead of raising a `TypeError`, silently solving a
+  leading subblock, or reading out of bounds.
+
+- **`factorize!!` with `SVDFactorization` handles `0 × 0` static matrices.** It returns an empty
+  `StaticSVD` with `info = 0`, `rank = 0`, and `scale_exponent = 0` instead of throwing a
+  `BoundsError` on `σ[1]`.
+
+- **`gmres_solve!` returns `converged = false` for a non-finite right-hand-side norm.** A
+  non-finite `bnorm` (such as `Inf` or `NaN`) returns immediately after 0 iterations with `d = 0`
+  and `converged = false` instead of treating `Inf <= Inf` as converged.
+
+- **Static factor docstrings qualify `isbits` on `TF`.** `StaticLU`, `StaticSVD`, `StaticLDLT`,
+  and `StaticRectQR` document that the factor is `isbits` only for an `isbits` factor element type
+  `TF` (not `BigFloat`), matching `StaticCholesky`.
+
+- **`solve!` on a `ReparametrizedSolver` now accepts `refactorize = true` to drop a kept factor
+  before the next solve.** Added `drop_factor!!` methods for `StaticReparamState` and
+  `DenseReparamState` and the `refactorize::Bool = false` keyword on
+  `solve!(::ReparametrizedSolver, ...)` mirroring `NonlinearSolver`, so a caller using
+  `Newton(; reuse = k, keep_factor = true)` on a reparametrized problem can refresh its kept factor
+  when problem parameters change (K150).
+
+- **`GaussNewton` now accepts `best = Val(true)` and `best = Val(false)` with aggressive constant
+  propagation.** Forwarded `best` as a `Val` to `Newton` under `Base.@constprop :aggressive`,
+  matching `Newton` and `QuasiNewton` so callers passing `Val` or runtime keywords infer a concrete
+  `Newton` type instead of raising a `TypeError` (K187).
+
+- **Retired `KNOWN_ISSUES.md` after migrating open entries to GitHub issues, and resolved the
+  remaining nonlinear, test, and documentation backlog items.** Updated documentation and test
+  references from `KNOWN_ISSUES.md` to their GitHub issue numbers; documented the by-hand CUDA
+  vendor suite in `test/gpu/README.md` (K49); drew random matrices in `Float64`/`ComplexF64` before
+  converting to `T` in `test/helpers/own_kernel.jl` (K121, K122); generalised matrix-free solver
+  wording in docstrings and the regimes manual to `matrix_free` (K136) and updated the Krylov
+  keyword comment (K137); matched padded column headers in `test/verification/standard.jl` (K145);
+  added `Recording` coverage for `MeasuredSlope()` on rank-truncated `SVDFactorization(TF)` solves
+  with `TF != T` (K192); and advanced `st_alloc` past step 1 with state restoration in
+  `_r3_broyden_step_alloc_probe` so the allocation probe exercises accelerated Broyden steps
+  (K201).
 
 ### Changed
 
