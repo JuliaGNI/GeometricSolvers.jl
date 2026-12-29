@@ -93,12 +93,14 @@ struct ScaledRealProduct{S}
 end
 
 @inline function (m::ScaledRealProduct{S})(x, y) where {S}
-    return S(real(conj(ldexp2(x, m.ea)) * ldexp2(y, m.eb)))
+    xs = ldexp2(promote_type(typeof(x), S)(x), m.ea)
+    ys = ldexp2(promote_type(typeof(y), S)(y), m.eb)
+    return S(real(conj(xs) * ys))
 end
 
-# The real part of the inner product of `2^ea a` and `2^eb b`, accumulated in at least `Float32`
-# so that a `Float16` sum of O(1) entries does not overflow, and returned in
-# `real(promote_type(eltype(a), eltype(b)))`.
+# The real part of the inner product of `2^ea a` and `2^eb b`, widened and accumulated in at least
+# `Float32` so that a `Float16` product neither loses subnormal precision nor overflows its sum,
+# and returned in `real(promote_type(eltype(a), eltype(b)))`.
 function scaled_rdot(a, ea::Int, b, eb::Int)
     axes(a) == axes(b) ||
         throw(DimensionMismatch("scaled_rdot arguments have different axes"))

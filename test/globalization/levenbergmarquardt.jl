@@ -1502,25 +1502,52 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
             end
         end
 
-        # Nonlinear problem starting below `√floatmin` with zero tolerances converges cleanly.
+        # Nonlinear problems starting with `‖F(x0)‖ < √floatmin` and zero tolerances converge
+        # cleanly across multiple iterations with genuinely varying Jacobians.
         for R in REAL_ELTYPES
             scale = ldexp(one(R), (3 * exponent(floatmin(R))) ÷ 4)
-            x_star = SVector{2, R}(R(1.5) * scale, R(-0.7) * scale)
-            F_nl(x, _) = SVector(
-                x[1] + x[1]^2 - x_star[1],
-                x[2] - R(0.5) * x[1] * x[2] - x_star[2])
-            prob = NonlinearProblem(F_nl)
-            x0 = SVector{2, R}(R(3.0) * scale, R(1.0) * scale)
+            u_star = SVector{2, R}(R(1.5), R(-0.7))
+            c1 = u_star[1] + u_star[1]^2
+            c2 = u_star[2] - R(0.5) * u_star[1] * u_star[2]
             opts = Options(R; f_abstol = zero(R), x_abstol = zero(R),
                 f_reltol = zero(R), x_reltol = zero(R))
+
+            # Scaled-coordinate nonlinear problem: `‖x‖`, `‖F(x)‖ < √floatmin` while `u = x / scale`
+            # keeps the quadratic terms and Jacobian variation active at `O(1)`.
+            x_star = u_star * scale
+            x0 = SVector{2, R}(R(3.0), R(1.0)) * scale
+            F_nl(x, _) = begin
+                u = x / scale
+                SVector(
+                    (u[1] + u[1]^2 - c1) * scale,
+                    (u[2] - R(0.5) * u[1] * u[2] - c2) * scale)
+            end
+            prob = NonlinearProblem(F_nl)
+            @test rnorm(F_nl(x0, nothing)) < sqrt(floatmin(R))
             for ls in (SVDFactorization(), QRFactorization())
                 x, st = solve(prob, x0,
                     Newton(; linsolve = ls, globalization = LevenbergMarquardt(R)),
                     nothing; options = opts)
                 @test st.code == SUCCESS
-                @test st.iterations >= 1
+                @test st.iterations > 1
                 @test norm(x - x_star) <= 100 * eps(R) * norm(x_star)
             end
+
+            # Residual-scaled nonlinear problem at `x = O(1)` with `scaling = :diagonal`:
+            # both `‖F‖` and `‖J‖` start below `√floatmin`.
+            F_res(x, _) = scale .* SVector(
+                x[1] + x[1]^2 - c1,
+                x[2] - R(0.5) * x[1] * x[2] - c2)
+            prob_res = NonlinearProblem(F_res)
+            x0_res = SVector{2, R}(R(3.0), R(1.0))
+            @test rnorm(F_res(x0_res, nothing)) < sqrt(floatmin(R))
+            x_res, st_res = solve(prob_res, x0_res,
+                Newton(; linsolve = QRFactorization(),
+                    globalization = LevenbergMarquardt(R; scaling = :diagonal)),
+                nothing; options = opts)
+            @test st_res.code == SUCCESS
+            @test st_res.iterations > 1
+            @test norm(x_res - u_star) <= 100 * eps(R) * norm(u_star)
         end
 
         # Direct unit checks on `lm_pred_rel` and `lm_norm_diff_rel` edge cases.
@@ -1557,6 +1584,17 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
             @test isapprox(p_small, ldexp(one(R), -29) - ldexp(one(R), -60);
                 rtol = 8 * eps(R))
         end
+
+        # Long `Float16` vector exercises widened `scaled_rdot` inside `lm_pred_rel` without
+        # subnormal precision loss.
+        Fx16 = fill(Float16(1.3), 10^6)
+        fn16 = rnorm(Fx16)
+        buf16 = similar(Fx16)
+        @test isapprox(lm_pred_rel(Fx16, -Fx16, fn16, buf16), Float16(1);
+            rtol = 4 * eps(Float16))
+        @test isapprox(
+            lm_pred_rel(Fx16, -Float16(0.5) .* Fx16, fn16, buf16), Float16(0.75);
+            rtol = 4 * eps(Float16))
 
         # Zero allocations on R1 (`Number`, `SVector`) and R3 (`Vector`) on the scaled path.
         if Base.JLOptions().check_bounds != 1

@@ -347,6 +347,36 @@ end
         [1.0, 2.0], 0, [1.0 2.0], 0)
 end
 
+@testset "scaled_rdot of long Float16 and ComplexF16 vectors" begin
+    # Products that underflow completely in `Float16` (`(2^-13)^2 = 2^-26 < 2^-24`) still
+    # accumulate accurately because `ScaledRealProduct` widens to `Float32` before scaling and `*`.
+    v_u = fill(Float16(2.0^-13), 10^5)
+    d_u = @inferred scaled_rdot(v_u, 0, v_u, 0)
+    @test d_u isa Float16
+    @test isapprox(d_u, Float16(1e5 * 2.0^-26); rtol = 2 * eps(Float16))
+
+    vc_u = fill(ComplexF16(Float16(2.0^-13), Float16(2.0^-13)), 10^5)
+    dc_u = @inferred scaled_rdot(vc_u, 0, vc_u, 0)
+    @test dc_u isa Float16
+    @test isapprox(dc_u, Float16(2e5 * 2.0^-26); rtol = 2 * eps(Float16))
+
+    # Shifted-exponent scaling where `ldexp2(x, -e)^2` would lose subnormal precision in `Float16`.
+    v_s = fill(Float16(1.3), 10^6)
+    e_s = exponent(rnorm(v_s))
+    d_s = @inferred scaled_rdot(v_s, -e_s, v_s, -e_s)
+    ref_s = Float16(1e6 * (Float64(Float16(1.3)) * exp2(-e_s))^2)
+    @test d_s isa Float16
+    @test isapprox(d_s, ref_s; rtol = 4 * eps(Float16))
+
+    # Partial sum exceeds `floatmax(Float16)` (`512000 > 65504`) before cancelling to `512`.
+    a_ov = fill(Float16(16), 4000)
+    b_ov = [fill(Float16(16), 2000); fill(Float16(-16), 1999); Float16(16)]
+    @test @inferred(scaled_rdot(a_ov, 0, b_ov, 0)) === Float16(512)
+
+    @test min_allocated(scaled_rdot, v_u, 0, v_u, 0) == 0
+    @test min_allocated(scaled_rdot, vc_u, 0, vc_u, 0) == 0
+end
+
 @kernel function scaled_rdot_kernel!(d, xs, ys, ea::Int, eb::Int)
     i = @index(Global)
     @inbounds d[i] = scaled_rdot(xs[i], ea, ys[i], eb)
