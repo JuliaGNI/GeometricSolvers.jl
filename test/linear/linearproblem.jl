@@ -925,8 +925,8 @@ end
     @test relerr(x, xref(A, b)) <= 1024 * eps(BigFloat)
 end
 
-@testset "Generic host SVD LinearProblem: $T, $m × $n" for T in (
-        Float16, Complex{Float16}, Complex{BigFloat}),
+@testset "Generic host SVD LinearProblem: $T, $m × $n" for T in filter(
+        T -> T !== BigFloat, GENERIC_ELTYPES),
     (m, n) in ((4, 4), (5, 3), (3, 5))
 
     A = wellcond(T, m, n)
@@ -934,7 +934,18 @@ end
     x, st, _ = lp_solve("Array", SVDFactorization(), A, b)
     @test st.code == SUCCESS
     @test eltype(x) === T
-    @test relerr(x, xref(A, b)) <= 1024 * eps(real(T))
+    tol = real(T) === Float16 ? 32 * eps(Float16) : 1024 * eps(real(T))
+    @test relerr(x, xref(A, b)) <= tol
+end
+
+@testset "Wide Float16 SVD LinearProblem scales coordinates by divisor_exponent" begin
+    A = Float16[128 0 0; 0 0.5 0]
+    b = Float16[0, 512]
+    x, st = solve!(init(LinearProblem(A), SVDFactorization()), b)
+    @test st.code == SUCCESS
+    @test st.rank == 2
+    @test eltype(x) === Float16
+    @test x == Float16[0, 1024, 0]
 end
 
 # Every method in its working precision and in a factorisation precision of `Float32` and

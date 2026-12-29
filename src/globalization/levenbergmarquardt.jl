@@ -264,19 +264,40 @@ function lm_svd_step(
     n = length(δ)
     rk = Int(fac.rank)
     e = Int(fac.scale_exponent)
-    fill!(δ, zero(T))
     U = fac.U
     VT = fac.VT
     AccT = svd_acc_type(T)
+    if AccT === T
+        fill!(δ, zero(T))
+        @inbounds for j in 1:rk
+            y_j = zero(T)
+            for i in 1:m
+                y_j += T(conj(U[i, j])) * Fx[i]
+            end
+            c_j = -lm_svd_coord(R(fac.rwork[j]), e, y_j, μ)
+            for i in 1:n
+                δ[i] += T(conj(VT[j, i])) * c_j
+            end
+        end
+        return δ
+    end
+    iszero(rk) && return fill!(δ, zero(T))
+    AccR = real(AccT)
+    damping = AccR(lm_step_damping(μ))
+    c_buf = eltype(fac.work) === T ? reinterpret(AccT, fac.work) : fac.tmp
     @inbounds for j in 1:rk
         y_j = zero(AccT)
         for i in 1:m
             y_j += AccT(conj(U[i, j])) * AccT(Fx[i])
         end
-        c_j = -lm_svd_coord(R(fac.rwork[j]), e, T(y_j), μ)
-        for i in 1:n
-            δ[i] += T(conj(VT[j, i])) * c_j
+        c_buf[j] = -lm_svd_coord(AccR(fac.rwork[j]), e, y_j, damping)
+    end
+    @inbounds for i in 1:n
+        s = zero(AccT)
+        for j in 1:rk
+            s += AccT(conj(VT[j, i])) * AccT(c_buf[j])
         end
+        δ[i] = T(s)
     end
     return δ
 end

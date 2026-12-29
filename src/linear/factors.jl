@@ -273,7 +273,7 @@ The singular value decomposition factors `U * Diagonal(S) * VT` of a dense `m ×
 (`m ≥ n`), with `factors` the `m × n` Jacobian buffer in the factor element type, `U` the thin
 `m × n` and `VT` the `n × n` unitary factors, `S` the vector of the singular values `σ̂ · 2^e` of
 the matrix in the real factor type, which overflow to `Inf` where they exceed `floatmax`, `work`
-the LAPACK workspace buffer, `rwork` the real LAPACK workspace during `gesvd` and the singular
+the LAPACK workspace buffer (or half-precision accumulation buffer for `Float16` / `ComplexF16`), `rwork` the real LAPACK workspace during `gesvd` and the singular
 values `σ̂` of the matrix divided by `2^e` in its first `n` entries after factorisation, `tmp` the
 vector workspace buffer, `rhs` the right-hand-side buffer of the factor element type, which is
 `nothing` only where the working element type is the factor's and the problem is not a
@@ -940,9 +940,11 @@ headroom(n::Integer) = 2 + 8sizeof(Int) - leading_zeros(n - 1)
 # the solve divides by `σ̂` itself, as it does without this exponent.
 function divisor_exponent(y::AbstractVector, σ̂::AbstractVector, rank::Integer)
     c = coordinate_bound(eltype(y), length(y))
-    q = zero(real(eltype(y)))
+    Acc = svd_acc_type(eltype(y))
+    AccR = real(Acc)
+    q = zero(AccR)
     @inbounds for j in 1:rank
-        q = max(q, coordinate_ratio(y[j], σ̂[j], c))
+        q = max(q, coordinate_ratio(Acc(y[j]), AccR(σ̂[j]), c))
     end
     return shift_exponent(q)
 end

@@ -496,17 +496,19 @@ function wide_solve!(x::AbstractVector{T}, fac::Union{DenseSVD, DeviceSVD},
     c = fac.tmp
     σ̂ = svd_divisors(fac, m)
     if F === T
+        iszero(rk) && return fill!(x, zero(T))
         svd_matvec!(c, fac.VT, b)
-        wide_coordinates!(c, σ̂, rk, m)
+        t = wide_divisor_exponent(fac, c, σ̂, rk, m)
+        wide_coordinates!(c, σ̂, rk, m, t)
         svd_matvec!(x, fac.U, c)
-        iszero(e) || (x .= ldexp2.(x, -e))
+        iszero(t - e) || (x .= ldexp2.(x, t - e))
         return x
     end
     s = maximum(abs, b)
     iszero(s) && return fill!(x, zero(T))
     y .= F.(b ./ s)
     svd_matvec!(c, fac.VT, y)
-    wide_coordinates!(c, σ̂, rk, m)
+    wide_coordinates!(c, σ̂, rk, m, 0)
     z = fac.rhs::AbstractVector
     svd_matvec!(z, fac.U, c)
     frac, ex = frexp(s)
@@ -514,11 +516,34 @@ function wide_solve!(x::AbstractVector{T}, fac::Union{DenseSVD, DeviceSVD},
     return x
 end
 
-# The coordinates `Vᴴ b` divided by the singular values `σ̂` of the first `rk` directions, and zero
-# past them.
-function wide_coordinates!(c::AbstractVector, σ̂::AbstractVector, rk::Int, m::Int)
-    view(c, 1:rk) ./= view(σ̂, 1:rk)
-    fill!(view(c, (rk + 1):m), zero(eltype(c)))
+wide_divisor_exponent(::DenseSVD, c, σ̂, rk::Int, ::Int) = divisor_exponent(c, σ̂, rk)
+function wide_divisor_exponent(fac::DeviceSVD, c, σ̂, rk::Int, m::Int)
+    rk < m && fill!(view(c, (rk + 1):m), zero(eltype(c)))
+    return ka_divisor_exponent(fac, eltype(c), m)
+end
+
+# The coordinates `Vᴴ b` divided by the shifted singular values `σ̂ · 2^t` of the first `rk`
+# directions, and zero past them.
+function wide_coordinates!(
+        c::AbstractVector{F}, σ̂::AbstractVector, rk::Int, m::Int, t::Int = 0) where {F}
+    if !(c isa AbstractGPUArray)
+        Acc = svd_acc_type(F)
+        AccR = real(Acc)
+        @inbounds for i in 1:rk
+            σ = iszero(t) ? AccR(σ̂[i]) : ldexp2(AccR(σ̂[i]), t)
+            c[i] = F(Acc(c[i]) / σ)
+        end
+        @inbounds for i in (rk + 1):m
+            c[i] = zero(F)
+        end
+        return c
+    end
+    if iszero(t)
+        view(c, 1:rk) ./= view(σ̂, 1:rk)
+    else
+        view(c, 1:rk) .= view(c, 1:rk) ./ ldexp2.(view(σ̂, 1:rk), t)
+    end
+    rk < m && fill!(view(c, (rk + 1):m), zero(F))
     return c
 end
 

@@ -165,6 +165,10 @@ function svd_work_length(A::StridedMatrix{F}, S, U, VT, rwork) where {F <: BlasF
     lapack_gesvd(A, S, U, VT, work, rwork, BlasInt(-1))
     return Int(real(work[1]))
 end
+function svd_work_length(
+        A::AbstractMatrix{<:Union{Float16, ComplexF16}}, S, U, VT, rwork)
+    max(2, 2 * size(A, 2))
+end
 svd_work_length(A::AbstractMatrix, S, U, VT, rwork) = 1
 
 function ldlt_work_length(
@@ -374,7 +378,7 @@ end
 # in `V`, writes the non-increasing singular values `σ̂` of `J / 2^e` into `σ̂[1:n]`, and returns
 # whether the sweep converged within `JACOBI_MAX_SWEEPS`.
 function generic_dense_svd!(U::AbstractMatrix{F}, V::AbstractMatrix{F},
-        σ̂::AbstractVector{R}, m::Int, n::Int) where {F, R <: Real}
+        σ̂::AbstractVector{R}, m::Int, n::Int, rtol = nothing) where {F, R <: Real}
     AccF = svd_acc_type(F)
     AccR = real(AccF)
     fill!(V, zero(F))
@@ -384,6 +388,7 @@ function generic_dense_svd!(U::AbstractMatrix{F}, V::AbstractMatrix{F},
     converged = n <= 1
     if n >= 2
         tol = sqrt(AccR(m)) * AccR(eps(R))
+        cutoff = rtol === nothing ? tol : min(tol, AccR(rank_tolerance(rtol, m, R)))
         m_pad = n + Int(isodd(n))
         n_pairs = m_pad ÷ 2
         for _ in 1:JACOBI_MAX_SWEEPS
@@ -396,7 +401,7 @@ function generic_dense_svd!(U::AbstractMatrix{F}, V::AbstractMatrix{F},
                 αmax = max(αmax, s)
             end
             isfinite(αmax) || break
-            negligible = αmax * tol * tol
+            negligible = αmax * cutoff * cutoff
             rotations = 0
             for r in 0:(m_pad - 2), k in 0:(n_pairs - 1)
 
@@ -491,7 +496,7 @@ function factorize!!(fac::DenseSVD{<:AbstractMatrix{F}}, method::SVDFactorizatio
     end
     copyto!(fac.U, fac.factors)
     σ̂ = view(fac.rwork, 1:n)
-    converged = generic_dense_svd!(fac.U, fac.VT, σ̂, m, n)
+    converged = generic_dense_svd!(fac.U, fac.VT, σ̂, m, n, method.rtol)
     ok = converged && all(isfinite, σ̂)
     status = ok ? 0 : 1
     rank = ok ? svd_rank(σ̂, m, method.rtol) : 0
@@ -597,9 +602,11 @@ function svd_solve!(fac::DenseSVD{<:AbstractMatrix{T}}, d::AbstractVector{T},
         svd_mul_adj_u!(fac.tmp, fac.U, r, fac.rank)
     end
     t = shift ? divisor_exponent(fac.tmp, fac.rwork, fac.rank) : 0
+    Acc = svd_acc_type(T)
+    AccR = real(Acc)
     @inbounds for i in 1:length(fac.S)
-        σ = iszero(t) ? fac.rwork[i] : ldexp2(fac.rwork[i], t)
-        fac.tmp[i] = i <= fac.rank ? fac.tmp[i] / σ : zero(T)
+        σ = iszero(t) ? AccR(fac.rwork[i]) : ldexp2(AccR(fac.rwork[i]), t)
+        fac.tmp[i] = i <= fac.rank ? T(Acc(fac.tmp[i]) / σ) : zero(T)
     end
     if T <: BlasFloat && fac.VT isa StridedMatrix && d isa StridedVector
         mul!(d, adjoint(fac.VT), fac.tmp)
@@ -620,9 +627,8 @@ function dense_svd_nullnorm!(
         for i in 1:n
             s += conj(Acc(U[i, j])) * Acc(r[i])
         end
-        s_tf = TF(s)
         for i in 1:n
-            p[i] -= U[i, j] * s_tf
+            p[i] = TF(Acc(p[i]) - Acc(U[i, j]) * s)
         end
     end
     return rnorm(p)

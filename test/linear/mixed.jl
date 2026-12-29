@@ -243,7 +243,7 @@ end
             x_sol = @inferred ldiv!!(d, fac, b)
             @test x_sol === d && eltype(x_sol) === T && all(isfinite, x_sol)
             xref = A \ b
-            @test norm(x_sol - xref) <= 64 * rows * eps(Float16) * cond(A) * norm(xref)
+            @test norm(x_sol - xref) <= 8 * eps(Float16) * cond(A) * norm(xref)
             @test mixed_factorize_allocs(fac, m, A) == 0
             @test mixed_ldiv_allocs(d, fac, b) == 0
 
@@ -281,8 +281,7 @@ end
             @test st.code === SUCCESS
             @test eltype(x) === T && all(isfinite, x)
             xref = A \ b
-            @test norm(x - xref) <=
-                  64 * max(rows, cols) * eps(Float16) * cond(A) * norm(xref)
+            @test norm(x - xref) <= 8 * eps(Float16) * cond(A) * norm(xref)
         end
     end
 
