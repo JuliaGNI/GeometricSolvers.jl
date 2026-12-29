@@ -758,7 +758,9 @@ end
 
     # Array-backed `VariableProjection` with `linear_inner = false`: diagnostic refresh re-runs
     # the inner solve into `ws.Fz_buf`, so `callback` must receive a pre-refresh `Fx` consistent
-    # with `x` and `status.fnorm` on both `step_converged` and `stationary_converged` exits.
+    # with `x` and `status.fnorm` across every exit that refreshes diagnostics (`step_converged`,
+    # pre- and post-refresh `stationary_converged`, `contracted`) and on a continuing step after a
+    # refuted `stationary_converged` check.
     vp_nl_a = VariableProjection(LeastSquaresProblem(vp_nonlinear_r!, 3), (1,);
         linear_inner = false, inner_options = Options(T; max_iterations = 1))
     opt_vp_step = Options(
@@ -791,6 +793,64 @@ end
         end)
     @test st_vp_stat.code === SUCCESS && st_vp_stat.stationary === true
     @test !isempty(vp_stat_ok) && all(vp_stat_ok)
+
+    # Post-refresh `stationary_converged` exit: pre-refresh `gradratio` exceeds `g_tol`,
+    # `step_converged` triggers the diagnostic refresh, and post-refresh `gradratio <= g_tol`.
+    opt_vp_stat_post = Options(
+        T; f_abstol = 0, f_reltol = 0, x_abstol = T(100), kappa = T(1e-6),
+        g_tol = T(0.1), max_iterations = 5)
+    vp_stat_post_ok = Bool[]
+    _, st_vp_stat_post = solve(vp_nl_a, T[10, 5], GaussNewton();
+        options = opt_vp_stat_post,
+        callback = (x, Fx, st) -> begin
+            r_x = zeros(T, 3)
+            vp_nonlinear_r!(r_x, x, nothing)
+            push!(vp_stat_post_ok,
+                isapprox(st.fnorm, rnorm(Fx); rtol = 8 * eps(T)) &&
+                    isapprox(Fx, r_x; rtol = 8 * eps(T)))
+            return false
+        end)
+    @test st_vp_stat_post.code === SUCCESS && st_vp_stat_post.stationary === true &&
+          st_vp_stat_post.iterations == Int32(1)
+    @test vp_stat_post_ok == [true]
+
+    # Non-closing callback after a refuted `stationary_converged` refresh: pre-refresh
+    # `gradratio <= g_tol` runs `refresh_diagnostics!!`, post-refresh `gradratio > g_tol`
+    # continues to the non-closing callback call on step 1.
+    opt_vp_loop = Options(
+        T; f_abstol = 0, f_reltol = 0, x_abstol = 0, x_reltol = 0,
+        g_tol = T(0.01), max_iterations = 2)
+    vp_loop_ok = Bool[]
+    _, st_vp_loop = solve(vp_nl_a, T[10, 1], GaussNewton(); options = opt_vp_loop,
+        callback = (x, Fx, st) -> begin
+            r_x = zeros(T, 3)
+            vp_nonlinear_r!(r_x, x, nothing)
+            push!(vp_loop_ok,
+                isapprox(st.fnorm, rnorm(Fx); rtol = 8 * eps(T)) &&
+                    isapprox(Fx, r_x; rtol = 8 * eps(T)))
+            return st.iterations == Int32(1)
+        end)
+    @test st_vp_loop.code === STALLED && st_vp_loop.stationary === false &&
+          st_vp_loop.iterations == Int32(1)
+    @test vp_loop_ok == [true]
+
+    # `contracted` exit on array-backed `VariableProjection` after diagnostic refresh.
+    opt_vp_con = Options(
+        T; f_abstol = 0, f_reltol = 0, g_tol = 0, x_abstol = T(10), x_reltol = 0,
+        kappa = T(0.99), min_iterations = 3, max_iterations = 10)
+    vp_con_ok = Bool[]
+    _, st_vp_con = solve(vp_nl_a, T[100, 5], GaussNewton(); options = opt_vp_con,
+        callback = (x, Fx, st) -> begin
+            r_x = zeros(T, 3)
+            vp_nonlinear_r!(r_x, x, nothing)
+            push!(vp_con_ok,
+                isapprox(st.fnorm, rnorm(Fx); rtol = 8 * eps(T)) &&
+                    isapprox(Fx, r_x; rtol = 8 * eps(T)))
+            return false
+        end)
+    @test st_vp_con.code === SUCCESS && st_vp_con.contracted === true &&
+          st_vp_con.iterations == Int32(3)
+    @test vp_con_ok == [true, true, true]
 
     # (e) `JLArray` early stop under `allowscalar(false)` on `NonlinearProblem` and
     # `LeastSquaresProblem`
@@ -1251,7 +1311,7 @@ end
         callback = cb)
     @test_throws refusal_dual solve(prob_ls_d, SVector(T(3)), GaussNewton(), d_p;
         callback = cb)
-    # Scalar `LeastSquaresProblem` `solve!!` with dual `x₀` or `p`
+    # Scalar `LeastSquaresProblem` `solve!!` refuses dual `x₀` or `p` before `lift_scalar_iterate`
     prob_ls_sc = LeastSquaresProblem((x, p) -> SVector(x^2 - T(4), x - T(2)), 2)
     m_gn = Adapt.adapt(ToReal{T}(), GaussNewton())
     st_ls_sc = init_state(m_gn, prob_ls_sc, T(3), T(1))
@@ -1260,6 +1320,14 @@ end
         callback = cb)
     @test_throws refusal_dual solve!!(
         st_ls_sc, prob_ls_sc, ForwardDiff.Dual(T(3), one(T)), m_gn, T(1), Options(T);
+        callback = cb)
+    w_gn = Wrapped(m_gn)
+    st_ls_w = init_state(w_gn, prob_ls_sc, T(3), T(1))
+    @test_throws refusal_dual solve!!(
+        st_ls_w, prob_ls_sc, T(3), w_gn, ForwardDiff.Dual(T(1), one(T)), Options(T);
+        callback = cb)
+    @test_throws refusal_dual solve!!(
+        st_ls_w, prob_ls_sc, ForwardDiff.Dual(T(3), one(T)), w_gn, T(1), Options(T);
         callback = cb)
 
     elim_d = BlockEliminated(NonlinearProblem(block_cb_F), (1,))
