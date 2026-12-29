@@ -267,12 +267,13 @@ function lm_svd_step(
     fill!(δ, zero(T))
     U = fac.U
     VT = fac.VT
+    AccT = svd_acc_type(T)
     @inbounds for j in 1:rk
-        y_j = zero(T)
+        y_j = zero(AccT)
         for i in 1:m
-            y_j += T(conj(U[i, j])) * Fx[i]
+            y_j += AccT(conj(U[i, j])) * AccT(Fx[i])
         end
-        c_j = -lm_svd_coord(R(fac.rwork[j]), e, y_j, μ)
+        c_j = -lm_svd_coord(R(fac.rwork[j]), e, T(y_j), μ)
         for i in 1:n
             δ[i] += T(conj(VT[j, i])) * c_j
         end

@@ -3692,8 +3692,7 @@ end
         end
 
         # Counts above `floatmax(Float16)` = 65504, which rounds 65520 and above to `Inf`, with a
-        # factor in `Float32` (an SVD in `Float16` has no method, K190). R3 only: R1 takes
-        # `SVector`s far shorter than that. The count `k = m + 1` of the subnormal term: r with
+        # factor in `Float32`. R3 only: R1 takes `SVector`s far shorter than that. The count `k = m + 1` of the subnormal term: r with
         # r₁ = y + y³ - 2, r_m = z and zeros between, and λ = 1, gives y* = 1, Φ(y*) = 4 e₁,
         # r(y*) = 0 and the gradient λ y* = 1, 1/4 in units of 2^e_g, while the bound is near
         # √ε 4: a miss for k = 65519 and for k = 65520.
@@ -3889,5 +3888,33 @@ end
             JET.@test_opt target_modules = (GeometricSolvers,) GS._varpro_jacobian_r3!(
                 J_r3, st_r3.ws, vp_r3, :full)
         end
+    end
+
+    @testset "BigFloat VariableProjection with SVDFactorization()" begin
+        ts = BigFloat.(range(0, 2; length = 10))
+        c_true = BigFloat[BigFloat("1.5"), BigFloat("-0.7")]
+        a_true = BigFloat[BigFloat("0.5"), BigFloat("2.0")]
+        y_data = [c_true[1] * exp(-a_true[1] * t) + c_true[2] * exp(-a_true[2] * t)
+                  for t in ts]
+        function vp_bf_res!(r, x, p)
+            c1, c2, a1, a2 = x[1], x[2], x[3], x[4]
+            for i in eachindex(ts)
+                r[i] = c1 * exp(-a1 * ts[i]) + c2 * exp(-a2 * ts[i]) - y_data[i]
+            end
+            return r
+        end
+        vp_bf = VariableProjection(
+            LeastSquaresProblem(vp_bf_res!, length(ts)), [1, 2];
+            outer = [3, 4], linsolve = SVDFactorization())
+        x0_bf = BigFloat[BigFloat("1.0"), BigFloat("0.0"), BigFloat("0.6"), BigFloat("1.8")]
+        m_bf = Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt())
+        sol_bf, st_bf = solve(
+            vp_bf, x0_bf, m_bf;
+            options = Options(BigFloat; f_abstol = BigFloat("1e-60"),
+                f_reltol = BigFloat(0), x_abstol = BigFloat("1e-60"),
+                x_reltol = BigFloat(0), g_tol = BigFloat("1e-60")))
+        @test st_bf.code === SUCCESS
+        @test eltype(sol_bf) === BigFloat
+        @test norm(sol_bf - vcat(c_true, a_true)) < BigFloat("1e-50")
     end
 end

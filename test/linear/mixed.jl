@@ -2,6 +2,7 @@ using GeometricSolvers
 using GeometricSolvers: DenseLU, DenseQR, DenseSVD,
                         factor_eltype, factorize!!, dense_factor, ldiv!!, returncode
 using GPUArraysCore: allowscalar
+using LinearAlgebra: cond, norm
 using Random: Xoshiro
 using Test
 
@@ -217,5 +218,95 @@ end
             d, fac, A(ones(T, 1)))
         @test_throws r"^DimensionMismatch: d has length 1, the factor \(0, 0\)" ldiv!!(
             A(ones(T, 1)), fac, r)
+    end
+end
+
+@testset "Mixed-precision SVDFactorization(Float16)" begin
+    @testset "DenseSVD factorize!! and ldiv!! ($T)" for T in (
+        Float32, Float64, ComplexF32, ComplexF64)
+        rng = Xoshiro(1300 + hash(T))
+        m = SVDFactorization(Float16)
+
+        for (rows, cols) in ((4, 4), (7, 3))
+            A_raw = T <: Complex ?
+                    Complex.(randn(rng, rows, cols), randn(rng, rows, cols)) :
+                    randn(rng, rows, cols)
+            b_raw = T <: Complex ? Complex.(randn(rng, rows), randn(rng, rows)) :
+                    randn(rng, rows)
+            A = T.(A_raw)
+            b = T.(b_raw)
+            fac = rows == cols ? dense_factor(m, nothing, zeros(T, cols), nothing) :
+                  GeometricSolvers.init_linear(m, nothing, zeros(T, cols), rows)
+            fac = @inferred factorize!!(fac, m, A)
+            @test returncode(fac) === SUCCESS
+            @test eltype(fac.factors) === (T <: Complex ? ComplexF16 : Float16)
+            d = zeros(T, cols)
+            x_sol = @inferred ldiv!!(d, fac, b)
+            @test x_sol === d && eltype(x_sol) === T && all(isfinite, x_sol)
+            xref = A \ b
+            @test norm(x_sol - xref) <= 64 * rows * eps(Float16) * cond(A) * norm(xref)
+            @test mixed_factorize_allocs(fac, m, A) == 0
+            @test mixed_ldiv_allocs(d, fac, b) == 0
+
+            # Zero and non-finite RHS
+            @test ldiv!!(ones(T, cols), fac, zeros(T, rows)) == zeros(T, cols)
+            r_bad = copy(b)
+            r_bad[1] = T(real(T)(Inf))
+            @test !all(isfinite, ldiv!!(similar(d), fac, r_bad))
+        end
+
+        # Extreme Jacobian scales outside Float16 range
+        scales = sizeof(real(T)) == 4 ? (1.0f-30, 1.0f30) : (1e-40, 1e40)
+        for c in scales
+            A_sc = T(c) .* T[2 1 0; 1 3 1; 0 1 4]
+            b_sc = T[1, -2, 3]
+            fac_sc = factorize!!(
+                dense_factor(m, nothing, zeros(T, 3), nothing), m, A_sc)
+            @test returncode(fac_sc) === SUCCESS
+            @test fac_sc.scale_exponent == exponent(4 * real(T)(c))
+            d_sc = ldiv!!(zeros(T, 3), fac_sc, b_sc)
+            @test all(isfinite, d_sc)
+            @test relerr(d_sc, reference(A_sc, b_sc)) <= 64 * eps(Float16) * cond(A_sc)
+        end
+
+        # LinearProblem: square, tall, and wide
+        for (rows, cols) in ((4, 4), (7, 3), (3, 7))
+            A_raw = T <: Complex ?
+                    Complex.(randn(rng, rows, cols), randn(rng, rows, cols)) :
+                    randn(rng, rows, cols)
+            b_raw = T <: Complex ? Complex.(randn(rng, rows), randn(rng, rows)) :
+                    randn(rng, rows)
+            A = T.(A_raw)
+            b = T.(b_raw)
+            x, st = solve!(init(LinearProblem(A), m), b)
+            @test st.code === SUCCESS
+            @test eltype(x) === T && all(isfinite, x)
+            xref = A \ b
+            @test norm(x - xref) <=
+                  64 * max(rows, cols) * eps(Float16) * cond(A) * norm(xref)
+        end
+    end
+
+    @testset "Newton and LevenbergMarquardt with SVDFactorization(Float16) and Float16" begin
+        nl_f!(r, x, p) = (r[1] = x[1]^2 - 2; r[2] = x[2]^2 - 3; r)
+        prob_nl = NonlinearProblem(nl_f!)
+        for T in (Float32, Float64), g in (Backtracking(), LevenbergMarquardt())
+
+            x_sol, st = solve(
+                prob_nl, T[1, 1], Newton(; linsolve = SVDFactorization(Float16),
+                    globalization = g))
+            @test st.code === SUCCESS
+            @test eltype(x_sol) === T
+            @test isapprox(x_sol, T[sqrt(real(T)(2)), sqrt(real(T)(3))];
+                rtol = 16 * sqrt(eps(T)))
+        end
+
+        lsq_f!(r, x, p) = (r[1] = x[1] - 1; r[2] = x[2] - 2; r[3] = x[1] + x[2] - 3; r)
+        prob_lsq = LeastSquaresProblem(lsq_f!, 3)
+        x_lsq, st_lsq = solve(prob_lsq, Float16[0, 0],
+            Newton(; linsolve = SVDFactorization(), globalization = LevenbergMarquardt()))
+        @test st_lsq.code === SUCCESS
+        @test eltype(x_lsq) === Float16
+        @test isapprox(x_lsq, Float16[1, 2]; atol = Float16(1e-2))
     end
 end

@@ -916,7 +916,8 @@ end
     ("SMatrix", LUFactorization(), 4, 4), ("SMatrix", SVDFactorization(), 3, 5),
     ("SMatrix", QRFactorization(), 3, 5), ("SMatrix", SVDFactorization(), 5, 3),
     ("Array", LUFactorization(), 4, 4), ("Array", QRFactorization(), 5, 3),
-    ("Array", QRFactorization(), 3, 5))
+    ("Array", QRFactorization(), 3, 5), ("Array", SVDFactorization(), 4, 4),
+    ("Array", SVDFactorization(), 5, 3), ("Array", SVDFactorization(), 3, 5))
     A = wellcond(BigFloat, m, n)
     b = rhs(BigFloat, m)
     x, st, _ = lp_solve(route, method, A, b)
@@ -924,14 +925,20 @@ end
     @test relerr(x, xref(A, b)) <= 1024 * eps(BigFloat)
 end
 
-@testset "BigFloat: the host SVD has no method" begin
-    @test_throws r"^MethodError: no method matching factorize!!\(::GeometricSolvers\.DenseSVD" init(
-        LinearProblem(wellcond(BigFloat, 3, 3)), SVDFactorization())
+@testset "Generic host SVD LinearProblem: $T, $m × $n" for T in (
+        Float16, ComplexF16, Complex{BigFloat}),
+    (m, n) in ((4, 4), (5, 3), (3, 5))
+
+    A = wellcond(T, m, n)
+    b = rhs(T, m)
+    x, st, _ = lp_solve("Array", SVDFactorization(), A, b)
+    @test st.code == SUCCESS
+    @test eltype(x) === T
+    @test relerr(x, xref(A, b)) <= 1024 * eps(real(T))
 end
 
 # Every method in its working precision and in a factorisation precision of `Float32` and
-# `Float64`, which is narrower, equal or wider than `T`. The host SVD of a `BigFloat` factor has no
-# method, so `init` builds no such solver.
+# `Float64`, which is narrower, equal or wider than `T`.
 const FACTORISATIONS = (
     LUFactorization, QRFactorization, SVDFactorization, LDLTFactorization,
     CholeskyFactorization)
@@ -942,7 +949,6 @@ const TYPED_METHODS = (SQUARE..., map(M -> M(Float32), FACTORISATIONS)...,
         filter(T -> T !== ComplexF32, ELTYPES)..., BigFloat),
     method in TYPED_METHODS
 
-    factor_eltype(method, T) === BigFloat && method isa SVDFactorization && continue
     ST = @inferred GeometricSolvers.linear_solver_type(method, T)
     @test isconcretetype(ST)
     for n in (1, 4)
