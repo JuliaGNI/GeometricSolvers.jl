@@ -38,7 +38,8 @@ A solve starts at `μ₀`. A trial is accepted when `ρ > ρ_accept`, and an acc
 `max(μ · μ_decrease, max(μ_min, 4 eps(R)))`. A rejected trial, or one whose step is not finite,
 sets `μ` to `max(μ · μ_increase, max(μ_min, 4 eps(R)))` and solves again within the same step,
 with no new Jacobian, until a trial is accepted or `μ > μ_max`, which returns `STALLED` with the
-iterate kept. A step accepted at
+iterate kept, or `NONFINITE` when the Jacobian is not finite or non-finite trial residuals are not
+recovered by a finite moved trial. A step accepted at
 a `μ` above `μ₀` sets `limited` in its [`StepInfo`](@ref). The parameters satisfy `0 < μ_min ≤ μ₀ ≤
 μ_max < Inf`, `0 < μ_decrease < 1 < μ_increase`, `0 ≤ ρ_accept < 1` and `scaling ∈ (:none,
 :diagonal)`, else the constructor raises an `ArgumentError`; [`ToReal`](@ref) converts them to the

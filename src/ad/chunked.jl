@@ -90,11 +90,16 @@ end
 end
 
 # Partial `k` of a residual entry: one Jacobian entry, converted to the element type of `J` by the
-# assignment that the broadcast makes.
-@inline dual_partial(d::ForwardDiff.Dual, k::Integer) = ForwardDiff.partials(d, k)
+# assignment that the broadcast makes. A non-finite primal value (such as `fill!(res, NaN)` on a
+# `ForwardDiff.Dual` buffer, whose partials stay zero) reports `NaN` when the partial itself is
+# finite, so a non-finite dual evaluation is not read as a zero derivative.
+@inline function dual_partial(d::ForwardDiff.Dual{Tg, V}, k::Integer) where {Tg, V}
+    p = ForwardDiff.partials(d, k)
+    return isfinite(ForwardDiff.value(d)) || !isfinite(p) ? p : convert(V, NaN)
+end
 
 @inline function dual_partial(d::Complex{<:ForwardDiff.Dual}, k::Integer)
-    return complex(ForwardDiff.partials(real(d), k), ForwardDiff.partials(imag(d), k))
+    return complex(dual_partial(real(d), k), dual_partial(imag(d), k))
 end
 
 # The preparation of a solve that forms no Jacobian and reads the product alone, such as a
