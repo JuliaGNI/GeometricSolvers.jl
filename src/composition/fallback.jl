@@ -105,11 +105,14 @@ end
     return x_end, st_end, (s, rest...), k_end
 end
 
+@inline _callback_unsupported_method(::Fallback) = "Fallback"
+
 # `prob` is a `CombinatorProblem`, as in `init_state`, so that this method is not ambiguous with
 # `solve!!(state, ::LeastSquaresProblem, x₀::Number, method, …)`.
 function solve!!(
         state::FallbackState, prob::CombinatorProblem, x₀, method::Fallback, p = nothing,
-        options::Options{R} = Options(eltype(x₀))) where {R <: Real}
+        options::Options{R} = Options(eltype(x₀)); callback = nothing) where {R <: Real}
+    _refuse_callback(callback, _callback_unsupported_method(method))
     saved = copy!!(state.x₀, x₀)
     x, status, states, k = _fallback_solve!!(
         state.states, method.members, prob, x₀, saved, p, options,

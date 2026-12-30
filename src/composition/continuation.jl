@@ -378,11 +378,15 @@ end
         Int32(min(rejected, typemax(Int32))), false, false)
 end
 
+@inline _callback_unsupported_method(::Continuation) = "Continuation"
+
 # `prob` is a `CombinatorProblem`, as in `init_state`, so that this method is not ambiguous with
 # `solve!!(state, ::LeastSquaresProblem, x₀::Number, method, …)`.
 function solve!!(
         state::ContinuationState, prob::CombinatorProblem, x₀, method::Continuation,
-        p = nothing, options::Options{R} = Options(eltype(x₀))) where {R <: Real}
+        p = nothing, options::Options{R} = Options(eltype(x₀));
+        callback = nothing) where {R <: Real}
+    _refuse_callback(callback, _callback_unsupported_method(method))
     check_options(eltype(x₀), options)
     T = eltype(x₀)
     n = length(x₀)

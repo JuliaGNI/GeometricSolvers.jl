@@ -876,16 +876,22 @@ end
     return y_star, status, StaticReparamState(inner₊)
 end
 
+@inline _callback_unsupported_problem(::Reparametrized) = "Reparametrized"
+
 @inline function solve!!(
         s::StaticReparamState, reparam::Reparametrized, y₀, m,
-        p = nothing, opt::Options{R} = Options(eltype(y₀))) where {R <: Real}
+        p = nothing, opt::Options{R} = Options(eltype(y₀));
+        callback = nothing) where {R <: Real}
+    _refuse_callback(callback, _callback_unsupported_problem(reparam))
     y_star, status, state₊ = _solve_static_reparam!(s, reparam, y₀, m, p, opt)
     return reparam.g(y_star, p), status, state₊
 end
 
 function solve!!(
         s::DenseReparamState, reparam::Reparametrized, y₀::AbstractVector, method,
-        p = nothing, options::Options{R} = Options(eltype(y₀))) where {R <: Real}
+        p = nothing, options::Options{R} = Options(eltype(y₀));
+        callback = nothing) where {R <: Real}
+    _refuse_callback(callback, _callback_unsupported_problem(reparam))
     m_r = Adapt.adapt(ToReal{real(eltype(y₀))}(), method)
     ws = s.ws
     iprob = _InnerReparametrized(reparam, ws)
@@ -953,7 +959,8 @@ end
 function _solve_reparametrized_solver!(
         solver::ReparametrizedSolver{T, P, M, O, S, Y, X, Q},
         y = solver.y, p = solver.p;
-        refactorize::Bool = false) where {T, P, M, O, S, Y, X, Q}
+        refactorize::Bool = false, callback = nothing) where {T, P, M, O, S, Y, X, Q}
+    _refuse_callback(callback, _callback_unsupported_problem(solver.prob))
     eltype(y) === T && length(y) == solver.n || throw(ArgumentError(
         "`solve!` needs an iterate like the template given to `init`, of length " *
         "$(solver.n) and element type $T; got length $(length(y)) and " *
@@ -1076,14 +1083,17 @@ function init(reparam::Reparametrized, y₀, m = Newton(), p = nothing;
 end
 
 function solve(reparam::Reparametrized, y₀, m = Newton(), p = nothing;
-        b = nothing, options = nothing, kw...)
+        b = nothing, options = nothing, callback = nothing, kw...)
+    _refuse_callback(callback, _callback_unsupported_problem(reparam))
     return _solve_reparametrized(_with_datum(reparam, b), y₀, m, p, options, kw)
 end
 
-function solve!(solver::ReparametrizedSolver; refactorize::Bool = false)
-    return _solve_reparametrized_solver!(solver; refactorize)
+function solve!(solver::ReparametrizedSolver; refactorize::Bool = false,
+        callback = nothing)
+    return _solve_reparametrized_solver!(solver; refactorize, callback)
 end
 
-function solve!(solver::ReparametrizedSolver, y, p = solver.p; refactorize::Bool = false)
-    return _solve_reparametrized_solver!(solver, y, p; refactorize)
+function solve!(solver::ReparametrizedSolver, y, p = solver.p;
+        refactorize::Bool = false, callback = nothing)
+    return _solve_reparametrized_solver!(solver, y, p; refactorize, callback)
 end

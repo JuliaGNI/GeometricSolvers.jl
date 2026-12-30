@@ -2940,6 +2940,13 @@ end
     return DenseElimState(outer_state, st.ws, st.oprob)
 end
 
+# An array-backed `VariableProjection` aliases `Fx` to its workspace buffer `Fz_buf`, which
+# `refresh_diagnostics!!` overwrites when re-running the inner solve.
+@inline _callback_residual_snapshot(::Nothing, ::VariableProjection, Fx) = Fx
+@inline function _callback_residual_snapshot(_, ::VariableProjection, Fx)
+    return Fx isa Union{StaticArray, Number} ? Fx : copy(Fx)
+end
+
 # The solve of an eliminated problem returns the iterate of its own `finish!!`, built from the outer
 # iterate and the inner solution of the last step, and discards the one that the outer `finish!!`
 # returns, so an outer `Newton` with `best = true` would restore nothing; it is refused.
@@ -3337,7 +3344,7 @@ end
 
 function _solve_elim_stationarity_solver!(
         solver::NonlinearSolver{T, P, M, O, S, X, Q}, x, p, b,
-        options) where {T, P, M, O, S, X, Q}
+        options, callback::CB = nothing) where {T, P, M, O, S, X, Q, CB}
     if has_dual_type(typeof(b))
         throw(ArgumentError(
             "solve! does not accept ForwardDiff.Dual inputs; use solve(prob, x₀, method, p) for implicit differentiation"))
@@ -3346,7 +3353,8 @@ function _solve_elim_stationarity_solver!(
     _validate_elim_x(prob_b, x, p)
     solver.x = x
     solver.p = p
-    x₊, status, state = solve!!(solver.state, prob_b, x, solver.method, p, options)
+    x₊, status, state = solve!!(
+        solver.state, prob_b, x, solver.method, p, options; callback = callback)
     solver.x = x₊
     solver.state === state || (solver.state = state)
     return solver.x, status
@@ -3433,17 +3441,20 @@ end
 
 function solve(
         prob::Union{BlockEliminated, VariableProjection}, x₀, m = Newton(), p = nothing;
-        b = nothing, options = nothing, kwargs...)
+        b = nothing, options = nothing, callback::CB = nothing, kwargs...) where {CB}
     if has_dual_type(typeof(b))
+        _refuse_callback(callback, "ForwardDiff.Dual inputs")
         throw(ArgumentError(
             "solve does not accept ForwardDiff.Dual in keyword `b`"))
     end
     prob_b = _with_datum(prob, b)
     if has_dual_type(typeof(x₀)) || has_dual_type(typeof(p))
+        _refuse_callback(callback, "ForwardDiff.Dual inputs")
         return solve_implicit(prob_b, x₀, m, p, options, kwargs)
     end
+    _check_callback(callback, prob_b, m)
     x, m_ad, opt, state = prepare_solve(prob_b, x₀, m, p, options, kwargs)
-    x_star, status, _ = solve!!(state, prob_b, x, m_ad, p, opt)
+    x_star, status, _ = solve!!(state, prob_b, x, m_ad, p, opt; callback = callback)
     return x_star, status
 end
 
