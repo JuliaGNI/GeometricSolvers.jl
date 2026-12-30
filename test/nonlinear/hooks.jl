@@ -11,12 +11,12 @@ using Test
 
 using GeometricSolvers
 using GeometricSolvers: Anderson, Backtracking, BlockEliminated, Continuation, Deflated,
-                        Fallback, GaussNewton, LINESEARCH_FAILED, LevenbergMarquardt,
+                        Fallback, GMRES, GaussNewton, LINESEARCH_FAILED, LevenbergMarquardt,
                         LeastSquaresProblem, MAXITERS, NONFINITE, Newton, NewtonHomotopy,
                         NonlinearProblem, NonlinearSolver, Options, Reparametrized,
                         SINGULAR, STALLED, SUCCESS, SVDFactorization, SolverStatus, Static,
                         StationarityProblem, StepInfo, ToReal, VariableProjection, init,
-                        init_state, rnorm, solve, solve!, solve!!
+                        init_state, reset_batch!, rnorm, solve, solve!, solve!!
 
 const GS = GeometricSolvers
 
@@ -913,7 +913,9 @@ end
         (Creep(SINGULAR, 1e-3, false), SINGULAR),
         (Creep(NONFINITE, 1e-3, false), NONFINITE),
         (Creep(MAXITERS, 1e-3, false), MAXITERS),
-        (Creep(LINESEARCH_FAILED, 0.0, false), LINESEARCH_FAILED))
+        (Creep(LINESEARCH_FAILED, 0.0, false), LINESEARCH_FAILED),
+        (Creep(LINESEARCH_FAILED, NaN, false), MAXITERS),
+        (Creep(LINESEARCH_FAILED, Inf, false), MAXITERS))
         calls = Ref(0)
         _, st, _ = solve!!(
             init_state(c, prob_one, x1, nothing), prob_one, x1, c, nothing, opt_creep;
@@ -921,6 +923,10 @@ end
         @test st.code === expected_code
         @test calls[] == 0
     end
+    @test !GS._accepted_step(
+        StepInfo{T}(LINESEARCH_FAILED, one(T), T(NaN), Int32(0), false, false))
+    @test !GS._accepted_step(
+        StepInfo{T}(LINESEARCH_FAILED, one(T), T(Inf), Int32(0), false, false))
 
     # Accepted `LINESEARCH_FAILED` with nonzero `stepnorm` DOES invoke `callback`
     c_ls_acc = Creep(LINESEARCH_FAILED, 1e-3, false)
@@ -1258,6 +1264,36 @@ end
         callback = (x, Fx, st) -> (calls_es[] += 1; st.iterations == Int32(1)))
     @test st_es.code === STALLED && st_es.iterations == Int32(1) && calls_es[] == 1
     @test x_es != T[1, 10]
+
+    # (d) `BatchEliminated` via `solve` and `solve!`
+    prob_pic, x0_pic = GS.make_pic_elimination_problem(T, T; N_x = 8, N_p = 16)
+    m_pic = Newton(; linsolve = GMRES())
+    seen_pic = Vector{T}[]
+    res_lens_pic = Int[]
+    x_pic, st_pic = solve(prob_pic, copy(x0_pic), m_pic;
+        callback = (x, Fx, st) -> (
+            push!(seen_pic, copy(x)); push!(res_lens_pic, length(Fx)); false))
+    @test st_pic.code === SUCCESS
+    @test length(seen_pic) == Int(st_pic.iterations)
+    @test all(==(length(x0_pic)), res_lens_pic)
+    @test x_pic == seen_pic[end] && x_pic != x0_pic
+
+    reset_batch!(prob_pic)
+    seen_pic_stop = Vector{T}[]
+    x_pic_s, st_pic_s = solve(prob_pic, copy(x0_pic), m_pic;
+        callback = (x, Fx, st) -> (
+            push!(seen_pic_stop, copy(x)); st.iterations == Int32(1)))
+    @test st_pic_s.code === STALLED && st_pic_s.iterations == Int32(1)
+    @test length(seen_pic_stop) == 1 && x_pic_s == seen_pic_stop[1] && x_pic_s != x0_pic
+
+    reset_batch!(prob_pic)
+    solver_pic = init(prob_pic, copy(x0_pic), m_pic)
+    calls_pic_bang = Ref(0)
+    x_pic_b, st_pic_b = solve!(solver_pic;
+        callback = (x, Fx, st) -> (calls_pic_bang[] += 1; st.iterations == Int32(1)))
+    @test st_pic_b.code === STALLED && st_pic_b.iterations == Int32(1) &&
+          calls_pic_bang[] == 1
+    @test x_pic_b == seen_pic_stop[1]
 end
 
 @testset "unsupported paths refuse non-nothing callback and preserve state, $T" for T in REAL_ELTYPES
@@ -1474,6 +1510,9 @@ end
     @test_throws refusal_rep solve!(solver_rep; refactorize = true, callback = cb)
     @test_throws refusal_rep solve!(solver_rep, y_rep_new, p_rep_new; refactorize = true,
         callback = cb)
+    @test_throws refusal_rep solve!(
+        solver_rep, [ForwardDiff.Dual(T(5), one(T)), ForwardDiff.Dual(T(6), zero(T))],
+        T[4, 9]; callback = cb)
     @test solver_rep.y == y_rep_before
     @test solver_rep.x == x_rep_before
     @test solver_rep.p == p_rep_before
@@ -1565,6 +1604,12 @@ function solve_cb_fn(
     return solve!!(state, prob, x, m, p, opt; callback = cb)
 end
 
+function reset_and_solve_cb(
+        state::S, prob::P, x::X, m::M, opt::O, cb::CB) where {S, P, X, M, O, CB}
+    fill!(x, one(eltype(x)))
+    return solve!!(state, prob, x, m, nothing, opt; callback = cb)
+end
+
 @testset "callback = nothing has zero overhead and is inferred in R1, $T" for T in REAL_ELTYPES
     # Positive control: `allocations` detects a real allocation
     @test allocations(collect, T[1, 2]) > 0
@@ -1609,5 +1654,25 @@ end
         @test allocations(
             solve_cb_fn, state_sc, prob_sc, x₀_sc, m_sc, nothing, opt, cb_stop2) ==
               0
+
+        # Array-backed `NonlinearProblem` hitting `step_converged` allocates nothing with a
+        # concrete callback (`_callback_residual_snapshot` copies only for `VariableProjection`)
+        prob_step_a = NonlinearProblem(
+            (y, x, _) -> (y .= (T(99) / 100) .* x; y),
+            (J, x, _) -> (fill!(J, zero(T)); J[1, 1] = one(T); J[2, 2] = one(T); J))
+        x_step_a = T[1, 1]
+        opt_step_a = Options(
+            T; f_abstol = 0, f_reltol = 0, x_abstol = T(1e-3), kappa = T(1) / 1000)
+        st_step_a = init_state(m_nl, prob_step_a, x_step_a, nothing)
+        cb_false = (x, Fx, st) -> false
+        _, st_step_res, _ = reset_and_solve_cb(
+            st_step_a, prob_step_a, x_step_a, m_nl, opt_step_a, cb_false)
+        @test st_step_res.code === STALLED
+        @test allocations(
+            reset_and_solve_cb, st_step_a, prob_step_a, x_step_a, m_nl, opt_step_a,
+            nothing) == 0
+        @test allocations(
+            reset_and_solve_cb, st_step_a, prob_step_a, x_step_a, m_nl, opt_step_a,
+            cb_false) == 0
     end
 end

@@ -232,10 +232,11 @@ end
 end
 
 # Whether the solver loop accepts a step: a `SUCCESS` step or a `LINESEARCH_FAILED` step with
-# nonzero step length. Non-accepted steps do not invoke `callback`.
+# finite nonzero step length. Non-accepted steps do not invoke `callback`.
 @inline function _accepted_step(info::StepInfo)
     return info.code == SUCCESS ||
-           (info.code == LINESEARCH_FAILED && !iszero(info.stepnorm))
+           (info.code == LINESEARCH_FAILED && isfinite(info.stepnorm) &&
+            !iszero(info.stepnorm))
 end
 
 # Invoke the per-step `callback(x, Fx, status)` and check that it returns a `Bool`.
@@ -275,13 +276,10 @@ end
 @inline _wrap_scalar_callback(::Nothing) = nothing
 @inline _wrap_scalar_callback(cb::CB) where {CB} = _ScalarCallback(cb)
 
-# Snapshot `Fx` before `refresh_diagnostics!!` when a non-`nothing` callback may read it,
-# because an array-backed `VariableProjection` aliases `Fx` to its workspace buffer `Fz_buf`,
-# which `refresh_diagnostics!!` overwrites when re-running the inner solve.
-@inline _callback_residual_snapshot(::Nothing, Fx) = Fx
-@inline function _callback_residual_snapshot(_, Fx)
-    return Fx isa Union{StaticArray, Number} ? Fx : copy(Fx)
-end
+# Snapshot `Fx` before `refresh_diagnostics!!` when a non-`nothing` callback may read it.
+# Only array-backed `VariableProjection` aliases and overwrites `Fx` during
+# `refresh_diagnostics!!`; its method is in `src/nonlinear/eliminate.jl`.
+@inline _callback_residual_snapshot(callback, prob, Fx) = Fx
 
 # Invoke `callback` on an accepted closing step and finish the solve through `finish!!`.
 @inline function _close_solve!!(
@@ -361,16 +359,17 @@ radius or a damping, not the distance to a root, sets its norm; such a step is n
 Reaching `options.max_iterations` without convergence returns `MAXITERS`.
 
 With `callback !== nothing`, `solve!!` calls `callback(x, Fx, status)::Bool` once after each
-accepted step (a `SUCCESS` step, or a `LINESEARCH_FAILED` step with nonzero `stepnorm`) that is
-not discarded by returning the step's start point. It does not call `callback` at `0` iterations or
-on `SINGULAR`, `NONFINITE`, `MAXITERS`, `STALLED` or zero-step `LINESEARCH_FAILED` steps. On a
-scalar [`LeastSquaresProblem`](@ref), `callback` receives the unwrapped `Number` iterate; on
-[`BlockEliminated`](@ref) and [`VariableProjection`](@ref), `x` is the full `(y*(z), z)` iterate
-(`BlockEliminated` passes the outer residual `Fz` as `Fx`, while `VariableProjection` passes the
-full residual); and on [`Deflated`](@ref)`{<:NonlinearProblem}`, `Fx` is the deflated residual
-`M F` while `status.fnorm` is the inner residual norm `‖F‖ = ‖M F‖ / M`. For array iterates, `x`
-and `Fx` are live solver buffers that later steps overwrite, so a callback that retains them must
-copy them. When a solver stopping test ends the solve on an accepted step, `callback` receives the
+accepted step (a `SUCCESS` step, or a `LINESEARCH_FAILED` step with finite nonzero `stepnorm`)
+that is not discarded by returning the step's start point. It does not call `callback` at `0`
+iterations or on `SINGULAR`, `NONFINITE`, `MAXITERS`, `STALLED` or zero/non-finite-step
+`LINESEARCH_FAILED` steps. On a scalar [`LeastSquaresProblem`](@ref), `callback` receives the
+unwrapped `Number` iterate; on [`BlockEliminated`](@ref) and [`VariableProjection`](@ref), `x` is
+the full `(y*(z), z)` iterate (`BlockEliminated` passes the outer residual `Fz` as `Fx`, while
+`VariableProjection` passes the full residual); on [`BatchEliminated`](@ref), `x` and `Fx` are the
+outer iterate and outer residual; and on [`Deflated`](@ref)`{<:NonlinearProblem}`, `Fx` is the
+deflated residual `M F` while `status.fnorm` is the inner residual norm `‖F‖ = ‖M F‖ / M`. For
+array iterates, `x` and `Fx` are live solver buffers that later steps overwrite, so a callback that
+retains them must copy them. When a solver stopping test ends the solve on an accepted step, `callback` receives the
 closing status before `finish!!`, and a `SUCCESS` exit stays `SUCCESS` whatever `Bool` `callback`
 returns. Otherwise, returning `true` stops the solve immediately with `STALLED` through `finish!!`,
 before checking `max_iterations`. A non-`Bool` return raises an `ArgumentError`. When
@@ -447,7 +446,7 @@ function solve!!(
         refreshed = false
         Fx_cb = Fx
         if stationary_converged(prob, options, state, status)
-            Fx_cb = _callback_residual_snapshot(callback, Fx)
+            Fx_cb = _callback_residual_snapshot(callback, prob, Fx)
             state = refresh_diagnostics!!(state, method, prob, x, Fx, p)
             refreshed = true
             if stationary_converged(prob, options, state, status)
@@ -484,7 +483,7 @@ function solve!!(
              status.iterations >= options.min_iterations) ||
             roundoff_stop(options, status, status_k.rate))
             if !refreshed
-                Fx_cb = _callback_residual_snapshot(callback, Fx)
+                Fx_cb = _callback_residual_snapshot(callback, prob, Fx)
                 state = refresh_diagnostics!!(state, method, prob, x, Fx, p)
             end
             if stationary_converged(prob, options, state, status)

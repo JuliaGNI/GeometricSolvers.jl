@@ -960,6 +960,7 @@ function _solve_reparametrized_solver!(
         solver::ReparametrizedSolver{T, P, M, O, S, Y, X, Q},
         y = solver.y, p = solver.p;
         refactorize::Bool = false, callback = nothing) where {T, P, M, O, S, Y, X, Q}
+    _refuse_callback(callback, _callback_unsupported_problem(solver.prob))
     eltype(y) === T && length(y) == solver.n || throw(ArgumentError(
         "`solve!` needs an iterate like the template given to `init`, of length " *
         "$(solver.n) and element type $T; got length $(length(y)) and " *
@@ -970,7 +971,6 @@ function _solve_reparametrized_solver!(
     p isa Q || throw(ArgumentError(
         "`solve!` needs parameters of type $Q, like those given to `init`; " *
         "got type $(typeof(p))"))
-    _refuse_callback(callback, _callback_unsupported_problem(solver.prob))
     refactorize && (solver.state = drop_factor!!(solver.state, solver.method))
     solver.y = y
     solver.p = p

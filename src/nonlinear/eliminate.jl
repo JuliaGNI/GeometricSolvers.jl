@@ -2940,6 +2940,13 @@ end
     return DenseElimState(outer_state, st.ws, st.oprob)
 end
 
+# An array-backed `VariableProjection` aliases `Fx` to its workspace buffer `Fz_buf`, which
+# `refresh_diagnostics!!` overwrites when re-running the inner solve.
+@inline _callback_residual_snapshot(::Nothing, ::VariableProjection, Fx) = Fx
+@inline function _callback_residual_snapshot(_, ::VariableProjection, Fx)
+    return Fx isa Union{StaticArray, Number} ? Fx : copy(Fx)
+end
+
 # The solve of an eliminated problem returns the iterate of its own `finish!!`, built from the outer
 # iterate and the inner solution of the last step, and discards the one that the outer `finish!!`
 # returns, so an outer `Newton` with `best = true` would restore nothing; it is refused.
@@ -3339,7 +3346,6 @@ function _solve_elim_stationarity_solver!(
         solver::NonlinearSolver{T, P, M, O, S, X, Q}, x, p, b,
         options, callback::CB = nothing) where {T, P, M, O, S, X, Q, CB}
     if has_dual_type(typeof(b))
-        _refuse_callback(callback, "ForwardDiff.Dual inputs")
         throw(ArgumentError(
             "solve! does not accept ForwardDiff.Dual inputs; use solve(prob, x₀, method, p) for implicit differentiation"))
     end
