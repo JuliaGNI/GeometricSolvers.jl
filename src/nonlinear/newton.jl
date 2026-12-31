@@ -2197,7 +2197,7 @@ end
     R = real(eltype(x))
     fnorm = R(rnorm(Fx))
     μ = state.rule.μ
-    if !isfinite(μ)
+    if !(isfinite(μ) && isfinite(fnorm))
         info = StepInfo{R}(NONFINITE, fnorm, zero(R), Int32(0), false, false)
         return x, Fx, state, info
     end
@@ -2225,6 +2225,7 @@ end
     # of `[J | -F]` that the stacked path does once per outer step.
     trial = lm_trial_workspace(m.linsolve, lm.scaling, state.d, state.g, fac, Jreg, Fx)
     failures = Int32(0)
+    nonfinite_trial = false
     while true
         δ, step_ok = lm_trial(trial, μ)
         if step_ok
@@ -2233,20 +2234,28 @@ end
             x₊ = update_iterate!!(lm_xt(state.g), x, one(R), δ)
             F₊ = primal_residual!!(lm_Ft(state.g), prob, x₊, p)
             fnorm₊ = R(rnorm(F₊))
-            if isfinite(fnorm₊) && pred_rel > zero(R)
-                ared_rel = lm_norm_diff_rel(fnorm, fnorm₊)
-                ρ = ared_rel / pred_rel
-                if ρ > R(lm.ρ_accept)
-                    limited = μ > R(lm.μ₀)
-                    μ_next = max(μ * R(lm.μ_decrease), μ_min_eff)
-                    stepnorm = R(rnorm(δ))
-                    x = copy!!(x, x₊)
-                    Fx = copy!!(Fx, F₊)
-                    state₊ = with_merit(state_d, state_d.merit, fnorm₊)
-                    state₊ = with_rule(state₊, DampingParameter(μ_next))
-                    info = StepInfo{R}(SUCCESS, fnorm₊, stepnorm, failures, false, limited)
-                    return x, Fx, state₊, info
+            if isfinite(fnorm₊)
+                if pred_rel > zero(R)
+                    ared_rel = lm_norm_diff_rel(fnorm, fnorm₊)
+                    ρ = ared_rel / pred_rel
+                    if ρ > R(lm.ρ_accept)
+                        limited = μ > R(lm.μ₀)
+                        μ_next = max(μ * R(lm.μ_decrease), μ_min_eff)
+                        stepnorm = R(rnorm(δ))
+                        x = copy!!(x, x₊)
+                        Fx = copy!!(Fx, F₊)
+                        state₊ = with_merit(state_d, state_d.merit, fnorm₊)
+                        state₊ = with_rule(state₊, DampingParameter(μ_next))
+                        info = StepInfo{R}(
+                            SUCCESS, fnorm₊, stepnorm, failures, false, limited)
+                        return x, Fx, state₊, info
+                    end
                 end
+                if nonfinite_trial && x₊ != x
+                    nonfinite_trial = false
+                end
+            else
+                nonfinite_trial = true
             end
         end
         failures += Int32(1)
@@ -2255,7 +2264,8 @@ end
             # The state keeps a finite damping: a `μ` that overflows is at the bound, and a
             # non-finite one would read as the un-started state on the stall that follows.
             state_fail = with_rule(state_d, DampingParameter(min(μ, floatmax(R))))
-            info = StepInfo{R}(STALLED, fnorm, zero(R), failures, false, false)
+            code = nonfinite_trial ? NONFINITE : STALLED
+            info = StepInfo{R}(code, fnorm, zero(R), failures, false, false)
             return x, Fx, state_fail, info
         end
     end
