@@ -90,9 +90,10 @@ a combinator and under an elimination too; a step that is not taken leaves them.
 
 The merit can rise from one iterate to the next, but stays below ``C_k``. Two consequences
 follow. A step at the round-off floor of the residual is `SUCCESS` and not `STALLED` while
-``C_k`` is far above the merit. And a direction whose full step overshoots, such as that of a
-[`Picard`](@ref) iteration that is no contraction, is shortened later than under the monotone
-search, so the solve can take more steps.
+``C_k`` is far above the merit, so a solve with a tolerance below that floor can end with `MAXITERS`
+where the monotone search ends with `STALLED`. And a direction whose full step overshoots, such as
+that of a [`Picard`](@ref) iteration that is no contraction, is shortened later than under the
+monotone search, so the solve can take more steps.
 
 The example is the gradient of ``100 (x_2 - x_1^2)^2 + (1 - x_1)^2``, whose zero ``(1, 1)`` lies in a
 curved valley. From ``(-1.2, 1)`` the monotone search follows the valley in short steps:

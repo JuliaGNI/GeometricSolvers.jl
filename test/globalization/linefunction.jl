@@ -390,10 +390,9 @@ end
     g = Backtracking(; nonmonotone = 0.5)
     prob = NonlinearProblem((x, p) -> x)
     x = SVector{2, R}(2, 0)
-    synced = NonMonotoneMerit(R(1), R(2), R(1.5))      # C = (0.5 ⋅ 4 - 0 + 1) / 1.5
+    synced = NonMonotoneMerit(R(1), R(2), R(1.5))      # C = (0.5 ⋅ 4 + 1) / 1.5
     newton = Adapt.adapt(ToReal{R}(), Newton(; globalization = g))
     picard = Adapt.adapt(ToReal{R}(), Picard(; damping = 0.5, globalization = g))
-    member(s) = s
     for (m, member) in (
         (newton, s -> s), (picard, s -> s),
         (Multiplicative(picard, newton), s -> s.states[2]),
