@@ -2,8 +2,8 @@
     Static(α = 1.0)
 
 The line search that takes the fixed step `α`, bounded by the caller's `αmax`, and evaluates
-nothing: the common case inside an integrator. It ignores the trial step and returns `SUCCESS`
-with `φ = NaN`.
+nothing: the common case inside an integrator. It ignores the trial step and the reference merit
+`φ_ref` of [`linesearch`](@ref), and returns `SUCCESS` with `φ = NaN`.
 """
 struct Static{R <: Real} <: LineSearch{R}
     α::R
@@ -21,8 +21,8 @@ Static(α::Real = 1.0) = Static{float(typeof(α))}(float(α))
 
 Adapt.@adapt_structure Static
 
-function linesearch(
-        ls::Static{R}, lf, step::StepKind{R}, φ₀::R, α::R, αmax::R = R(Inf)) where {R}
+function linesearch(ls::Static{R}, lf, step::StepKind{R}, φ₀::R, α::R, αmax::R = R(Inf),
+        φ_ref::R = φ₀) where {R}
     F₀ = anchor_residual(lf)
     usable_ceiling(αmax) ||
         return LineSearchResult{R, typeof(F₀)}(ls.α, R(NaN), LINESEARCH_FAILED, 0, F₀)

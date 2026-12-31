@@ -16,7 +16,8 @@ const LOG = Ref(false)
 const TRIALS = Any[]
 
 @eval GeometricSolvers function search(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, τ::R,
-        α::R, ceiling::R, n::Int32) where {R}
+        α::R, ceiling::R, n::Int32, φ_ref::R) where {R}
+    τ_ref = roundoff(φ_ref)
     αmin = smallest_step(d₀, τ)
     αₐ, φₐ, Fₐ = α, R(NaN), anchor_residual(lf)
     αp, φp = R(NaN), R(NaN)
@@ -30,8 +31,8 @@ const TRIALS = Any[]
         n += Int32(1)
         frozen = φₐ == φ₀ && α ≤ sqrt(eps(R)) ? frozen + 1 : 0
         decision = "reject"
-        if accepts(step, ls, φₐ, φ₀, d₀, α, τ)
-            code = classify(φₐ, φ₀, τ)
+        if accepts(step, ls, φₐ, φ_ref, d₀, α, τ_ref)
+            code = classify(φₐ, φ_ref, τ_ref)
             done = true
             decision = "accept -> $code"
         elseif frozen ≥ 2
@@ -39,7 +40,7 @@ const TRIALS = Any[]
             done = true
             decision = "frozen -> STALLED"
         elseif α ≤ αmin
-            code = floor_code(φₐ, φ₀, τ)
+            code = floor_code(φₐ, φ_ref, τ_ref)
             done = true
             decision = "floor -> $code"
         else

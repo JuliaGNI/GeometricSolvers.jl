@@ -1,5 +1,5 @@
 """
-    Backtracking(; c₁ = 1e-4, p = 0.5, expand = false, maxiter = 100)
+    Backtracking(; c₁ = 1e-4, p = 0.5, expand = false, nonmonotone = 0, maxiter = 100)
 
 The Armijo line search with a safeguarded quadratic and cubic interpolation step. It shrinks the
 trial step until the [`sufficient_decrease`](@ref) test
@@ -33,48 +33,94 @@ extrapolates again, for at most three longer trials within `maxiter`. It spends 
 the model gives less than ``2 α``. It returns the best step. The step of an [`InexactStep`](@ref)
 is not lengthened, because its test rejects every step of 2 or more.
 
+With `nonmonotone = η`, ``0 < η < 1``, a solver tests a step against an average of the merits of
+its iterates instead of ``φ(0)``, so that the merit may rise for some steps, as along a curved
+valley. The average is that of Zhang and Hager (2004,
+[doi:10.1137/S1052623403428208](https://doi.org/10.1137/S1052623403428208)): with ``φ_k`` the
+merit of the iterate ``k``, ``C_0 = φ_0`` and ``Q_0 = 1``,
+
+```math
+Q_{k+1} = η Q_k + 1, \\qquad C_{k+1} = \\frac{η Q_k C_k + φ_{k+1}}{Q_{k+1}},
+```
+
+and the test is ``φ(α) - C_k ≤ \\min(0, c_1 α φ′(0) + τ)`` with ``τ`` the round-off of ``C_k``. The
+default `nonmonotone = 0` is the monotone search, whose reference is ``φ(0)``; a value near 1
+weights all earlier merits alike. An accepted step is `SUCCESS` where its merit is below ``C_k`` by
+more than ``τ``, also where it is above ``φ(0)``, and `STALLED` where it is within ``τ`` of
+``C_k``. While ``C_k`` is far above the merit, a step at the round-off floor of the residual is
+therefore `SUCCESS`, where the monotone search reports `STALLED`. A step that the solver does not
+take leaves ``C_k`` and ``Q_k`` as they are. [`Newton`](@ref) and [`Picard`](@ref) carry
+``(C_k, Q_k)`` in their state; [`linesearch`](@ref) itself keeps no state and takes the reference as
+its argument `φ_ref`, whatever the value of `nonmonotone`. The interpolation model always goes
+through ``φ(0)``.
+
 `expand` is a type parameter, read as `ls.expand`, so a search without it compiles no code of the
-longer trials. A value of `expand` known only at run time gives a `Union` of the two types.
+longer trials. Whether `nonmonotone` is zero is a type parameter too, so a solver with the monotone
+search carries the merit alone. A value of `expand` or of `nonmonotone` known only at run time
+gives a `Union` of two types.
 """
-struct Backtracking{R <: Real, E} <: LineSearch{R}
+struct Backtracking{R <: Real, E, N} <: LineSearch{R}
     c₁::R
     p::R
+    nonmonotone::R
     maxiter::Int32
     # `adapt` rebuilds a `Backtracking` through this constructor, inside a device kernel too. A
-    # kernel cannot format a message, so the messages are constant.
-    function Backtracking{R, E}(c₁::Real, p::Real, maxiter::Integer) where {R <: Real, E}
+    # kernel cannot format a message, so the messages are constant. `nonmonotone` is checked in `R`
+    # too, where a value below 1 can round to 1. With `N = true` it may be zero, because a
+    # conversion to a narrower `R` keeps the type of a value that rounds to zero.
+    function Backtracking{R, E, N}(c₁::Real, p::Real, nonmonotone::Real,
+            maxiter::Integer) where {R <: Real, E, N}
         E isa Bool || throw(ArgumentError("Backtracking type parameter E must be a Bool"))
+        N isa Bool || throw(ArgumentError("Backtracking type parameter N must be a Bool"))
         0 < c₁ < 1 || throw(ArgumentError("Backtracking needs 0 < c₁ < 1"))
         0 < p < 1 || throw(ArgumentError("Backtracking needs 0 < p < 1"))
+        0 ≤ nonmonotone && R(nonmonotone) < 1 ||
+            throw(ArgumentError("Backtracking needs 0 ≤ nonmonotone < 1"))
+        N || iszero(nonmonotone) ||
+            throw(ArgumentError("Backtracking with N = false needs nonmonotone = 0"))
         1 ≤ maxiter ≤ typemax(Int32) ||
             throw(ArgumentError("Backtracking needs 1 ≤ maxiter ≤ typemax(Int32)"))
-        new{R, E}(c₁, p, maxiter)
+        new{R, E, N}(c₁, p, nonmonotone, maxiter)
     end
 end
 
-# The positional forms leave the option off.
+# The positional forms without `nonmonotone` give the monotone search, and those without `E`
+# leave `expand` off.
+function Backtracking{R, E}(c₁::Real, p::Real, maxiter::Integer) where {R <: Real, E}
+    Backtracking{R, E, false}(c₁, p, zero(R), maxiter)
+end
 function Backtracking{R}(c₁::Real, p::Real, maxiter::Integer) where {R <: Real}
     Backtracking{R, false}(c₁, p, maxiter)
 end
 function Backtracking(c₁::Real, p::Real, maxiter::Integer)
     Backtracking{float(promote_type(typeof(c₁), typeof(p)))}(c₁, p, maxiter)
 end
-# Constant propagation carries a literal `expand` into the type.
-Base.@constprop :aggressive function Backtracking(;
-        c₁::Real = 1e-4, p::Real = 0.5, expand::Bool = false, maxiter::Integer = 100)
-    R = float(promote_type(typeof(c₁), typeof(p)))
-    expand ? Backtracking{R, true}(c₁, p, maxiter) : Backtracking{R, false}(c₁, p, maxiter)
+# Constant propagation carries a literal `expand` and a literal `nonmonotone` into the type. For
+# both beside a run-time value of another keyword it needs the inlining.
+Base.@constprop :aggressive @inline function Backtracking(;
+        c₁::Real = 1e-4, p::Real = 0.5, expand::Bool = false, nonmonotone::Real = 0,
+        maxiter::Integer = 100)
+    R = float(promote_type(typeof(c₁), typeof(p), typeof(nonmonotone)))
+    if iszero(nonmonotone)
+        expand ? Backtracking{R, true, false}(c₁, p, nonmonotone, maxiter) :
+        Backtracking{R, false, false}(c₁, p, nonmonotone, maxiter)
+    else
+        expand ? Backtracking{R, true, true}(c₁, p, nonmonotone, maxiter) :
+        Backtracking{R, false, true}(c₁, p, nonmonotone, maxiter)
+    end
 end
 
 @inline function Base.getproperty(ls::Backtracking{R, E}, name::Symbol) where {R, E}
     name === :expand ? E : getfield(ls, name)
 end
-Base.propertynames(::Backtracking) = (:c₁, :p, :expand, :maxiter)
+Base.propertynames(::Backtracking) = (:c₁, :p, :expand, :nonmonotone, :maxiter)
 
-# `Adapt.@adapt_structure` rebuilds from the fields, which do not hold the option.
-function Adapt.adapt_structure(to, ls::Backtracking{R, E}) where {R, E}
-    c₁, p = Adapt.adapt(to, ls.c₁), Adapt.adapt(to, ls.p)
-    Backtracking{float(promote_type(typeof(c₁), typeof(p))), E}(c₁, p, ls.maxiter)
+# `Adapt.@adapt_structure` rebuilds from the fields, which do not hold the type parameters.
+function Adapt.adapt_structure(to, ls::Backtracking{R, E, N}) where {R, E, N}
+    c₁, p, η = Adapt.adapt(to, ls.c₁), Adapt.adapt(to, ls.p),
+    Adapt.adapt(to, ls.nonmonotone)
+    Backtracking{float(promote_type(typeof(c₁), typeof(p), typeof(η))), E, N}(
+        c₁, p, η, ls.maxiter)
 end
 
 """
@@ -114,11 +160,11 @@ function search_slope(::Backtracking, step::InexactStep, lf, φ₀)
     (-2 * (1 - oftype(φ₀, step.η)) * φ₀, Int32(0))
 end
 
-# The acceptance test at the trial step α.
-accepts(step, ls, φα, φ₀, d₀, α, τ) = sufficient_decrease(φα, φ₀, ls.c₁ * α * d₀, τ)
-function accepts(step::InexactStep, ls, φα, φ₀, d₀, α, τ)
+# The acceptance test at the trial step α, against the reference merit φ_ref with its round-off τ.
+accepts(step, ls, φα, φ_ref, d₀, α, τ) = sufficient_decrease(φα, φ_ref, ls.c₁ * α * d₀, τ)
+function accepts(step::InexactStep, ls, φα, φ_ref, d₀, α, τ)
     η = abs(1 - α) + α * oftype(α, step.η)
-    η < 1 && sufficient_decrease(φα, φ₀, ((1 - ls.c₁ * (1 - η))^2 - 1) * φ₀, τ)
+    η < 1 && sufficient_decrease(φα, φ_ref, ((1 - ls.c₁ * (1 - η))^2 - 1) * φ_ref, τ)
 end
 
 # Whether a longer trial can pass the acceptance test of the step kind: that of an inexact step
@@ -138,9 +184,10 @@ function longer_step(φ₀::R, d₀::R, α::R, φα::R, top::R) where {R}
 end
 
 # Lengthen the accepted first trial α with merit φα and residual Fα, and return the best step with
-# its merit, residual and evaluation count.
-function lengthen(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, φα::R, Fα,
-        ceiling::R, n::Int32) where {R}
+# its merit, residual and evaluation count. The model goes through φ₀, and the acceptance test
+# reads the reference φ_ref with its round-off τ_ref.
+function lengthen(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, φ_ref::R, τ_ref::R, α::R,
+        φα::R, Fα, ceiling::R, n::Int32) where {R}
     top = min(ceiling, floatmax(R))
     αₜ = α                                  # the last trial
     trips = Int32(1)                        # the first trial of the search
@@ -153,7 +200,8 @@ function lengthen(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R
             αₜ = αₙ
             φₜ, Fₜ = merit_and_residual(lf, αₜ)
             n += Int32(1)
-            longer = isfinite(φₜ) && φₜ < φα && accepts(step, ls, φₜ, φ₀, d₀, αₜ, τ)
+            longer = isfinite(φₜ) && φₜ < φα &&
+                     accepts(step, ls, φₜ, φ_ref, d₀, αₜ, τ_ref)
             longer && ((α, φα, Fα) = (αₜ, φₜ, Fₜ))
         end
     end
@@ -165,8 +213,13 @@ function lengthen(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R
     return α, φα, Fα, n
 end
 
+reads_reference(::Backtracking) = true
+
+# The step floor and the model read φ₀ and its round-off τ; the acceptance test and the code of
+# the result read the reference φ_ref and its round-off.
 function search(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, ceiling::R,
-        n::Int32) where {R}
+        n::Int32, φ_ref::R) where {R}
+    τ_ref = roundoff(φ_ref)
     αmin = smallest_step(d₀, τ)
     αₐ, φₐ, Fₐ = α, R(NaN), anchor_residual(lf)    # the last trial, its merit and residual
     αp, φp = R(NaN), R(NaN)
@@ -182,19 +235,19 @@ function search(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, 
         # A merit equal to φ₀ is taken as a frozen trial point only for a step small enough that
         # x + αd may round to x; a larger step with φ = φ₀ is an ordinary rejected trial.
         frozen = φₐ == φ₀ && α ≤ sqrt(eps(R)) ? frozen + 1 : 0
-        if accepts(step, ls, φₐ, φ₀, d₀, α, τ)
+        if accepts(step, ls, φₐ, φ_ref, d₀, α, τ_ref)
             if ls.expand && trips == 1 && can_expand(step)
                 αₐ, φₐ, Fₐ, n = lengthen(
-                    ls, lf, step, φ₀, d₀, τ, α, φₐ, Fₐ, ceiling, n)
+                    ls, lf, step, φ₀, d₀, φ_ref, τ_ref, α, φₐ, Fₐ, ceiling, n)
             end
-            code = classify(φₐ, φ₀, τ)
+            code = classify(φₐ, φ_ref, τ_ref)
             done = true
         elseif frozen ≥ 2
             # the trial point no longer differs from the anchor in floating point
             code = STALLED
             done = true
         elseif α ≤ αmin
-            code = floor_code(φₐ, φ₀, τ)
+            code = floor_code(φₐ, φ_ref, τ_ref)
             done = true
         else
             # a merit that is not finite gives no model: shrink in log space towards the floor,
