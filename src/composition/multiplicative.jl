@@ -46,20 +46,20 @@ Update a started line-search member state's stored baseline merit
 ``\\phi(x) = \\|F(x)\\|_2^2`` to `merit` when another member has moved the iterate `(x, Fx)`
 since `state`'s last step. Preserves `NaN` on an un-started state so calling `step!!`
 without `start!!` still fails closed with `NONFINITE`, and leaves the merit of a `Static` or
-`DogLeg` state (`merit === nothing`) as it is. A `Newton` state also sets the residual norm it
-carries to `NaN`, so that its next step measures ``\\|F(x)\\|`` of the residual it is given.
+`DogLeg` state (`merit === nothing`) as it is. The average of a [`Backtracking`](@ref) with
+`nonmonotone > 0` advances by the new merit, as after a step of the member; where the merit is the
+one that the state holds, no member moved the iterate, and the average stays. A `Newton` state also
+sets the residual norm it carries to `NaN`, so that its next step measures ``\\|F(x)\\|`` of the
+residual it is given.
 """
 @inline sync_merit(state, method, merit::Real) = state
 
-@inline function sync_merit(state::NewtonState, ::Newton, merit::Real)
-    φ = state.merit isa Real && isfinite(state.merit) ? oftype(state.merit, merit) :
-        state.merit
-    return with_merit(state, φ, NaN)
+@inline function sync_merit(state::NewtonState, m::Newton, merit::Real)
+    return with_merit(state, synced_merit(state.merit, m.globalization, merit), NaN)
 end
 
-@inline function sync_merit(state::PicardState, ::Picard, merit::Real)
-    state.merit isa Real && isfinite(state.merit) || return state
-    return with_merit(state, oftype(state.merit, merit))
+@inline function sync_merit(state::PicardState, m::Picard, merit::Real)
+    return with_merit(state, synced_merit(state.merit, m.globalization, merit))
 end
 
 @inline _sync_member_merits(::Tuple{}, ::Tuple{}, merit::Real) = ()

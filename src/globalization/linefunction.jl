@@ -80,17 +80,78 @@ for any `g` but `LevenbergMarquardt` it is the method without it.
 # globalization has the workspace above.
 @inline init_globalization(g, ::LinearMethod, x) = init_globalization(g, x)
 
+# The merit that a solver carries in its state for a `Backtracking` with `nonmonotone > 0`: the
+# merit `φ = norm2(F)` of the current residual, the average `C` of the merits of the iterates,
+# which is the reference of the next search, and its weight `Q` (Zhang and Hager 2004,
+# doi:10.1137/S1052623403428208).
+struct NonMonotoneMerit{R <: Real}
+    φ::R
+    C::R
+    Q::R
+end
+
+Adapt.@adapt_structure NonMonotoneMerit
+
+# The state after a step to an iterate of the merit `φ₊`: `Q₊ = η Q + 1` and
+# `C₊ = (η Q C + φ₊) / Q₊`, as a weighted mean, so that no product of `Q` and `C` overflows. `Q`
+# grows to the fixed point of its recurrence, at most `1 / (1 - η)`. A `φ₊` that is not finite
+# leaves the average as it is.
+@inline function advance_merit(m::NonMonotoneMerit{R}, η::R, φ₊::R) where {R}
+    isfinite(φ₊) || return NonMonotoneMerit(φ₊, m.C, m.Q)
+    Q₊ = η * m.Q + one(R)
+    w = η * m.Q / Q₊
+    return NonMonotoneMerit(φ₊, w * m.C + (one(R) - w) * φ₊, Q₊)
+end
+
 # The merit `norm2(F)` of the current residual, which a solver carries in its state for a line
-# search, the one globalization that reads it: the anchor merit of the next step. Any other
-# globalization carries `nothing`, and computes none; `Static` searches nothing. `init_merit` is
-# `NaN` until `start!!` sets the merit from `F(x₀)`, so that a step on a state that no `start!!`
-# saw meets a non-finite anchor and returns `NONFINITE` with its iterate kept.
+# search, the one globalization that reads it: the anchor merit of the next step, in a
+# `NonMonotoneMerit` for a non-monotone `Backtracking`. Any other globalization carries `nothing`,
+# and computes none; `Static` searches nothing. `init_merit` is `NaN` until `start!!` sets the
+# merit from `F(x₀)`, so that a step on a state that no `start!!` saw meets a non-finite anchor and
+# returns `NONFINITE` with its iterate kept.
 @inline init_merit(::LineSearch, x) = real(eltype(x))(NaN)
+@inline function init_merit(::Backtracking{<:Real, E, true}, x) where {E}
+    R = real(eltype(x))
+    return NonMonotoneMerit{R}(R(NaN), R(NaN), zero(R))
+end
 @inline init_merit(::Static, x) = nothing
 @inline init_merit(g, x) = nothing
 @inline start_merit(::LineSearch, Fx) = norm2(Fx)
+@inline function start_merit(::Backtracking{<:Real, E, true}, Fx) where {E}
+    φ₀ = norm2(Fx)
+    return NonMonotoneMerit(φ₀, φ₀, one(φ₀))
+end
 @inline start_merit(::Static, Fx) = nothing
 @inline start_merit(g, Fx) = nothing
+
+# The merit `φ(x)` that a carried merit holds.
+@inline merit_value(merit) = merit
+@inline merit_value(merit::NonMonotoneMerit) = merit.φ
+
+# The carried merit after a step of the globalization `g` to an iterate of the merit `φ₊`.
+@inline next_merit(g, merit::Real, φ₊) = φ₊
+@inline function next_merit(g::Backtracking, merit::NonMonotoneMerit{R}, φ₊) where {R}
+    return advance_merit(merit, R(g.nonmonotone), R(φ₊))
+end
+
+# The carried merit of a state whose iterate moved, outside a step of its own, to the merit `φ₊`.
+# A merit that is not finite belongs to a state that no `start!!` saw, or to one that failed, and
+# stays. An equal merit belongs to the same iterate, which the average holds already.
+@inline synced_merit(::Nothing, g, φ₊) = nothing
+@inline synced_merit(merit::Real, g, φ₊) = isfinite(merit) ? oftype(merit, φ₊) : merit
+@inline function synced_merit(merit::NonMonotoneMerit{R}, g, φ₊) where {R}
+    isfinite(merit.φ) && R(φ₊) != merit.φ || return merit
+    return next_merit(g, merit, φ₊)
+end
+
+# The search from the unit step, with the average of a non-monotone merit as its reference.
+@inline function merit_search(ls::LineSearch{R}, lf, stepkind, φ₀) where {R}
+    return linesearch(ls, lf, stepkind, φ₀, one(R))
+end
+@inline function merit_search(
+        ls::LineSearch{R}, lf, stepkind, merit::NonMonotoneMerit) where {R}
+    return linesearch(ls, lf, stepkind, merit.φ, one(R), R(Inf), merit.C)
+end
 
 @inline g_xt(::Nothing) = nothing
 @inline g_xt(g) = g.xt
@@ -116,6 +177,8 @@ For [`Backtracking`](@ref), [`Bisection`](@ref) and [`StrongWolfe`](@ref), `glob
 residual that the search evaluated at `res.α`, so it costs no further evaluation of `F`. A
 `LINESEARCH_FAILED` result whose `φ` is finite and strictly less than `φ₀ = norm2(Fx)` takes the
 step `res.α` and reports `failures = 1`; otherwise the iterate stays at `x` with `stepnorm = 0`.
+`globalize!!` holds no merits of earlier steps, so a `Backtracking` with `nonmonotone > 0` tests
+against `φ₀` here, as the monotone one does.
 """
 @inline function globalize!!(
         g, ls::Static{R}, prob, x, Fx, d, p, jvpprep, stepkind = MeasuredSlope()) where {R}
@@ -147,9 +210,11 @@ end
 # `globalize!!` for a solver that carries the merit of `Fx` in its state: it returns
 # `(x₊, F₊, g, info, merit₊)`. For a line search, `merit` is the anchor merit `φ₀ = norm2(Fx)`,
 # so that the step computes no merit at `α = 0`, and `merit₊` is the merit that the search
-# computed for the residual `F₊` it returns, or `merit` where the step keeps `Fx`. Any other
-# `method` takes the public `globalize!!`, which a globalization outside the package may be alone
-# in defining, and returns `merit` as it came, `nothing` in a solver.
+# computed for the residual `F₊` it returns, or `merit` where the step keeps `Fx`. A
+# `NonMonotoneMerit` holds `φ₀` and the reference of the search, and a step that is taken, also
+# one of a failed search, advances its average. Any other `method` takes the public `globalize!!`,
+# which a globalization outside the package may be alone in defining, and returns `merit` as it
+# came, `nothing` in a solver.
 @inline function globalize_merit!!(
         g, method, prob, x, Fx, d, p, jvpprep, stepkind, merit)
     x₊, F₊, g₊, info = globalize!!(g, method, prob, x, Fx, d, p, jvpprep, stepkind)
@@ -163,13 +228,14 @@ end
 end
 
 @inline function globalize_merit!!(
-        g, ls::LineSearch{R}, prob, x, Fx, d, p, jvpprep, stepkind, φ₀) where {R}
+        g, ls::LineSearch{R}, prob, x, Fx, d, p, jvpprep, stepkind, merit) where {R}
     dn = rnorm(d)
     if !isfinite(dn)
-        return x, Fx, g, StepInfo{R}(NONFINITE, rnorm(Fx), dn, Int32(0), false, false), φ₀
+        return x, Fx, g, StepInfo{R}(NONFINITE, rnorm(Fx), dn, Int32(0), false, false),
+        merit
     end
     lf = LineFunction(prob, x, Fx, d, p, jvpprep, g_xt(g), g_Ft(g), g_Jv(g))
-    res = linesearch(ls, lf, stepkind, φ₀, one(R))
+    res = merit_search(ls, lf, stepkind, merit)
     code = res.code
     if code == SUCCESS
         x₊ = update_iterate!!(g_xt(g), x, res.α, d)
@@ -179,9 +245,9 @@ end
         g,
         StepInfo{R}(
             SUCCESS, sqrt(res.φ), res.α * dn, Int32(0), false, false, res.α < one(R)),
-        res.φ
+        next_merit(ls, merit, res.φ)
     elseif code == LINESEARCH_FAILED
-        if isfinite(res.φ) && res.φ < φ₀
+        if isfinite(res.φ) && res.φ < merit_value(merit)
             x₊ = update_iterate!!(g_xt(g), x, res.α, d)
             x = copy!!(x, x₊)
             Fx = copy!!(Fx, res.residual)
@@ -189,17 +255,18 @@ end
             g,
             StepInfo{R}(LINESEARCH_FAILED, sqrt(res.φ), res.α * dn, Int32(1), false, false,
                 res.α < one(R)),
-            res.φ
+            next_merit(ls, merit, res.φ)
         else
             return x, Fx,
             g,
-            StepInfo{R}(LINESEARCH_FAILED, rnorm(Fx), zero(R), Int32(1), false, false), φ₀
+            StepInfo{R}(LINESEARCH_FAILED, rnorm(Fx), zero(R), Int32(1), false, false),
+            merit
         end
     elseif code == STALLED
         return x, Fx, g, StepInfo{R}(STALLED, rnorm(Fx), zero(R), Int32(0), false, false),
-        φ₀
+        merit
     else
         return x, Fx, g, StepInfo{R}(NONFINITE, rnorm(Fx), zero(R), Int32(0), false, false),
-        φ₀
+        merit
     end
 end

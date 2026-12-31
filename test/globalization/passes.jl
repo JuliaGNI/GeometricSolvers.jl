@@ -5,8 +5,9 @@
 
 using GeometricSolvers
 using GeometricSolvers: Backtracking, Bisection, StrongWolfe, LineSearch, Options, ToReal,
-                        init_state, solve!!, start!!, step!!, residual!!, linesearch, norm2,
-                        rnorm
+                        init_state, solve!!, start!!, step!!, residual!!, linesearch,
+                        merit_value,
+                        norm2, rnorm
 using LinearAlgebra: Diagonal
 using StaticArrays: SVector
 using Test
@@ -26,6 +27,7 @@ newton_F(x, p) = x .^ 2 .- SVector(4, 9)
 picard_F(x, p) = x .- cos.(x) ./ 2
 
 const SEARCHES = (Backtracking(), Bisection(), StrongWolfe())
+const NONMONOTONE = Backtracking(; nonmonotone = 0.85)
 
 # The solves of the count, each with the number of steps it takes.
 const COUNTED = [
@@ -33,7 +35,10 @@ const COUNTED = [
     ("Newton Bisection", Newton(; globalization = Bisection()), :newton, 4),
     ("Newton StrongWolfe", Newton(; globalization = StrongWolfe()), :newton, 4),
     ("Picard Backtracking",
-        Picard(; damping = 1, globalization = Backtracking()), :picard, 12)
+        Picard(; damping = 1, globalization = Backtracking()), :picard, 12),
+    ("Newton non-monotone Backtracking", Newton(; globalization = NONMONOTONE), :newton, 5),
+    ("Picard non-monotone Backtracking",
+        Picard(; damping = 1, globalization = NONMONOTONE), :picard, 12)
 ]
 
 function array_problem(kind)
@@ -99,13 +104,15 @@ function merits_follow(m, prob, x₀)
     x = copy(x₀)
     Fx = residual!!(GS.residual_buffer(state), prob, x, nothing)
     state = start!!(state, m, prob, x, Fx, nothing, rnorm(Fx))
-    ok = state.merit isa R && isapprox(state.merit, norm2(Fx); rtol)
+    follows(state, Fx) = merit_value(state.merit) isa R &&
+                         isapprox(merit_value(state.merit), norm2(Fx); rtol)
+    ok = follows(state, Fx)
     moved = false
     for _ in 1:6
         x_old = copy(x)
         x, Fx, state, _ = step!!(state, m, prob, x, Fx, nothing)
         moved |= x != x_old
-        ok &= state.merit isa R && isapprox(state.merit, norm2(Fx); rtol)
+        ok &= follows(state, Fx)
     end
     return ok && moved
 end
@@ -129,7 +136,12 @@ const NO_START = [
     ("Newton Bisection", Newton(; globalization = Bisection())),
     ("Newton StrongWolfe", Newton(; globalization = StrongWolfe())),
     ("Newton reuse = 3 Backtracking", Newton(; reuse = 3, globalization = Backtracking())),
-    ("Picard Backtracking", Picard(; damping = 1, globalization = Backtracking()))
+    ("Picard Backtracking", Picard(; damping = 1, globalization = Backtracking())),
+    ("Newton non-monotone Backtracking", Newton(; globalization = NONMONOTONE)),
+    # `I - J / 10` is a contraction near the root, which a non-monotone search needs: it takes a
+    # full step that overshoots as long as the merit stays below the average
+    ("Picard non-monotone Backtracking",
+        Picard(; damping = 0.1, globalization = NONMONOTONE))
 ]
 
 function first_step(m, prob, x₀; start)
@@ -149,11 +161,11 @@ end
             x₁, st₊, info = first_step(mR, prob, x₀; start = false)
             @test info.code == NONFINITE
             @test x₁ == x₀
-            @test isnan(st₊.merit)
+            @test isnan(merit_value(st₊.merit))
             x₁, st₊, info = first_step(mR, prob, x₀; start = true)
             @test info.code == SUCCESS
             @test x₁ != x₀
-            @test isfinite(st₊.merit)
+            @test isfinite(merit_value(st₊.merit))
         end
     end
 end
@@ -173,13 +185,13 @@ end
                 xs = x₀ isa SVector ? SVector{2, R}(xs) : collect(R, xs)
                 _, status, state = solve!!(state, prob, xs, mR, nothing, opt)
                 @test status.code == (opt.max_iterations == 0 ? MAXITERS : SUCCESS)
-                @test isnan(state.merit)
+                @test isnan(merit_value(state.merit))
                 x = copy(x₀)
                 Fx = residual!!(GS.residual_buffer(state), prob, x, nothing)
                 x₁, _, st₊, info = step!!(state, mR, prob, x, Fx, nothing)
                 @test info.code == NONFINITE
                 @test x₁ == x₀
-                @test isnan(st₊.merit)
+                @test isnan(merit_value(st₊.merit))
                 _, status, _ = solve!!(state, prob, copy(x₀), mR, nothing, Options(R))
                 @test status.code == SUCCESS
             end
@@ -237,6 +249,7 @@ const TRIP_EVALUATIONS = Dict(Backtracking => 3, Bisection => 4, StrongWolfe => 
 
 @testset "a search spends at most maxiter trips, $R" for R in REAL_ELTYPES
     for ls in (Backtracking(; maxiter = 3), Backtracking(; expand = true, maxiter = 3),
+        Backtracking(; nonmonotone = 0.85, maxiter = 3),
         Bisection(; maxiter = 3), StrongWolfe(; maxiter = 3),
         StrongWolfe(; approximate = true, maxiter = 3))
         lsR = adapt(ToReal{R}(), ls)
