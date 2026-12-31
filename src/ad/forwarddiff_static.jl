@@ -1,6 +1,6 @@
 # The R1 Jacobian: tagged ForwardDiff on a vector or `Number` iterate, the problem's own
 # `J`, and the operator of a method. The tag and the complex seeding are the R3 chunked mode's —
-# `tag_of`, `dual_type`, `seed` and `dual_partial` — so that R1 and R3 cannot drift apart. A back
+# `tag_of`, `dual_type`, `seed` and `jacobian_partial` — so that R1 and R3 cannot drift apart. A back
 # end other than `AutoForwardDiff` has no R1 method, and the call is a host `MethodError`.
 
 """
@@ -61,11 +61,12 @@ end
         M, D, N,
         T}
     return SMatrix{M, N, T, M * N}(
-        ntuple(k -> dual_partial(rdual[mod1(k, M)], fld1(k, M)), Val(M * N)))
+        ntuple(k -> jacobian_partial(rdual[mod1(k, M)], fld1(k, M)), Val(M * N)))
 end
 
-# A `Number` iterate is `n = 1`, and its Jacobian is a `Number` in the same element type: the
-# Jacobian–vector product in the direction one.
+# A `Number` iterate is `n = 1`, and its Jacobian is a `Number` in the same element type.
 function jacobian!!(::Nothing, backend::AutoForwardDiff, prob, x::Number, p)
-    return jvp!!(nothing, backend, prob, x, one(x), p)
+    T = typeof(x)
+    D = dual_type(T, typeof(tag_of(backend, prob, x)), 1)
+    return convert(T, jacobian_partial(prob.F(seed(zero(D), x, tuple(one(T))), p), 1))
 end

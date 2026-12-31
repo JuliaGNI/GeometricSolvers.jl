@@ -89,17 +89,34 @@ end
     )
 end
 
-# Partial `k` of a residual entry: one Jacobian entry, converted to the element type of `J` by the
-# assignment that the broadcast makes. A non-finite primal value (such as `fill!(res, NaN)` on a
-# `ForwardDiff.Dual` buffer, whose partials stay zero) reports `NaN` when the partial itself is
+# Partial `k` of a residual entry: one directional derivative entry, converted to the element type
+# of the output by the assignment that the broadcast makes.
+@inline dual_partial(d::ForwardDiff.Dual, k::Integer) = ForwardDiff.partials(d, k)
+
+@inline function dual_partial(d::Complex{<:ForwardDiff.Dual}, k::Integer)
+    return complex(ForwardDiff.partials(real(d), k), ForwardDiff.partials(imag(d), k))
+end
+
+# Partial `k` of a residual entry for `jacobian!!`: a non-finite primal value (such as
+# `fill!(res, NaN)` on a `ForwardDiff.Dual` buffer, whose partials stay zero, or a plain
+# non-finite residual that drops its `Dual` wrapper) reports `NaN` when the partial itself is
 # finite, so a non-finite dual evaluation is not read as a zero derivative.
-@inline function dual_partial(d::ForwardDiff.Dual{Tg, V}, k::Integer) where {Tg, V}
+@inline function jacobian_partial(d::ForwardDiff.Dual{Tg, V}, k::Integer) where {Tg, V}
     p = ForwardDiff.partials(d, k)
     return isfinite(ForwardDiff.value(d)) || !isfinite(p) ? p : convert(V, NaN)
 end
 
-@inline function dual_partial(d::Complex{<:ForwardDiff.Dual}, k::Integer)
-    return complex(dual_partial(real(d), k), dual_partial(imag(d), k))
+@inline function jacobian_partial(d::Complex{<:ForwardDiff.Dual}, k::Integer)
+    return complex(jacobian_partial(real(d), k), jacobian_partial(imag(d), k))
+end
+
+@inline function jacobian_partial(x::Real, ::Integer)
+    y = float(x)
+    return isfinite(y) ? zero(y) : oftype(y, NaN)
+end
+
+@inline function jacobian_partial(z::Complex{<:Real}, ::Integer)
+    return complex(jacobian_partial(real(z), 1), jacobian_partial(imag(z), 1))
 end
 
 # The preparation of a solve that forms no Jacobian and reads the product alone, such as a
@@ -121,7 +138,7 @@ function jacobian!!(J::DenseMatrix, prep::ChunkedForwardDiff{N}, prob, x, p) whe
         m = min(N, n - j0)
         prep.xdual .= seed.(prep.xdual, x, lanes.(eachindex(x)))
         prob.F(prep.rdual, prep.xdual, p)
-        @views J[:, (j0 + 1):(j0 + m)] .= dual_partial.(prep.rdual, (1:m)')
+        @views J[:, (j0 + 1):(j0 + m)] .= jacobian_partial.(prep.rdual, (1:m)')
     end
     return J
 end

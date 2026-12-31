@@ -1711,7 +1711,8 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
             @test isfinite(st.fnorm)
         end
 
-        # R1 SVector Dual-only NaN returns NONFINITE.
+        # R1 SVector Dual-only NaN (both Dual-typed and plain uncast SVector) and scalar Dual-only
+        # NaN/Inf return NONFINITE.
         prob_r1_dual = LeastSquaresProblem((x, _) -> eltype(x) <: ForwardDiff.Dual ?
                                                      SVector{3, eltype(x)}(
             R(NaN), R(NaN), R(NaN)) :
@@ -1721,6 +1722,36 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
             GaussNewton(; globalization = LevenbergMarquardt(R)))
         @test st_r1.code === NONFINITE
         @test x_r1 === zero(SVector{2, R})
+
+        for bad in (R(NaN), R(Inf))
+            prob_r1_uncast_ls = LeastSquaresProblem(
+                (x, _) -> eltype(x) <: ForwardDiff.Dual ?
+                          SVector(bad, bad, bad) :
+                          SVector(x[1] - one(R), x[2] - R(2), x[1] + x[2] - R(3)))
+            x_ul, st_ul = solve(prob_r1_uncast_ls, zero(SVector{2, R}),
+                GaussNewton(; globalization = LevenbergMarquardt(R)))
+            @test st_ul.code === NONFINITE
+            @test x_ul === zero(SVector{2, R})
+
+            prob_r1_uncast_nl = NonlinearProblem(
+                (x, _) -> eltype(x) <: ForwardDiff.Dual ?
+                          SVector(bad, bad) :
+                          SVector(x[1] - one(R), x[2] - R(2)))
+            x_un, st_un = solve(prob_r1_uncast_nl, zero(SVector{2, R}),
+                Newton(; linsolve = QRFactorization(),
+                    globalization = LevenbergMarquardt(R)))
+            @test st_un.code === NONFINITE
+            @test x_un === zero(SVector{2, R})
+
+            prob_scalar_dual = NonlinearProblem(
+                (x, _) -> x isa ForwardDiff.Dual ? bad : x - one(R))
+            x_sc, st_sc = solve(prob_scalar_dual, zero(R),
+                Newton(; linsolve = QRFactorization(),
+                    globalization = LevenbergMarquardt(R)))
+            @test st_sc.code === NONFINITE
+            @test x_sc === zero(R)
+            @test isfinite(st_sc.fnorm)
+        end
 
         # Analytic non-finite Jacobian at k = 0 returns NONFINITE.
         prob_aj = LeastSquaresProblem(
@@ -1821,36 +1852,71 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
         @test Fx_nf === Fx_nan
 
         # Transient NaN trial rejected by LM damping recovers a smaller finite step and succeeds.
-        prob_rec = LeastSquaresProblem(
-            (res, x, _) -> begin
-                if !(eltype(x) <: ForwardDiff.Dual) && x[1] > R(5)
-                    fill!(res, R(NaN))
-                    return nothing
-                end
-                res[1] = x[1]^2 - R(4)
-                res[2] = x[2]
-                res[3] = x[1] + x[2] - R(2)
-                return nothing
-            end,
-            3)
         for ls in (QRFactorization(), SVDFactorization())
+            nan_hits = Ref(0)
+            prob_rec = LeastSquaresProblem(
+                (res, x, _) -> begin
+                    if !(eltype(x) <: ForwardDiff.Dual) && x[1] > R(3)
+                        nan_hits[] += 1
+                        fill!(res, R(NaN))
+                        return nothing
+                    end
+                    res[1] = x[1]^2 - R(4)
+                    res[2] = x[2]
+                    res[3] = x[1] + x[2] - R(2)
+                    return nothing
+                end,
+                3)
             x_rec, st_rec = solve(prob_rec, R[0.1, 0.0],
                 GaussNewton(; linsolve = ls,
                     globalization = LevenbergMarquardt(R; μ₀ = R(1e-2))))
             @test st_rec.code === SUCCESS
+            @test nan_hits[] >= 1
             @test st_rec.step_failures >= 1
             @test isapprox(x_rec, R[2.0, 0.0]; rtol = sqrt(eps(R)))
         end
 
         # Transient NaN overshoot followed by finite non-decreasing moved trials at a local
-        # minimum still reports STALLED, not NONFINITE.
+        # minimum still reports STALLED, not NONFINITE (both R1 SVector and R3 Vector).
+        r1_nan_hits = Ref(0)
         prob_lmb = NonlinearProblem(
-            (x, _) -> abs(x[1]) > R(5) ? SVector{2, eltype(x)}(R(NaN), R(NaN)) :
-                      SVector(x[1]^2 + one(R), x[2]),
+            (x, _) -> begin
+                if abs(x[1]) > R(5)
+                    r1_nan_hits[] += 1
+                    return SVector{2, eltype(x)}(R(NaN), R(NaN))
+                end
+                return SVector(x[1]^2 + one(R), x[2])
+            end,
             (x, _) -> SMatrix{2, 2, R}(2 * x[1] + R(0.01), zero(R), zero(R), one(R)))
         x_lmb, st_lmb = solve(prob_lmb, zero(SVector{2, R}),
             Newton(; linsolve = QRFactorization(), globalization = LevenbergMarquardt(R)))
+        @test r1_nan_hits[] >= 1
         @test st_lmb.code === STALLED
         @test x_lmb === zero(SVector{2, R})
+
+        r3_nan_hits = Ref(0)
+        prob_lmb_r3 = NonlinearProblem(
+            (res, x, _) -> begin
+                if abs(x[1]) > R(5)
+                    r3_nan_hits[] += 1
+                    fill!(res, R(NaN))
+                else
+                    res[1] = x[1]^2 + one(R)
+                    res[2] = x[2]
+                end
+                return nothing
+            end,
+            (J, x, _) -> begin
+                J[1, 1] = 2 * x[1] + R(0.01)
+                J[1, 2] = zero(R)
+                J[2, 1] = zero(R)
+                J[2, 2] = one(R)
+                return nothing
+            end)
+        x_lmb_r3, st_lmb_r3 = solve(prob_lmb_r3, zeros(R, 2),
+            Newton(; linsolve = QRFactorization(), globalization = LevenbergMarquardt(R)))
+        @test r3_nan_hits[] >= 1
+        @test st_lmb_r3.code === STALLED
+        @test x_lmb_r3 == zeros(R, 2)
     end
 end
