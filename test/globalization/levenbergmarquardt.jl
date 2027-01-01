@@ -10,7 +10,8 @@
 # of a non-finite damped step, the refusal of the stacked solve on a device array and of a sparse
 # `jacobian_prototype`, the stacked step against the closed form in `Complex{BigFloat}`, the
 # standard reference column and the ten cells that the standard set excepts, the storage and
-# allocations of the state and of every path, and the solve of a `StationarityProblem`.
+# allocations of the state and of every path, and the solve of a `StationarityProblem`. The last
+# testset covers the options `update`, `residual_power` and `geodesic`.
 #
 # The cases that need the step in closed form take a linear problem with an analytic `J` and one
 # `step!!`, so that the expected `δ` is the solution of `(Jᴴ J + μ D²) δ = -Jᴴ F` computed
@@ -24,15 +25,18 @@ using ForwardDiff: ForwardDiff
 using GPUArraysCore: allowscalar
 using JET: JET, @test_opt
 using JLArrays: JLArray
-using LinearAlgebra: I, cond, mul!, norm
+using LinearAlgebra: Diagonal, I, cond, mul!, norm, opnorm, qr
+using Random: Xoshiro
 using SparseArrays: sparse
 using StaticArrays: @SMatrix, @SVector, SMatrix, SVector
 using Test
 
 using GeometricSolvers
-using GeometricSolvers: LinearMethod, finish!!, init_state, lm_damping_diagonal,
-                        lm_norm_diff_rel, lm_pred_rel, lm_svd_coord, norm2, rdot, rnorm,
-                        start!!, step!!
+using GeometricSolvers: LMSvd, LinearMethod, dense_factor, factorize!!, finish!!,
+                        init_globalization, init_state, lm_acceleration,
+                        lm_damping_diagonal,
+                        lm_norm_diff_rel, lm_pred_rel, lm_qr_prepare, lm_svd_coord,
+                        lm_trial_factor, norm2, rdot, rnorm, start!!, step!!
 
 include("../helpers/matrix.jl")
 include("../helpers/standard_cells.jl")
@@ -293,7 +297,8 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
         # The `Val` form of each scaling gives the type of its `Symbol` form.
         for s in (:none, :diagonal)
             lm = @inferred lm_scaling(R, 1e-3, Val(s))
-            @test typeof(lm) === LevenbergMarquardt{R, Val{s}}
+            @test typeof(lm) ===
+                  LevenbergMarquardt{R, Val{s}, Val{:multiplicative}, Nothing, Val{false}}
             @test lm.scaling === Val(s)
             @test lm.μ₀ === R(1e-3)
             @test typeof(LevenbergMarquardt(R; μ₀ = 1e-3, scaling = s)) === typeof(lm)
@@ -1918,5 +1923,767 @@ lm_scaling(::Type{R}, μ₀, scaling) where {R} = LevenbergMarquardt(R; μ₀, s
         @test r3_nan_hits[] >= 1
         @test st_lmb_r3.code === STALLED
         @test x_lmb_r3 == zeros(R, 2)
+    end
+end
+
+# The options `update`, `residual_power` and `geodesic`: one step in closed form, recomputed in
+# `BigFloat`, the order of the tail at a rank-deficient root, a curved valley, the edges, the two
+# solves for the second-order correction, and the regimes.
+
+# The residual and the started state of `m` at `x₀`, and one step from there. A `Vector` iterate is
+# copied, so the caller keeps its start.
+function lm_start(m, prob, x₀)
+    Fx = prob.F(x₀, nothing)
+    st = start!!(init_state(m, prob, x₀, nothing), m, prob, x₀, Fx, nothing, rnorm(Fx))
+    return st, Fx
+end
+function lm_step(m, prob, x₀)
+    st, Fx = lm_start(m, prob, x₀)
+    x, F₊, st₊, info = step!!(st, m, prob, x₀, Fx, nothing)
+    return x, st₊, info, Fx, F₊
+end
+
+# `Newton` with the stacked step and with the SVD step of one `LevenbergMarquardt`.
+function lm_methods(lm)
+    return (Newton(; linsolve = QRFactorization(), globalization = lm),
+        Newton(; linsolve = SVDFactorization(), globalization = lm))
+end
+
+# Each combination of the three options.
+function lm_option_grid(::Type{R}; kw...) where {R}
+    return [LevenbergMarquardt(R; update, residual_power, geodesic, kw...)
+            for (update, residual_power, geodesic) in Iterators.product(
+        (:multiplicative, :nielsen), (nothing, 1.5), (false, true))]
+end
+
+# Each option alone, and the three together.
+function lm_single_options(::Type{R}; kw...) where {R}
+    return (LevenbergMarquardt(R; update = :nielsen, kw...),
+        LevenbergMarquardt(R; residual_power = 1.5, kw...),
+        LevenbergMarquardt(R; geodesic = true, kw...),
+        LevenbergMarquardt(
+            R; update = :nielsen, residual_power = 1.5, geodesic = true, kw...))
+end
+
+# The factor of Nielsen's update at the gain ratio `ρ`, in `BigFloat`.
+nielsen_factor(ρ) = max(big(1) / 3, 1 - (2ρ - 1)^3)
+
+# The gain ratio of the step `δ` from the residual `F` with the Jacobian `J` to `F₊`, in `BigFloat`.
+function big_gain_ratio(F, J, δ, F₊)
+    n2(v) = sum(abs2, big.(v))
+    return (n2(F) - n2(F₊)) / (n2(F) - n2(big.(F) .+ big.(J) * big.(δ)))
+end
+
+# The residual `(x₁² + x₂² - 1)(1, 2) s`, zero on the unit circle, with a Jacobian of rank 1.
+function circle_problem(s::R) where {R}
+    F(x, _) = (c = x[1]^2 + x[2]^2 - 1; SVector{2, R}(s * c, 2 * s * c))
+    function J(x, _)
+        return SMatrix{2, 2, R}(2 * s * x[1], 4 * s * x[1], 2 * s * x[2], 4 * s * x[2])
+    end
+    return NonlinearProblem(F, J)
+end
+
+# The residual `(s, s (1 + x₁ - x₂))`, `s = x₁ + x₂`, zero on a line.
+function line_problem(::Type{R}) where {R}
+    F(x, _) = (s = x[1] + x[2]; SVector{2, R}(s, s * (1 + x[1] - x[2])))
+    function J(x, _)
+        s, q = x[1] + x[2], 1 + x[1] - x[2]
+        return SMatrix{2, 2, R}(one(R), q + s, one(R), q - s)
+    end
+    return NonlinearProblem(F, J)
+end
+
+# The residual norms of the steps of `m` from `x`, until one is at most `tol`.
+function lm_norms(m, prob, x, tol; maxsteps = 400)
+    st, Fx = lm_start(m, prob, x)
+    norms = [rnorm(Fx)]
+    for _ in 1:maxsteps
+        x, Fx, st, info = step!!(st, m, prob, x, Fx, nothing)
+        info.code == SUCCESS || break
+        push!(norms, info.fnorm)
+        info.fnorm <= tol && break
+    end
+    return norms
+end
+
+# Whether `‖F₊‖ ≤ ‖F‖² / 2` holds at each step that starts below a tenth of the first norm and
+# ends above the round-off, and how many such steps there are.
+function quadratic_tail(norms::Vector{R}) where {R}
+    steps = [k
+             for k in 1:(length(norms) - 1)
+             if norms[k] <= norms[1] / 10 && norms[k + 1] > 64 * eps(R) * norms[1]]
+    return all(k -> norms[k + 1] <= norms[k]^2 / 2, steps), length(steps)
+end
+
+# The scalar problem `f` with the derivative `df`, and the points at which `f` is evaluated.
+function recorded_problem(f, df, ::Type{R}) where {R}
+    points = R[]
+    return NonlinearProblem((x, _) -> (push!(points, x); f(x)), (x, _) -> df(x)), points
+end
+
+# The valley `(c (x₂ - x₁²), 1 - x₁)`, in the out-of-place form.
+function valley_problem(c::R) where {R}
+    return NonlinearProblem((x, _) -> SVector{2, R}(c * (x[2] - x[1]^2), 1 - x[1]),
+        (x, _) -> SMatrix{2, 2, R}(-2 * c * x[1], -one(R), c, zero(R)))
+end
+
+# A well-conditioned square system with the root `(1, 1)`, shifted by `p`, in both call forms.
+well_residual(x) = (3 * x[1] + x[2] + x[1]^2 / 2, x[1] + 2 * x[2] + x[2]^2 / 2)
+function well_problem(root::SVector{2, T}) where {T}
+    b = SVector{2, T}(well_residual(root))
+    return NonlinearProblem((x, _) -> SVector{2, T}(well_residual(x)) - b,
+        (x, _) -> SMatrix{2, 2, T}(3 + x[1], 1, 1, 2 + x[2]))
+end
+function well_problem!(root::SVector{2, T}, AT) where {T}
+    b = AT(Vector(SVector{2, T}(well_residual(root))))
+    A, E = AT(T[3 1; 1 2]), AT(T[1 0; 0 1])
+    F!(F, x, _) = (mul!(F, A, x); F .+= x .^ 2 ./ 2 .- b; nothing)
+    J!(J, x, _) = (J .= A .+ x .* E; nothing)
+    return NonlinearProblem(F!, J!)
+end
+
+# The fit of `exp(-x₁ t) + exp(-x₂ t)` at 12 points of `[0, 3]` to its values at `(1, 2.5)`, in both
+# call forms. The residual is zero at the root and at its exchange.
+function fit_problem(::Type{R}) where {R}
+    t = SVector{12, R}(range(0, 3; length = 12))
+    d = exp.(-t) .+ exp.(-R(2.5) .* t)
+    F(x, _) = exp.(-x[1] .* t) .+ exp.(-x[2] .* t) .- d
+    J(x, _) = hcat(-t .* exp.(-x[1] .* t), -t .* exp.(-x[2] .* t))
+    return LeastSquaresProblem(F, J, 12)
+end
+function fit_problem!(::Type{R}, AT) where {R}
+    t = AT(Vector{R}(range(0, 3; length = 12)))
+    d = exp.(-t) .+ exp.(-R(2.5) .* t)
+    function F!(F, x, _)
+        @views F .= exp.(.-x[1:1] .* t) .+ exp.(.-x[2:2] .* t) .- d
+        return nothing
+    end
+    J!(J, x, _) = (J .= .-t .* exp.(.-t .* transpose(x)); nothing)
+    return LeastSquaresProblem(F!, J!, 12)
+end
+
+# The largest distance of an entry of `x` to that of `root`, up to an exchange of the entries.
+root_distance(x, root) = maximum(abs, sort(vec(collect(x))) .- sort(vec(collect(root))))
+
+# A random `5 × 3` matrix of the condition `κ`, with its columns multiplied by `columns`, rounded
+# to `T`. The draws are in double precision.
+function random_rect(rng, ::Type{T}, κ, columns) where {T}
+    C = T <: Complex ? ComplexF64 : Float64
+    U = Matrix(qr(randn(rng, C, 5, 5)).Q)[:, 1:3]
+    V = Matrix(qr(randn(rng, C, 3, 3)).Q)
+    return T.(U * Diagonal([1, 1 / sqrt(κ), 1 / κ]) * V' * Diagonal(columns))
+end
+
+# The relative error of the solve `a = -(Jᴴ J + μ D²)⁻¹ Jᴴ w` of each path, static and dense,
+# against the same solve in `BigFloat`.
+function acceleration_errors(J::Matrix{T}, w::Vector{T}, μ, scaling) where {T}
+    R = real(T)
+    B = Complex{BigFloat}
+    Js, ws = SMatrix{5, 3, T}(J), SVector{5, T}(w)
+    d = lm_damping_diagonal(Js, Val(scaling))
+    Jb = B.(J)
+    a_ref = -((Jb' * Jb + Diagonal(big(μ) .* big.(Vector(d)) .^ 2)) \ (Jb' * B.(w)))
+    err(a) = Float64(norm(B.(Array(a)) - a_ref) / norm(a_ref))
+
+    errors = Float64[]
+    F = ones(T, 5)
+    linsolve = QRFactorization()
+    p = lm_qr_prepare(linsolve, nothing, nothing, Js, SVector{5, T}(F), Val(scaling))
+    _, ok, Rμ = lm_trial_factor(p, μ)
+    push!(errors, ok ? err(lm_acceleration(nothing, p, Rμ, Js, ws, μ)) : Inf)
+    g = init_globalization(
+        LevenbergMarquardt(R; scaling, geodesic = true), linsolve, zeros(T, 3), F)
+    p = lm_qr_prepare(linsolve, zeros(T, 3), g, copy(J), F, Val(scaling))
+    _, ok, Rμ = lm_trial_factor(p, μ)
+    push!(errors, ok ? err(lm_acceleration(g.a, p, Rμ, J, copy(w), μ)) : Inf)
+    scaling === :none || return errors
+
+    p = LMSvd(factorize!!(nothing, SVDFactorization(), Js), nothing, ws)
+    push!(errors, err(lm_acceleration(nothing, p, nothing, Js, ws, μ)))
+    prob = LeastSquaresProblem((F, x, _) -> mul!(F, J, x), 5)
+    for AT in ARRAY_BACKENDS
+        a = AT(zeros(T, 3))
+        fac = dense_factor(SVDFactorization(), prob, a, nothing)
+        fac = factorize!!(fac, SVDFactorization(), AT(copy(J)))
+        push!(errors,
+            err(lm_acceleration(a, LMSvd(fac, a, AT(w)), nothing, AT(J), AT(w), μ)))
+    end
+    return errors
+end
+
+# One step from the start of a solve, for an allocation reading that begins at the same point.
+function lm_reset_step!(s, prob, x₀)
+    copyto!(s.x, x₀)
+    prob.F(s.state.Fx, s.x, nothing)
+    st = start!!(s.state, s.method, prob, s.x, s.state.Fx, nothing, rnorm(s.state.Fx))
+    return step!!(st, s.method, prob, s.x, s.state.Fx, nothing)
+end
+
+# Constructors with the constant and the run-time arguments whose result type is inferred.
+function lm_const_options(::Type{R}) where {R}
+    LevenbergMarquardt(R; update = :nielsen, geodesic = true)
+end
+function lm_runtime_options(::Type{R}, update, residual_power, geodesic, α_geo) where {R}
+    return LevenbergMarquardt(R; update, residual_power, geodesic, α_geo)
+end
+
+@testset "Options of LevenbergMarquardt" begin
+    @testset "Construction, validation and adaptation, $R" for R in REAL_ELTYPES
+        lm = LevenbergMarquardt(R)
+        reals = (lm.μ₀, lm.μ_min, lm.μ_max, lm.μ_decrease, lm.μ_increase, lm.ρ_accept)
+        @test LevenbergMarquardt(reals..., Val(:none)) === lm
+        @test LevenbergMarquardt{R, Val{:none}}(reals..., Val(:none)) === lm
+        @test LevenbergMarquardt{R, Val{:none}}(Float64.(reals)..., Val(:none)) === lm
+        @test (lm.update, lm.residual_power, lm.geodesic, lm.α_geo) ===
+              (Val(:multiplicative), nothing, Val(false), R(0.75))
+        @test LevenbergMarquardt(R; update = :multiplicative, residual_power = nothing,
+            geodesic = false, α_geo = 0.75) === lm
+
+        for bad in (0, 0.5, 2.5, -1, NaN, Inf)
+            @test_throws r"^ArgumentError: LevenbergMarquardt requires 1 ≤ residual_power ≤ 2" LevenbergMarquardt(
+                R; residual_power = bad)
+        end
+        for bad in (0, -1, NaN, Inf)
+            @test_throws r"^ArgumentError: LevenbergMarquardt requires a finite α_geo > 0" LevenbergMarquardt(
+                R; α_geo = bad)
+        end
+        for bad in (:bad, Val(:bad))
+            @test_throws r"^ArgumentError: LevenbergMarquardt requires update ∈" LevenbergMarquardt(
+                R; update = bad)
+        end
+        @test_throws r"^ArgumentError: LevenbergMarquardt requires geodesic" LevenbergMarquardt(
+            R; geodesic = Val(:bad))
+        for δ in (1, 2)
+            @test LevenbergMarquardt(R; residual_power = δ).residual_power === R(δ)
+        end
+
+        # constant choices, `Val` choices and run-time reals infer the type
+        lm_c = @inferred lm_const_options(R)
+        @test (lm_c.update, lm_c.geodesic) === (Val(:nielsen), Val(true))
+        for δ in (1.5, R(1.5), 2), α in (0.5, R(0.5))
+
+            lm_v = @inferred lm_runtime_options(R, Val(:nielsen), δ, Val(true), α)
+            @test (lm_v.update, lm_v.residual_power, lm_v.geodesic, lm_v.α_geo) ===
+                  (Val(:nielsen), R(δ), Val(true), R(α))
+            @test lm_runtime_options(R, :nielsen, δ, true, α) === lm_v
+        end
+        @test lm_runtime_options(R, :multiplicative, nothing, false, 0.75) === lm
+        for lm_i in lm_option_grid(R)
+            @test isbits(lm_i)
+            lm32 = Adapt.adapt(GeometricSolvers.ToReal{Float32}(), lm_i)
+            @test isbits(lm32)
+            @test lm32 isa LevenbergMarquardt{Float32, Val{:none}}
+            @test lm32.update === lm_i.update
+            @test lm32.geodesic === lm_i.geodesic
+            @test lm32.α_geo === 0.75f0
+            @test lm32.residual_power ===
+                  (lm_i.residual_power === nothing ? nothing : 1.5f0)
+        end
+    end
+
+    @testset "Nielsen update in closed form, $R" for R in REAL_ELTYPES
+        f(x) = x^2 - 8
+        df(x) = 2 * x
+        # the steps of the trials at `μ`, from `x = 1` with `F = -7` and `J = 2`
+        trial_step(μ) = big(14) / (4 + big(μ))
+        F₊(μ) = (1 + trial_step(μ))^2 - 8
+        ρ(μ) = (49 - F₊(μ)^2) / (49 - (2 * trial_step(μ) - 7)^2)
+        # both trials are below `ρ_accept = 0.99`, and the next one is above it
+        @test ρ(1) ≈ 0.16 atol=1e-12
+        @test 0.90 < ρ(2) < 0.91 && ρ(8) > 1
+        for kw in ((;), (; μ_decrease = 0.9, μ_increase = 100))
+            for m in lm_methods(LevenbergMarquardt(R; μ₀ = 1, update = :nielsen, kw...))
+                prob, _ = recorded_problem(f, df, R)
+                _, st, info = lm_step(m, prob, one(R))
+                @test info.code == SUCCESS && info.failures == 0
+                @test typeof(st.rule.μ) === R
+                @test isapprox(st.rule.μ, nielsen_factor(ρ(1)); rtol = 1e2 * eps(R))
+            end
+            lm = LevenbergMarquardt(R; μ₀ = 1, update = :nielsen, ρ_accept = 0.99, kw...)
+            for m in lm_methods(lm)
+                prob, points = recorded_problem(f, df, R)
+                x, st, info = lm_step(m, prob, one(R))
+                @test info.code == SUCCESS && info.failures == 2 && info.limited
+                @test length(points) == 4
+                @test points[2:4] ≈ [1 + trial_step(μ) for μ in (1, 2, 8)] rtol=1e2 * eps(R)
+                @test x == points[4]
+                @test isapprox(st.rule.μ, 8 * nielsen_factor(ρ(8)); rtol = 1e2 * eps(R))
+            end
+        end
+        for m in lm_methods(LevenbergMarquardt(R; μ₀ = 1, μ_max = 1, update = :nielsen))
+            _, st, info = lm_step(m, recorded_problem(f, df, R)[1], one(R))
+            @test info.code == SUCCESS
+            @test st.rule.μ === one(R)
+        end
+        # a step with `ρ = 1` at the lower bound keeps `μ` there
+        for m in lm_methods(LevenbergMarquardt(R; μ₀ = 1e-3, μ_min = 1e-3, update = :nielsen))
+            _, st, info = lm_step(m, recorded_problem(x -> x - 1, one, R)[1], zero(R))
+            @test info.code == SUCCESS
+            @test st.rule.μ === R(1e-3)
+        end
+    end
+
+    @testset "Residual-power damping after one step, $R" for R in REAL_ELTYPES
+        x₀ = SVector{2, R}(1.2, 0.5)
+        for s in (R(3e-8), one(R), R(3e8)), δ in (1, 1.5, 2),
+            update in (:multiplicative, :nielsen)
+            # the formula stays between the bounds at the two larger scales
+            lm = LevenbergMarquardt(R; μ₀ = s^2, μ_min = s^2 / 10^4, μ_max = 10 * s^2,
+                μ_decrease = 0.25, update, residual_power = δ)
+            prob = circle_problem(s)
+            # `μ₀` is below `4 eps(R)` at the smallest scale, where only the SVD step is defined
+            for m in (s < 1 ? lm_methods(lm)[2:2] : lm_methods(lm))
+                x, st, info, F, F₊ = lm_step(m, prob, x₀)
+                @test info.code == SUCCESS && info.failures == 0
+                ρ = big_gain_ratio(F, prob.J(x₀, nothing), x - x₀, F₊)
+                g = update === :nielsen ? nielsen_factor(ρ) : big(0.25)
+                n2(v) = sqrt(sum(abs2, big.(v)))
+                μ = big(lm.μ₀) * g * (n2(F₊) / n2(F))^δ
+                μ_low = max(lm.μ_min, 4 * eps(R))
+                @test s < 1 || μ_low < μ < lm.μ_max
+                @test isapprox(st.rule.μ, max(μ, μ_low); rtol = 1e2 * eps(R))
+            end
+        end
+        # a gain ratio of 0.16, where Nielsen's factor is above 1
+        for δ in (1, 2),
+            m in lm_methods(LevenbergMarquardt(
+                R; μ₀ = 1, update = :nielsen, residual_power = δ))
+
+            _, st, _ = lm_step(m, recorded_problem(x -> x^2 - 8, x -> 2 * x, R)[1], one(R))
+            @test isapprox(st.rule.μ, nielsen_factor(big"0.16") * big"0.92"^δ;
+                rtol = 1e2 * eps(R))
+        end
+        # an exact root gives the lower bound, which is `μ_min` or `4 eps`
+        plateau(x) = abs(x - 1) < one(R) / 100 ? zero(x) : x - 1
+        for μ_min in (1e-5, 1e-20), update in (:multiplicative, :nielsen), δ in (1, 2)
+            lm = LevenbergMarquardt(R; μ₀ = 1e-3, μ_min, update, residual_power = δ)
+            for m in lm_methods(lm)
+                _, st, info = lm_step(m, recorded_problem(plateau, one, R)[1], zero(R))
+                @test info.code == SUCCESS && info.fnorm == 0
+                @test st.rule.μ === max(R(μ_min), 4 * eps(R))
+            end
+        end
+        # a `μ_max` below `4 eps` leaves the lower bound, with and without the options
+        for lm in lm_option_grid(R; μ₀ = 1e-20, μ_min = 1e-20, μ_max = 1e-19),
+            m in lm_methods(lm)
+
+            _, st, info = lm_step(m, recorded_problem(x -> x - 1, one, R)[1], zero(R))
+            @test info.code == SUCCESS
+            @test st.rule.μ === 4 * eps(R)
+        end
+        # a rejected trial raises `μ` as without the option
+        for kw in ((;), (; update = :nielsen))
+            lm = LevenbergMarquardt(R; μ₀ = 1, ρ_accept = 0.99, residual_power = 2, kw...)
+            lm₀ = LevenbergMarquardt(R; μ₀ = 1, ρ_accept = 0.99, kw...)
+            prob, points = recorded_problem(x -> x^2 - 8, x -> 2 * x, R)
+            prob₀, points₀ = recorded_problem(x -> x^2 - 8, x -> 2 * x, R)
+            _, _, info = lm_step(lm_methods(lm)[1], prob, one(R))
+            lm_step(lm_methods(lm₀)[1], prob₀, one(R))
+            @test info.failures >= 1
+            @test points == points₀
+        end
+    end
+
+    @testset "Quadratic tail at a rank-deficient root, $R" for R in REAL_ELTYPES
+        cases = ((circle_problem(one(R)), SVector{2, R}(1.2, 0.5), (1, 2)),
+            (line_problem(R), SVector{2, R}(1, 0.5), (2,)))
+        for (prob, x₀, δs) in cases
+            tol = 64 * eps(R) * rnorm(prob.F(x₀, nothing))
+            for δ in δs,
+                m in lm_methods(LevenbergMarquardt(R; μ₀ = 100, residual_power = δ))
+
+                norms = lm_norms(m, prob, x₀, tol)
+                @test last(norms) <= tol
+                holds, nsteps = quadratic_tail(norms)
+                @test holds && nsteps >= 1
+            end
+            for m in lm_methods(LevenbergMarquardt(R; μ₀ = 100))
+                @test !first(quadratic_tail(lm_norms(m, prob, x₀, tol)))
+            end
+        end
+    end
+
+    @testset "Order of the tail in 400 bits" begin
+        setprecision(BigFloat, 400) do
+            prob = circle_problem(one(BigFloat))
+            x₀ = SVector(big"1.2", big"0.5")
+            # the last three values of `log ‖F₊‖ / log ‖F‖`
+            function orders(residual_power)
+                lm = LevenbergMarquardt(BigFloat; μ₀ = 100, μ_min = big"1e-100", residual_power)
+                m = Newton(; linsolve = QRFactorization(), globalization = lm)
+                norms = lm_norms(m, prob, x₀, big"1e-60")
+                @test last(norms) <= big"1e-60"
+                l = log.(norms[(end - 3):end])
+                return l[2:end] ./ l[1:(end - 1)]
+            end
+            for δ in (1, 2)
+                @test all(>=(1.9), orders(δ))
+            end
+            @test all(<(1.5), orders(nothing))
+        end
+    end
+
+    @testset "Branches of the geodesic step, $R" for R in REAL_ELTYPES
+        lm = LevenbergMarquardt(R; μ₀ = 1e-6, geodesic = true)
+        # `v = -J F / (J² + μ₀)` of each residual, and the test of its step
+        cases = (
+            (x -> x^2 - 3, x -> 2 * x, one(R), 4 / (4 + big"1e-6"), nothing),
+            (x -> -1 + x + x^2 / 2 - x^3 / 2, x -> 1 + x - 3 * x^2 / 2, zero(R),
+                1 / (1 + big"1e-6"), (1, 1e-5)),
+            (x -> -1 + x + x^2 / 8, x -> 1 + x / 4, zero(R), 1 / (1 + big"1e-6"),
+                (0.875, 1e-4)))
+        for (f, df, x₀, v, result) in cases, m in lm_methods(lm)
+
+            prob, points = recorded_problem(f, df, R)
+            x, _, info = lm_step(m, prob, x₀)
+            @test x isa R
+            @test info.code == SUCCESS
+            # the residual at `x₀`, and two evaluations per trial, the first at `x₀ + v / 10`
+            @test length(points) == 1 + 2 * (info.failures + 1)
+            @test isapprox(points[2], x₀ + v / 10; rtol = 1e2 * eps(R))
+            if result === nothing
+                @test info.failures >= 1
+            else
+                x_ref, atol = result
+                @test info.failures == 0
+                @test isapprox(x, x_ref; atol)
+                @test info.stepnorm ≈ abs(x - x₀) rtol=1e2 * eps(R)
+            end
+            # each trial of the rejected steps probes a tenth of its own damped step
+            for k in 0:Int(info.failures)
+                μ = big"1e-6" * 4^k
+                J, F = big(df(x₀)), big(f(x₀))
+                @test isapprox(points[2k + 2], x₀ - J * F / (J^2 + μ) / 10;
+                    rtol = 1e2 * eps(R))
+            end
+        end
+        # `ρ_accept` above 9/10 holds for the step `v` too: `v` of `-1 + x + 9x²/20 - 9x³/20 - x²/50`
+        # has the ratio above 3/4 and `ρ = 0.9996`
+        g(x) = -1 + x + 9 * x^2 / 20 - 9 * x^3 / 20 - x^2 / 50
+        dg(x) = 1 + 9 * x / 10 - 27 * x^2 / 20 - x / 25
+        for (ρ_accept, rejected) in ((0, false), (0.9999, true))
+            lm_ρ = LevenbergMarquardt(R; μ₀ = 1e-6, geodesic = true, α_geo = 0.5, ρ_accept)
+            for m in lm_methods(lm_ρ)
+                _, _, info = lm_step(m, recorded_problem(g, dg, R)[1], zero(R))
+                @test info.code == SUCCESS
+                @test (info.failures >= 1) === rejected
+            end
+        end
+        # the bound 9/10 of the step `v`, which a small `α_geo` selects: `-1 + x + c x²` has
+        # `v = 1` and `ρ = 1 - c²`
+        for (c, rejected) in ((R(0.35), true), (R(0.28), false)),
+            m in lm_methods(LevenbergMarquardt(R; μ₀ = 1e-6, geodesic = true, α_geo = 1e-3))
+
+            prob, _ = recorded_problem(x -> -1 + x + c * x^2, x -> 1 + 2 * c * x, R)
+            _, _, info = lm_step(m, prob, zero(R))
+            @test info.code == SUCCESS
+            @test (info.failures >= 1) === rejected
+        end
+        # the ratio test holds at equality: `v = 1` without damping, and `a = -f` from the value of
+        # `F` at the probe point
+        h = one(R) / 10
+        probe = R(-0.8975)
+        a = -(inv(h * h) * (probe + 1) - inv(h))
+        @test a ≈ -0.25 atol=1e-4
+        prob_tie(x) = abs(x - h) < 1e-3 ? probe : x - 1
+        for (α_geo, step) in ((-2 * a, 1 + a), (prevfloat(-2 * a), one(R)))
+            lm_tie = LevenbergMarquardt(
+                R; μ₀ = 1e-20, μ_min = 1e-20, geodesic = true, α_geo)
+            for m in lm_methods(lm_tie)
+                x, _, info = lm_step(m, recorded_problem(prob_tie, one, R)[1], zero(R))
+                @test info.code == SUCCESS && info.failures == 0
+                @test x == step
+            end
+        end
+        # the reduction of the step taken, `v + a`, and the prediction of `v` drive Nielsen's update
+        for m in lm_methods(LevenbergMarquardt(
+            R; μ₀ = 1e-2, update = :nielsen, geodesic = true))
+            f(x) = -1 + x + 3 * x^2 / 10 - 3 * x^3 / 5
+            df(x) = 1 + 3 * x / 5 - 9 * x^2 / 5
+            x, st, info, F, F₊ = lm_step(m, recorded_problem(f, df, R)[1], zero(R))
+            @test info.failures == 0 && x < 0.8
+            v = 1 / big"1.01"
+            ρ = (1 - big(F₊)^2) / (1 - (v - 1)^2)
+            @test ρ < 0.93  # above it the factor is its bound 1/3
+            @test isapprox(st.rule.μ, big"1e-2" * nielsen_factor(ρ); rtol = 1e3 * eps(R))
+        end
+        # with `geodesic = false` a trial evaluates `F` once
+        prob, points = recorded_problem(x -> x^2 - 3, x -> 2 * x, R)
+        _, _, info = lm_step(lm_methods(LevenbergMarquardt(R))[1], prob, one(R))
+        @test length(points) == 1 + Int(info.failures) + 1
+    end
+
+    @testset "The geodesic step leaves the regularization out of the curvature, $R" for R in REAL_ELTYPES
+        # `F = x - 1` has no curvature, so `a = 0` and the trial takes `v = 1 / 1.5` of
+        # `J + 1/2` at `ρ > ρ_accept`, although its gain ratio is 8/9
+        prob_s = NonlinearProblem((x, _) -> x - 1, (x, _) -> one(x))
+        prob_v = NonlinearProblem((x, _) -> x .- 1, (x, _) -> SMatrix{2, 2, R}(1, 0, 0, 1))
+        for ls in (QRFactorization(), SVDFactorization()),
+            (prob, x₀) in ((prob_s, zero(R)), (prob_v, zero(SVector{2, R})))
+
+            m = Newton(; linsolve = ls, regularization = R(0.5),
+                globalization = LevenbergMarquardt(R; geodesic = true))
+            x, _, info = lm_step(m, prob, x₀)
+            @test info.code == SUCCESS && info.failures == 0
+            @test all(xᵢ -> isapprox(xᵢ, 2 / 3; atol = 1e-4), x)
+        end
+        prob_d = NonlinearProblem((F, x, _) -> (F .= x .- 1; nothing),
+            (J, _, _) -> (J .= 0; J[1, 1] =  J[2, 2] = 1 ; nothing))
+        solver = init(prob_d, zeros(R, 2),
+            Newton(; linsolve = QRFactorization(), regularization = R(0.5),
+                globalization = LevenbergMarquardt(R; geodesic = true)))
+        x, _, _, info = lm_reset_step!(solver, prob_d, zeros(R, 2))
+        @test info.code == SUCCESS && info.failures == 0
+        @test all(xᵢ -> isapprox(xᵢ, 2 / 3; atol = 1e-4), x)
+    end
+
+    @testset "A curved valley, $R" for R in REAL_ELTYPES
+        c = R(1000)
+        prob = valley_problem(c)
+        opts = Options(R; f_abstol = 64 * eps(R) * c, f_reltol = 0, max_iterations = 1000)
+        x₀ = SVector{2, R}(-1.2, 1)
+        for (geodesic, holds) in ((true, <=(60)), (false, >(100))),
+            m in lm_methods(LevenbergMarquardt(R; μ₀ = 1e-2, geodesic))
+
+            x, st = solve(prob, x₀, m; options = opts)
+            @test holds(st.iterations)
+            geodesic || continue
+            @test st.code == SUCCESS
+            @test norm(x - ones(SVector{2, R})) <= 1e3 * eps(R) * c
+        end
+    end
+
+    @testset "Round-off near the root, $R" for R in REAL_ELTYPES
+        prob = NonlinearProblem(
+            (x, _) -> SVector(exp(x[1]) + exp(x[2]) - 2, exp(2 * x[1]) - exp(x[2])),
+            (x, _) -> SMatrix{2, 2, R}(
+                exp(x[1]), 2 * exp(2 * x[1]), exp(x[2]), -exp(x[2])))
+        opts = Options(R; f_abstol = 4 * eps(R), f_reltol = 0)
+        for start in ((1, 1), (-1, 0.5), (0.5, -1), (2, -1), (0.3, 0.2))
+            x₀ = SVector{2, R}(start)
+            plain = lm_methods(LevenbergMarquardt(R))
+            geo = lm_methods(LevenbergMarquardt(R; geodesic = true))
+            for (m, m₀) in zip(geo, plain)
+                _, st = solve(prob, x₀, m; options = opts)
+                _, st₀ = solve(prob, x₀, m₀; options = opts)
+                @test st.code == SUCCESS || st.code == st₀.code
+            end
+        end
+    end
+
+    @testset "Edges of the geodesic step, $R" for R in REAL_ELTYPES
+        # a residual that is not finite at the probe point gives the step `v`
+        for hole in (R(NaN), R(Inf)),
+            m in lm_methods(LevenbergMarquardt(R; μ₀ = 1e-6, geodesic = true))
+
+            f(x) = abs(x - one(R) / 10) < 1e-3 ? hole : -1 + x + x^2 / 8
+            x, _, info = lm_step(m, recorded_problem(f, x -> 1 + x / 4, R)[1], zero(R))
+            @test info.code == SUCCESS && info.failures == 0
+            @test isapprox(x, 1; atol = 1e-5)
+        end
+        # an infinite correction fails the ratio test also where `α_geo ‖v‖` overflows
+        lm_α = LevenbergMarquardt(R; μ₀ = 1e-6, geodesic = true, α_geo = floatmax(R))
+        for m in lm_methods(lm_α)
+            f(x) = abs(x - one(R) / 5) < 1e-3 ? R(Inf) : x - 2
+            x, _, info = lm_step(m, recorded_problem(f, one, R)[1], zero(R))
+            @test info.code == SUCCESS && info.failures == 0
+            @test isapprox(x, 2; atol = 1e-5)
+        end
+        # a residual that is not finite at the trial point, and finite at the probe point, rejects
+        # the trial, and the solve of the step goes on
+        for m in lm_methods(LevenbergMarquardt(R; μ₀ = 1e-2, geodesic = true))
+            f(x) = x > 5 ? R(NaN) : x^2 - 4
+            x, _, info = lm_step(m, recorded_problem(f, x -> 2 * x, R)[1], R(0.1))
+            @test info.code == SUCCESS && info.failures >= 1
+            @test isfinite(x) && info.fnorm < R(3.99)
+        end
+        # a damped step that is not finite is rejected with no evaluation
+        fm = floatmax(R) / 4
+        Jd = SMatrix{2, 2, R}(1, 0, 0, sqrt(eps(R)) * 4)
+        points = SVector{2, R}[]
+        prob = NonlinearProblem(
+            (x, _) -> (push!(points, x); Jd * x .+ fm), (_, _) -> Jd)
+        for ls in (QRFactorization(), SVDFactorization())
+            m = Newton(; linsolve = ls,
+                globalization = LevenbergMarquardt(
+                    R; μ₀ = 1e-30, μ_min = 1e-30, geodesic = true))
+            st, Fx = lm_start(m, prob, zero(SVector{2, R}))
+            empty!(points)
+            _, _, _, info = step!!(st, m, prob, zero(SVector{2, R}), Fx, nothing)
+            @test info.code == SUCCESS
+            @test all(x -> all(isfinite, x), points)
+            @test iseven(length(points)) && length(points) < 2 * (info.failures + 1)
+        end
+
+        # the codes of the step are those without the options
+        J₁ = SMatrix{2, 2, R}(1, 0, 0, 1)
+        x₀ = SVector{2, R}(0, 2)
+        edge_problems = (
+            (NonlinearProblem((x, _) -> zero(x), (_, _) -> J₁ * R(NaN)), SUCCESS),
+            (NonlinearProblem((x, _) -> SVector{2, R}(x[1], NaN), (_, _) -> J₁), NONFINITE),
+            (NonlinearProblem((x, _) -> SVector{2, R}(x[1], Inf), (_, _) -> J₁), NONFINITE),
+            (NonlinearProblem((x, _) -> x .+ 1, (_, _) -> J₁ * R(NaN)), NONFINITE))
+        for lm in lm_option_grid(R), m in lm_methods(lm)
+
+            for (prob, code) in edge_problems
+                x, _, info = lm_step(m, prob, x₀)
+                @test info.code == code
+                @test info.stepnorm == 0
+                @test x === x₀
+            end
+            prob_s = NonlinearProblem((x, _) -> x^2 + 1, (x, _) -> 2 * x)
+            x, _, info = lm_step(m, prob_s, zero(R))
+            @test info.code == STALLED && x === zero(R)
+            # a state without `start!!`
+            x, _, _, info = step!!(
+                init_state(m, prob_s, one(R), nothing), m, prob_s, one(R), R(2), nothing)
+            @test info.code == NONFINITE && x === one(R)
+        end
+    end
+
+    @testset "Accuracy of the second solve, $T" for T in ELTYPES
+        R = real(T)
+        rng = Xoshiro(11)
+        for (κ, columns, scaling, bound) in (
+            (1e1, (1, 1, 1), :none, 1e3), (1e3, (1, 1, 1), :none, 1e5),
+            (1e1, (1e4, 1, 1e-4), :diagonal, 1e4), (1e3, (1e4, 1, 1e-4), :diagonal, 1e5))
+            worst = zeros(5)
+            for _ in 1:200
+                J = random_rect(rng, T, κ, collect(columns))
+                w = T.(randn(rng, T <: Complex ? ComplexF64 : Float64, 5))
+                μ = scaling === :diagonal ? R(1e-3) :
+                    R(opnorm(J)^2 * 10.0^(-6 + 4 * rand(rng)))
+                errors = acceleration_errors(J, w, μ, scaling)
+                worst[1:length(errors)] .= max.(worst[1:length(errors)], errors)
+            end
+            @test all(<=(bound * eps(R)), worst)
+        end
+    end
+
+    @testset "The second solve of a scalar iterate, $T" for T in ELTYPES
+        R = real(T)
+        J, w, F = T <: Real ? (T(-3), T(2), T(1)) : (T(-3 + 2im), T(2 - im), T(1 + im))
+        for (μ, scaling, d) in ((R(0.5), :none, 1), (R(0.5), :diagonal, abs(big(J))))
+            a_ref = -conj(big(J)) * big(w) / (abs2(big(J)) + big(μ) * big(d)^2)
+            p = lm_qr_prepare(QRFactorization(), nothing, nothing, J, F, Val(scaling))
+            _, ok, Rμ = lm_trial_factor(p, μ)
+            @test ok
+            @test lm_acceleration(nothing, p, Rμ, J, w, μ) ≈ a_ref rtol=1e2 * eps(R)
+            scaling === :none || continue
+            fac = factorize!!(nothing, SVDFactorization(), SMatrix{1, 1, T}(J))
+            @test lm_acceleration(nothing, LMSvd(fac, nothing, F), nothing, J, w, μ) ≈ a_ref rtol=1e2 *
+                                                                                                  eps(R)
+        end
+    end
+
+    @testset "Regimes in R1 and R2, $R" for R in REAL_ELTYPES
+        prob_s = NonlinearProblem(
+            (x, _) -> x + x^3 / 4 - oftype(x, 1.25), (x, _) -> 1 + 3 * x^2 / 4)
+        prob_w = well_problem(SVector{2, R}(1, 1))
+        prob_S = StationarityProblem((x, _) -> (x[1]^2 - 1)^2 / 4 + x[2]^2 / 2 -
+                                               x[1] * x[2] / 10)
+        root_S = sqrt(R(1.01)) .* (1, R(0.1))
+        x_w, x_S = SVector{2, R}(0.5, -0.5), SVector{2, R}(0.8, 0.3)
+        x_f = SVector{2, R}(0.2, 6)
+        cases = ((prob_s, R(2), (1,)), (prob_w, x_w, (1, 1)), (prob_S, x_S, root_S),
+            (fit_problem(R), x_f, (1, 2.5)))
+        # `‖F‖` at the end is at most `√eps` of its start, and the condition of each problem at its
+        # root is below 20
+        tol = 1e2 * sqrt(eps(R))
+        for lm in lm_single_options(R), m in lm_methods(lm), (prob, x₀, root) in cases
+            x, st = solve(prob, x₀, m)
+            @test st.code == SUCCESS
+            @test eltype(x) === R
+            @test root_distance(x, root) <= tol
+            @inferred solve(prob, x₀, m)
+            if Base.JLOptions().check_bounds != 1
+                @test allocations(solve, prob, x₀, m) == 0
+            end
+            # the solve of a `StationarityProblem` wraps the state that `step!!` takes
+            if !(prob isa StationarityProblem)
+                st₁, F₁ = lm_start(m, prob, x₀)
+                @inferred step!!(st₁, m, prob, x₀, F₁, nothing)
+                @jet @test_opt step!!(st₁, m, prob, x₀, F₁, nothing)
+            end
+
+            # `solve_batch!` has no method for a `LeastSquaresProblem`
+            prob isa LeastSquaresProblem && continue
+            X = [x₀ for _ in 1:3]
+            S = Vector{SolverStatus{R}}(undef, 3)
+            solve_batch!(X, S, prob, m)
+            @test all(s -> s.code == SUCCESS, S)
+            @test all(xᵢ -> root_distance(xᵢ, root) <= tol, X)
+        end
+
+        # a complex system, whose correction needs the adjoint of `J`
+        T = Complex{R}
+        root = SVector{2, T}(1 + im, 1 - im / 2)
+        for lm in lm_single_options(R), m in lm_methods(lm)
+
+            x, st = solve(well_problem(root), SVector{2, T}(0.5, -0.5), m)
+            @test st.code == SUCCESS
+            @test eltype(x) === T
+            @test norm(x - root) <= tol
+        end
+    end
+
+    @testset "Regimes in R3, $AT, $R" for AT in ARRAY_BACKENDS, R in REAL_ELTYPES
+
+        S(x, _) = sum(x .^ 4) / 12 + sum(abs2, x) / 2 - sum(x)
+        # the real root of `x³ / 3 + x = 1`
+        root_S = R(0.8177316738868235)
+        cases = (
+            (well_problem!(SVector{2, R}(1, 1), AT), R[0.5, -0.5], (1, 1)),
+            (fit_problem!(R, AT), R[0.2, 6], (1, 2.5)),
+            (StationarityProblem(S), R[0.3, 0.5], (root_S, root_S)))
+        tol = 1e2 * sqrt(eps(R))
+        for lm in lm_single_options(R),
+            m in (AT === JLArray ? lm_methods(lm)[2:2] : lm_methods(lm)),
+            (prob, x₀, root) in cases
+            x, st = solve(prob, AT(x₀), m)
+            @test x isa AT{R, 1}
+            @test st.code == SUCCESS
+            @test root_distance(x, root) <= tol
+            prob isa StationarityProblem && continue
+            solver = init(prob, AT(x₀), m)
+            if AT === Array
+                @inferred lm_reset_step!(solver, prob, x₀)
+                @jet @test_opt lm_reset_step!(solver, prob, x₀)
+                if Base.JLOptions().check_bounds != 1
+                    @test min_allocated(lm_reset_step!, solver, prob, x₀) == 0
+                end
+            end
+        end
+    end
+
+    @testset "The steps of R1 and R3 agree, $T" for T in ELTYPES
+        R = real(T)
+        root = T <: Real ? SVector{2, T}(1, 1) : SVector{2, T}(1 + im, 1 - im / 2)
+        for lm in lm_single_options(R; μ₀ = 1e-2), (k, m) in enumerate(lm_methods(lm)),
+            AT in (k == 1 ? (Array,) : ARRAY_BACKENDS)
+            prob₁, prob₃ = well_problem(root), well_problem!(root, AT)
+            x₁ = SVector{2, T}(0.5, -0.5)
+            st₁, F₁ = lm_start(m, prob₁, x₁)
+            solver = init(prob₃, AT(Vector(x₁)), m)
+            x₃, F₃ = solver.x, solver.state.Fx
+            prob₃.F(F₃, x₃, nothing)
+            st₃ = start!!(solver.state, m, prob₃, x₃, F₃, nothing, rnorm(F₃))
+            for _ in 1:3
+                x₁, F₁, st₁, info₁ = step!!(st₁, m, prob₁, x₁, F₁, nothing)
+                x₃, F₃, st₃, info₃ = step!!(st₃, m, prob₃, x₃, F₃, nothing)
+                @test info₁.code == info₃.code == SUCCESS
+                @test info₁.failures == info₃.failures
+                @test isapprox(Array(x₃), Vector(x₁); rtol = 1e3 * eps(R))
+            end
+        end
+    end
+
+    @testset "Only the geodesic step has a slot for the correction" begin
+        for AT in ARRAY_BACKENDS, geodesic in (false, true)
+
+            m = lm_methods(LevenbergMarquardt(; geodesic))[2]
+            g = init(well_problem!(SVector(1.0, 1.0), AT), AT([0.5, -0.5]), m).state.g
+            @test (g.a !== nothing) === geodesic
+        end
     end
 end

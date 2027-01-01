@@ -2,7 +2,9 @@
     LevenbergMarquardt{R, S}
     LevenbergMarquardt(::Type{R} = Float64; μ₀ = R(1e-6), μ_min = max(R(1e-15), 4 * eps(R)),
                        μ_max = R(1e12), μ_decrease = R(1) / R(3), μ_increase = R(4),
-                       ρ_accept = zero(R), scaling = :none) where {R <: AbstractFloat}
+                       ρ_accept = zero(R), scaling = :none, update = :multiplicative,
+                       residual_power = nothing, geodesic = false,
+                       α_geo = R(0.75)) where {R <: AbstractFloat}
 
 Adaptive Levenberg–Marquardt damping for [`Newton`](@ref), computing the trial step from the
 damped linear model `(J(x)ᴴ J(x) + μ Dᵀ D) δ = -J(x)ᴴ F(x)` with damping parameter `μ > 0`
@@ -49,9 +51,83 @@ real type of the iterate. `Newton(; globalization = LevenbergMarquardt(), reuse 
 `scaling` also takes `Val(:none)` or `Val(:diagonal)`, which give the type of their `Symbol`.
 The scaling is the type parameter `S = Val{scaling}`, so the result type is inferred concretely
 for a constant `Symbol` or a `Val`, but not for a `Symbol` known only at run time; give the `Val`
-form there.
+form there. `update` and `geodesic` are type parameters in the same way, and take a `Val` too;
+whether `residual_power` is `nothing` is a type parameter that follows from its type.
+
+The three options below are off by default, and the rules for `μ` and for the acceptance above are
+those without them. They combine with each other, with both scalings and with every linear method
+that the damped step takes.
+
+**`update = :nielsen`** replaces the two constant factors by those of Nielsen (1999, equation
+(2.5), with `β = 2`, `γ = 3` and `p = 3`). An accepted step multiplies `μ` by
+
+```math
+g = \\max\\left(\\tfrac13,\\; 1 - (2 \\rho - 1)^3\\right),
+```
+
+which varies continuously with the gain ratio, and a rejected trial multiplies `μ` by `ν`, which is
+`2` at the first trial of a step and doubles at each rejection in that step. The result is clamped
+to `[max(μ_min, 4 eps(R)), μ_max]` after an accepted step, and raised to the lower bound after a
+rejected trial. `μ_decrease` and `μ_increase` have no effect.
+
+**`residual_power = δ`**, with `1 ≤ δ ≤ 2`, multiplies the damping after an accepted step by a power
+of the reduction of the residual,
+
+```math
+\\mu \\leftarrow \\mathrm{clamp}\\left(\\mu\\, g\\,
+    \\left(\\frac{\\|F(x_+)\\|_2}{\\|F(x)\\|_2}\\right)^{\\delta},\\;
+    \\max(\\mu_{\\min}, 4\\,\\mathrm{eps}),\\; \\mu_{\\max}\\right),
+```
+
+with `g = μ_decrease`, or the factor of `:nielsen`. A rejected trial raises `μ` as it does without
+the option. So `μ` falls at least as fast as `‖F‖^δ`, and the tail at a root where `J` is
+rank-deficient is quadratic instead of nearly linear, where a local error bound holds: near the root,
+`‖F(x)‖` bounds the distance of `x` to the set of the roots. This needs a smooth set of roots. At an
+isolated singular root, such as that of `x₁² = 0`, the tail stays linear. The quadratic tail ends
+where `μ` meets its lower bound. Far from a root the small `μ` can make the next step reject more
+trials. Yamashita and Fukushima (2001) and Fan and Yuan (2005) prove the quadratic rate for a damping
+proportional to `‖F‖^δ`, `δ = 2` and `1 ≤ δ ≤ 2`; neither theorem covers this multiplier, which only
+lowers the previous `μ`.
+
+**`geodesic = true`** adds a second-order correction to the damped step `v`, the geodesic
+acceleration of Transtrum, Machta and Sethna (2011) and Transtrum and Sethna (2012). One more
+evaluation of `F` per trial gives the second derivative along `v`, and one more solve with the factor
+of the trial gives the correction `a`:
+
+```math
+f_{vv} = \\frac{2}{h} \\left(\\frac{F(x + h v) - F(x)}{h} - J v\\right), \\quad h = \\tfrac{1}{10},
+\\qquad a = -\\tfrac12 (J^\\mathsf{H} J + \\mu D^\\mathsf{T} D)^{-1} J^\\mathsf{H} f_{vv}.
+```
+
+Where `2 ‖a‖₂ ≤ α_geo ‖v‖₂`, equation (15) of Transtrum and Sethna, the trial step is `v + a`,
+accepted at `ρ > ρ_accept`. Otherwise, and where `F(x + h v)` or `a` is not finite, it is `v`,
+accepted at `ρ > max(ρ_accept, 9/10)`; the paper rejects every step that fails the ratio test. The
+predicted reduction in `ρ` is that of `v` in both cases, and the actual one that of the step taken.
+The path of the SVD solves for `a` with its factor. The stacked path keeps no orthogonal factor and
+solves the semi-normal equations `Rᴴ R a = -Jᴴ f_vv / 2` with the damped triangle `R` of the trial, so
+for a condition number of `J` above about `10³` its `a` can lose more digits than `v`; the ratio test
+and the residual at the trial point then decide. With `regularization > 0` in [`Newton`](@ref), the
+solves take the shifted Jacobian, and `f_vv` the Jacobian without the shift.
+
+The constructor raises an `ArgumentError` for another `update` or `geodesic`, for a `residual_power`
+outside `[1, 2]`, and for an `α_geo` that is not finite and positive.
+
+References:
+
+- H. B. Nielsen, *Damping Parameter in Marquardt's Method*, Technical Report IMM-REP-1999-05,
+  Technical University of Denmark (1999).
+- N. Yamashita and M. Fukushima, *On the Rate of Convergence of the Levenberg-Marquardt Method*,
+  Topics in Numerical Analysis, Computing Supplementa, 239–249 (2001),
+  doi:10.1007/978-3-7091-6217-0_18.
+- J. Fan and Y. Yuan, *On the Quadratic Convergence of the Levenberg-Marquardt Method without
+  Nonsingularity Assumption*, Computing 74, 23–39 (2005), doi:10.1007/s00607-004-0083-1.
+- M. K. Transtrum, B. B. Machta and J. P. Sethna, *Geometry of nonlinear least squares with
+  applications to sloppy models and optimization*, Physical Review E 83, 036701 (2011),
+  doi:10.1103/PhysRevE.83.036701.
+- M. K. Transtrum and J. P. Sethna, *Improvements to the Levenberg-Marquardt algorithm for nonlinear
+  least-squares minimization* (2012), arXiv:1201.5885.
 """
-struct LevenbergMarquardt{R <: AbstractFloat, S}
+struct LevenbergMarquardt{R <: AbstractFloat, S, U, P, G}
     μ₀::R
     μ_min::R
     μ_max::R
@@ -59,6 +135,26 @@ struct LevenbergMarquardt{R <: AbstractFloat, S}
     μ_increase::R
     ρ_accept::R
     scaling::S
+    update::U
+    residual_power::P
+    geodesic::G
+    α_geo::R
+end
+
+# The positional forms without the options `update`, `residual_power` and `geodesic` turn them off.
+function LevenbergMarquardt{R, S}(
+        μ₀, μ_min, μ_max, μ_decrease, μ_increase, ρ_accept,
+        scaling) where {
+        R <: AbstractFloat, S}
+    return LevenbergMarquardt{R, S, Val{:multiplicative}, Nothing, Val{false}}(
+        μ₀, μ_min, μ_max, μ_decrease, μ_increase, ρ_accept, scaling,
+        Val(:multiplicative), nothing, Val(false), R(0.75))
+end
+function LevenbergMarquardt(
+        μ₀::R, μ_min::R, μ_max::R, μ_decrease::R, μ_increase::R, ρ_accept::R,
+        scaling::S) where {R <: AbstractFloat, S}
+    return LevenbergMarquardt{R, S}(
+        μ₀, μ_min, μ_max, μ_decrease, μ_increase, ρ_accept, scaling)
 end
 
 Adapt.@adapt_structure LevenbergMarquardt
@@ -70,10 +166,10 @@ Adapt.@adapt_structure LevenbergMarquardt
 @inline _unval(x::Union{Symbol, Bool}) = x
 @inline _unval(::Val{x}) where {x} = x
 
-# The type parameter `S` comes from the value of `scaling`. Julia propagates a constant argument
-# into a call that it does not inline only for a method marked `:aggressive`, and the keyword body
-# of this constructor is too large to inline, so without the mark a runtime real keyword would
-# leave the constant default `scaling` unknown and the result type abstract.
+# The type parameters come from the values of `scaling`, `update` and `geodesic`. Julia propagates a
+# constant argument into a call that it does not inline only for a method marked `:aggressive`, and
+# the keyword body of this constructor is too large to inline, so without the mark a runtime real
+# keyword would leave the constant defaults of the three unknown and the result type abstract.
 Base.@constprop :aggressive function LevenbergMarquardt(
         ::Type{R} = Float64;
         μ₀::Real = R(1e-6),
@@ -82,8 +178,16 @@ Base.@constprop :aggressive function LevenbergMarquardt(
         μ_decrease::Real = R(1) / R(3),
         μ_increase::Real = R(4),
         ρ_accept::Real = zero(R),
-        scaling::Union{Symbol, Val} = :none) where {R <: AbstractFloat}
+        scaling::Union{Symbol, Val} = :none,
+        update::Union{Symbol, Val} = :multiplicative,
+        residual_power::Union{Nothing, Real} = nothing,
+        geodesic::Union{Bool, Val} = false,
+        α_geo::Real = R(0.75)) where {R <: AbstractFloat}
     s = _unval(scaling)
+    u = _unval(update)
+    g = _unval(geodesic)
+    δ_r = residual_power === nothing ? nothing : R(residual_power)
+    α_r = R(α_geo)
     μ₀_r = R(μ₀)
     μ_min_r = R(μ_min)
     μ_max_r = R(μ_max)
@@ -111,8 +215,25 @@ Base.@constprop :aggressive function LevenbergMarquardt(
         throw(ArgumentError(
             "LevenbergMarquardt requires scaling ∈ (:none, :diagonal); got scaling = $(repr(s))"))
     end
-    return LevenbergMarquardt{R, Val{s}}(
-        μ₀_r, μ_min_r, μ_max_r, μ_dec_r, μ_inc_r, ρ_acc_r, Val(s))
+    if !(u === :multiplicative || u === :nielsen)
+        throw(ArgumentError(
+            "LevenbergMarquardt requires update ∈ (:multiplicative, :nielsen); got update = $(repr(u))"))
+    end
+    # the argument itself is tested, because its conversion to `R` can round into the interval
+    if !(residual_power === nothing || 1 <= residual_power <= 2)
+        throw(ArgumentError(
+            "LevenbergMarquardt requires 1 ≤ residual_power ≤ 2 or residual_power = nothing; got residual_power = $residual_power"))
+    end
+    if !(g === true || g === false)
+        throw(ArgumentError(
+            "LevenbergMarquardt requires geodesic ∈ (true, false); got geodesic = $(repr(g))"))
+    end
+    if !(isfinite(α_r) && α_r > zero(R))
+        throw(ArgumentError(
+            "LevenbergMarquardt requires a finite α_geo > 0; got α_geo = $α_geo"))
+    end
+    return LevenbergMarquardt{R, Val{s}, Val{u}, typeof(δ_r), Val{g}}(
+        μ₀_r, μ_min_r, μ_max_r, μ_dec_r, μ_inc_r, ρ_acc_r, Val(s), Val(u), δ_r, Val(g), α_r)
 end
 
 # Whether the damped step of this method comes from the one SVD factor of `J(x)`, which every
@@ -151,7 +272,8 @@ end
 # solve, which only the QR, LU, LDLᵀ and Cholesky paths and Marquardt's scaling read. The SVD step
 # reads none of them, so the stacked slots are allocated only where they are used; a device iterate
 # never asks for them, because `init_state` refuses the stacked step before this function runs (see
-# `check_lm_iterate`). The stacked factor is `n × n` whatever the residual's length.
+# `check_lm_iterate`). The stacked factor is `n × n` whatever the residual's length. `a` holds the
+# second-order correction of the geodesic step, and is `nothing` without that step.
 @inline function init_globalization(lm::LevenbergMarquardt, linsolve::LinearMethod, x, Fx = x)
     T = eltype(x)
     R = real(T)
@@ -163,7 +285,8 @@ end
         R = stacked ? buffer(x, T, n, n) : nothing,
         c = stacked ? buffer(x, T, n) : nothing,
         d_diag = stacked ? buffer(x, R, n) : nothing,
-        w = stacked ? buffer(x, T, n) : nothing)
+        w = stacked ? buffer(x, T, n) : nothing,
+        a = lm.geodesic === Val(true) ? buffer(x) : nothing)
 end
 
 @inline lm_Jδ(::Nothing) = nothing
@@ -172,6 +295,35 @@ end
 @inline lm_xt(g) = g.xt
 @inline lm_Ft(::Nothing) = nothing
 @inline lm_Ft(g) = g.Ft
+@inline lm_a(::Nothing) = nothing
+@inline lm_a(g) = g.a
+
+# The factor of `μ` after an accepted step with the gain ratio `ρ`, and after a rejected trial, for
+# the two updates. `ν` is the factor of Nielsen's update, which the trial loop doubles at each
+# rejection of a step.
+@inline lm_decrease(::Val{:multiplicative}, lm, ρ::R) where {R} = R(lm.μ_decrease)
+@inline function lm_decrease(::Val{:nielsen}, lm, ρ::R) where {R}
+    return max(one(R) / 3, one(R) - (2 * ρ - one(R))^3)
+end
+@inline lm_increase(::Val{:multiplicative}, lm, ν::R) where {R} = R(lm.μ_increase)
+@inline lm_increase(::Val{:nielsen}, lm, ν) = ν
+
+# `μ` times the power `δ` of the reduction of the residual norm in an accepted step. The quotient
+# comes before the power, so that neither norm overflows or underflows in one.
+@inline lm_residual_power(::Nothing, μ, fnorm₊, fnorm) = μ
+@inline function lm_residual_power(δ::Real, μ::R, fnorm₊::R, fnorm::R) where {R}
+    return μ * (fnorm₊ / fnorm)^R(δ)
+end
+
+# The damping after a step that is accepted at `μ` with the gain ratio `ρ`, between the lower bound
+# `μ_low` of the schedule and `μ_max`. Where `μ_max < μ_low`, the lower bound decides. The
+# multiplicative update alone only lowers `μ`, so `μ_max` does not act on it.
+@inline function lm_accepted_damping(
+        lm::LevenbergMarquardt, μ::R, ρ::R, fnorm₊::R, fnorm::R, μ_low::R) where {R}
+    μ₊ = lm_residual_power(
+        lm.residual_power, μ * lm_decrease(lm.update, lm, ρ), fnorm₊, fnorm)
+    return max(min(μ₊, R(lm.μ_max)), μ_low)
+end
 
 # The damping a trial step uses. The schedule floors `μ` at `max(μ_min, 4 eps(R))` after every
 # accepted and every rejected trial, so a `μ` below that floor arrives only as the initial `μ₀`
@@ -608,46 +760,123 @@ end
     return lm_qr_prepare(linsolve, d, g, J, Fx, scaling)
 end
 
-# One trial of the stacked solve for a static vector iterate: the damping rows `√μ d_j e_jᵀ`
-# eliminated against a copy of the stored factor by Givens rotations, on `MMatrix` copies local to
-# this call. `false` where the damping is not representable or the damped factor is singular, and
-# `δ` is then zero.
-@inline function lm_trial(p::LMStacked{N, T}, μ::R) where {N, T, R <: Real}
+# One trial at the damping `μ`: the damped step, and whether it is finite.
+@inline function lm_trial(p, μ::Real)
+    δ, ok, _ = lm_trial_factor(p, μ)
+    return δ, ok
+end
+
+# The same trial with the triangular factor `R` of its damped system, `Rᴴ R = Jᴴ J + μ D²`, that the
+# second solve of the geodesic step reads: an `n × n` matrix whose upper triangle counts, the pivot
+# of a scalar iterate, or `nothing` on the SVD path. It is that factor only where the trial is finite.
+#
+# For a static vector iterate the stacked solve eliminates the damping rows `√μ d_j e_jᵀ` against a
+# copy of the stored factor by Givens rotations, on `MMatrix` copies local to this call. `false`
+# where the damping is not representable or the damped factor is singular, and `δ` is then zero.
+@inline function lm_trial_factor(p::LMStacked{N, T}, μ::R) where {N, T, R <: Real}
     sqrt_μ = sqrt(lm_step_damping(μ))
-    lm_damping_ok(sqrt_μ, p.d_diag) || return zero(SVector{N, T}), false
+    lm_damping_ok(sqrt_μ, p.d_diag) || return zero(SVector{N, T}), false, p.R₀
     Rm = local_array(zero(SMatrix{N, N, T}))
     cm = local_array(zero(SVector{N, T}))
     w = local_array(zero(SVector{N, T}))
     δ = local_array(zero(SVector{N, T}))
     ok = lm_qr_solve!(δ, Rm, cm, w, p.R₀, p.c₀, sqrt_μ, p.d_diag)
-    return SVector{N, T}(δ), ok
+    return SVector{N, T}(δ), ok, SMatrix{N, N, T}(Rm)
 end
 
 # The same trial for a scalar iterate: `[J; √μ d] δ = [-F; 0]` is one rotation of the pair, and
 # the rotated right-hand side over the rotated pivot is `δ`. A zero pivot, or a `δ` that overflows,
 # is a failed trial, as on the other paths.
-@inline function lm_trial(p::LMScalar{T}, μ::R) where {T, R <: Real}
+@inline function lm_trial_factor(p::LMScalar{T}, μ::R) where {T, R <: Real}
     sqrt_μ = sqrt(lm_step_damping(μ))
-    lm_damping_ok(sqrt_μ, p.d_diag) || return zero(T), false
+    lm_damping_ok(sqrt_μ, p.d_diag) || return zero(T), false, zero(T)
     G, r = givens(p.R₀[1, 1], T(sqrt_μ * p.d_diag[1]), 1, 2)
     δ = G.c * p.c₀[1] / r
-    return δ, isfinite(δ)
+    return δ, isfinite(δ), T(r)
 end
 
 # The same trial for an array iterate, whose buffers the state holds.
-@inline function lm_trial(p::NamedTuple, μ::R) where {R <: Real}
+@inline function lm_trial_factor(p::NamedTuple, μ::R) where {R <: Real}
     sqrt_μ = sqrt(lm_step_damping(μ))
     if !lm_damping_ok(sqrt_μ, p.d_diag)
         fill!(p.δ, zero(eltype(p.δ)))
-        return p.δ, false
+        return p.δ, false, p.R
     end
-    return p.δ, lm_qr_solve!(p.δ, p.R, p.c, p.w, p.R₀, p.c₀, sqrt_μ, p.d_diag)
+    return p.δ, lm_qr_solve!(p.δ, p.R, p.c, p.w, p.R₀, p.c₀, sqrt_μ, p.d_diag), p.R
 end
 
 # The same trial on the SVD path: the damped step over the truncated rank of the stored factor.
-@inline function lm_trial(p::LMSvd, μ::R) where {R <: Real}
+@inline function lm_trial_factor(p::LMSvd, μ::R) where {R <: Real}
     δ = lm_svd_step(p.δ, p.fac, p.Fx, μ)
-    return δ, (δ isa Number ? isfinite(δ) : all(isfinite, δ))
+    return δ, (δ isa Number ? isfinite(δ) : all(isfinite, δ)), nothing
+end
+
+# Solve `Rᴴ R a = -b` in place, with the upper triangle of `R` and `b` given in `a`: the semi-normal
+# equations of the stacked path. A trial with a zero pivot has failed before this solve; a pivot near
+# zero can give an `a` that is not finite, which the caller's ratio test refuses. Inlined, as
+# `lm_qr_solve!` is, so that the buffer of an R1 step stays off the heap.
+@inline function lm_seminormal_solve!(a::AbstractVector, R::AbstractMatrix)
+    n = length(a)
+    @inbounds for i in 1:n
+        s = -a[i]
+        for j in 1:(i - 1)
+            s -= conj(R[j, i]) * a[j]
+        end
+        a[i] = s / conj(R[i, i])
+    end
+    @inbounds for i in n:-1:1
+        s = a[i]
+        for j in (i + 1):n
+            s -= R[i, j] * a[j]
+        end
+        a[i] = s / R[i, i]
+    end
+    return a
+end
+
+# The second solve of a geodesic trial, `a = -(Jᴴ J + μ D²)⁻¹ Jᴴ f`, in the slot `a`, with the factor
+# `Rμ` that `lm_trial_factor` returns for the same `μ`: the stacked path solves the semi-normal
+# equations, because it keeps no orthogonal factor, and the SVD path takes its damped step for `f`.
+@inline function lm_acceleration(
+        ::Nothing, ::LMStacked{N, T}, Rμ, J, f, μ) where {N, T}
+    a = local_array(SVector{N, T}(adjoint(J) * f))
+    return SVector{N, T}(lm_seminormal_solve!(a, Rμ))
+end
+@inline function lm_acceleration(::Nothing, ::LMScalar, Rμ, J, f, μ)
+    return -(conj(J) * f / conj(Rμ)) / Rμ
+end
+@inline function lm_acceleration(a::AbstractVector, ::NamedTuple, Rμ, J, f, μ)
+    return lm_seminormal_solve!(mul!(a, adjoint(J), f), Rμ)
+end
+@inline lm_acceleration(a, p::LMSvd, ::Nothing, J, f, μ) = lm_svd_step(a, p.fac, f, μ)
+
+# The step of a trial from its damped step `v`, and the gain ratio above which it is accepted: `v`
+# and `ρ_accept` without the geodesic step.
+@inline function lm_geodesic_step(
+        ::Val{false}, lm, g, trial, Rμ, prob, x, Fx, p, J, shift, v, Jv, μ::R) where {R}
+    return v, R(lm.ρ_accept)
+end
+
+# With it, `f = f_vv / 2` from one evaluation of `F` at `x + v / 10`, the correction `a` from `f`, and
+# the step `v + a` where `2 ‖a‖ ≤ α_geo ‖v‖`. The comparison is false for a `NaN` norm, and its bound
+# is finite, so that an infinite `a` fails it too; the step is then `v`, with the stricter bound on
+# the gain ratio. `J` and `Jv` carry the diagonal shift of `regularization`, which `F` does not, so
+# `shift * v` is taken out of `Jv`. The buffers `xt`, `Ft` and `Jδ` are overwritten: the caller forms
+# its predicted reduction from `Jv` before.
+@inline function lm_geodesic_step(
+        ::Val{true}, lm, g, trial, Rμ, prob, x, Fx, p, J, shift, v, Jv, μ::R) where {R}
+    h = one(R) / 10
+    xh = update_iterate!!(lm_xt(g), x, h, v)
+    Fh = primal_residual!!(lm_Ft(g), prob, xh, p)
+    Jv₀ = iszero(shift) ? Jv : axpby!!(lm_Jδ(g), one(R), Jv, -R(shift), v)
+    ΔF = axpby!!(lm_Ft(g), one(R), Fh, -one(R), Fx)
+    f = axpby!!(lm_Jδ(g), inv(h * h), ΔF, -inv(h), Jv₀)
+    a = lm_acceleration(lm_a(g), trial, Rμ, J, f, μ)
+    bound = min(R(lm.α_geo) * R(rnorm(v)), floatmax(R))
+    if 2 * R(rnorm(a)) <= bound
+        return axpby!!(lm_a(g), one(R), v, one(R), a), R(lm.ρ_accept)
+    end
+    return v, max(R(lm.ρ_accept), R(9) / 10)
 end
 
 # Relative reduction `(‖F‖² - ‖F₊‖²) / ‖F‖² = ((‖F‖ - ‖F₊‖) / ‖F‖) · (1 + ‖F₊‖ / ‖F‖)`:

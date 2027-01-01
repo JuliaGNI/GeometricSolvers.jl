@@ -2278,11 +2278,16 @@ end
     trial = lm_trial_workspace(m.linsolve, lm.scaling, state.d, state.g, fac, Jreg, Fx)
     failures = Int32(0)
     nonfinite_trial = false
+    ν = R(2)
     while true
-        δ, step_ok = lm_trial(trial, μ)
+        v, step_ok, Rμ = lm_trial_factor(trial, μ)
         if step_ok
-            Jδ = mul!!(lm_Jδ(state.g), Jreg, δ)
-            pred_rel = lm_pred_rel(Fx, Jδ, fnorm, lm_Ft(state.g))
+            Jv = mul!!(lm_Jδ(state.g), Jreg, v)
+            pred_rel = lm_pred_rel(Fx, Jv, fnorm, lm_Ft(state.g))
+            # The step is `v`, or `v` with its second-order correction; `pred_rel` is that of `v`.
+            δ, ρ_min = lm_geodesic_step(
+                lm.geodesic, lm, state.g, trial, Rμ, prob, x, Fx, p,
+                Jreg, m.regularization, v, Jv, μ)
             x₊ = update_iterate!!(lm_xt(state.g), x, one(R), δ)
             F₊ = primal_residual!!(lm_Ft(state.g), prob, x₊, p)
             fnorm₊ = R(rnorm(F₊))
@@ -2290,9 +2295,9 @@ end
                 if pred_rel > zero(R)
                     ared_rel = lm_norm_diff_rel(fnorm, fnorm₊)
                     ρ = ared_rel / pred_rel
-                    if ρ > R(lm.ρ_accept)
+                    if ρ > ρ_min
                         limited = μ > R(lm.μ₀)
-                        μ_next = max(μ * R(lm.μ_decrease), μ_min_eff)
+                        μ_next = lm_accepted_damping(lm, μ, ρ, fnorm₊, fnorm, μ_min_eff)
                         stepnorm = R(rnorm(δ))
                         x = copy!!(x, x₊)
                         Fx = copy!!(Fx, F₊)
@@ -2311,7 +2316,8 @@ end
             end
         end
         failures += Int32(1)
-        μ = max(μ * R(lm.μ_increase), μ_min_eff)
+        μ = max(μ * lm_increase(lm.update, lm, ν), μ_min_eff)
+        ν *= 2
         if !isfinite(μ) || μ > R(lm.μ_max)
             # The state keeps a finite damping: a `μ` that overflows is at the bound, and a
             # non-finite one would read as the un-started state on the stall that follows.

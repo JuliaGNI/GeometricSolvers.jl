@@ -878,6 +878,29 @@ if CUDA.functional()
         @test maximum(abs, Array(X)) <= 100 * sqrt(eps(T))
     end
 
+    # `LevenbergMarquardt` with its three options solves twice with the SVD of cuSOLVER in each trial:
+    # the Rosenbrock system on a `CuArray` iterate, and a batch of scalar equations in one kernel.
+    @testset "The options of LevenbergMarquardt on CUDA: $T" for T in filter(
+        T -> T <: Real, CUDA_BLAS_ELTYPES)
+        function rosen!(y, x, p)
+            @views y[1:1] .= 10 .* (x[2:2] .- x[1:1] .^ 2)
+            @views y[2:2] .= 1 .- x[1:1]
+            return y
+        end
+        m = Newton(; linsolve = SVDFactorization(),
+            globalization = LevenbergMarquardt(;
+                update = :nielsen, residual_power = 1.5, geodesic = true))
+        x, st = solve(NonlinearProblem(rosen!), CuArray(T[-1.2, 1]), m)
+        @test x isa CuArray{T, 1}
+        @test st.code == SUCCESS
+        @test maximum(abs, Array(x) .- 1) <= 100 * sqrt(eps(T))
+        X = CuArray(T.(3:10))
+        S = CuArray(Vector{SolverStatus{T}}(undef, 8))
+        solve_batch!(X, S, NonlinearProblem((x, p) -> atan(x)), m)
+        @test all(s -> s.code == SUCCESS, Array(S))
+        @test maximum(abs, Array(X)) <= 100 * sqrt(eps(T))
+    end
+
     # `BlockFilter` takes the norm of each block of the residual on a view with a device index array:
     # two coupled fields of 20 points each, whose first step is damped, on a `CuArray` iterate with
     # the LU, QR and SVD of cuSOLVER.
