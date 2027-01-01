@@ -238,7 +238,7 @@ end
     # -0.0269 at 1.5, so 1.52 is too low and 1.54 is not
     @test referenced(m, rising, R, 1.52; step = InexactStep(0.1)).α < 1
     @test referenced(m, rising, R, 1.54; step = InexactStep(0.1)).α == 1
-    # with a reference of 10⁴ the factor is -180, so 9900 fails, where a factor on φ(0) = 1
+    # with a reference of 10⁴ the demand is -179, so 9900 fails, where the factor on φ(0) = 1
     # demands -0.018
     cliff = Line(α -> α > R(0.5) ? R(9900) : 1 - α, α -> -one(R))
     @test referenced(m, cliff, R, 1e4; step = InexactStep(0.1)).α < 1

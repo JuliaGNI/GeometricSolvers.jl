@@ -349,8 +349,9 @@ end
     tiny = Adapt.adapt(ToReal{R}(), Backtracking(; c₁ = 1e-20, nonmonotone = 0.5))
     x₊, _, _, info, m = merit_step(tiny, prob, x, one(R), -one(R), at_average)
     @test (x₊, info.code, m) === (x, STALLED, at_average)
-    # a failed search whose trial is above the average and one whose trial is below φ(0): only
-    # the second step is taken, and the average holds its merit. The slope demands 100.
+    # a failed search whose trial is above φ(0), at 9 below the average 20, and one whose trial
+    # is below φ(0): only the second step is taken, and the average holds its merit. The slope
+    # demands a decrease of 100.
     demanding = Adapt.adapt(ToReal{R}(),
         Backtracking(; c₁ = 0.5, nonmonotone = 0.5, maxiter = 1))
     x₊, _, _, info, m = merit_step(demanding, prob, x, one(R), R(-200), merit)
