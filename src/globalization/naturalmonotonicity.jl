@@ -151,8 +151,9 @@ end
             θ = R(rnorm(c)) / dnorm
             e = R(rnorm(axpby!!(g_ct(g), one(R), c, one(R) - α, d)))
             h = 2 * (e / dnorm / α / α)
-            # false for a `θ` that is not finite
-            if θ <= 1 - (1 - R(nm.θ_max)) * α
+            # false for a `θ` that is not finite; `θ < 1` rejects zero-contraction trials when
+            # `1 - (1 - θ_max) * α` rounds to `1`
+            if θ < one(R) && θ <= 1 - (1 - R(nm.θ_max)) * α
                 x = copy!!(x, x₊)
                 Fx = copy!!(Fx, F₊)
                 return x, Fx,
