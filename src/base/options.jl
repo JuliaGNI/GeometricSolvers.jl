@@ -165,8 +165,9 @@ solve. It does not guard a run of such steps: a run of steps of full length alon
 point that is no root. The rate is `NaN` at the first step and after a step of zero norm, and a
 `NaN` rate passes no test, so the rate test holds at the third step at the earliest;
 `status.rate` is ``θ_k``. The test reads only a solve whose last fresh factor reports no
-rank (`status.rank == -1`, as an LU or a QR factor does) or full column rank: along a rank-deficient SVD factor the steps can contract
-onto a point that is no root, and the step test decides. On a [`LeastSquaresProblem`](@ref), a
+rank (`status.rank == -1`, as an LU or a QR factor does) or full column rank: along a
+rank-deficient SVD factor the steps can contract onto a point that is no root, and the step test
+decides. On a [`LeastSquaresProblem`](@ref), a
 [`VariableProjection`](@ref) and a [`Reparametrized`](@ref) problem around a
 `LeastSquaresProblem` it reads no step along a reused factor of `reuse = k`: such steps
 contract onto the point where ``J_0^\\top F(x) = 0`` for the Jacobian ``J_0`` of the factor, which
