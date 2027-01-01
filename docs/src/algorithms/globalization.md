@@ -271,8 +271,9 @@ true
 The equations ``F(x) = 0`` and ``D F(x) = 0``, with a nonsingular matrix ``D``, have the same roots
 and the same Newton directions. A line search on ``\|F\|`` still takes different steps on the two,
 because ``D`` changes the norm that it tests.
-[`NaturalMonotonicity`](@ref)`(; λ_min = 1e-4, θ_max = 0.5, maxiter = 20)` is the damping of
-Deuflhard (2011), which measures a trial in the norm of the simplified Newton correction
+[`NaturalMonotonicity`](@ref)`(; λ_min = 1e-4, θ_max = 0.5, maxiter = 20)` is a damping by the
+natural monotonicity test of Deuflhard (2011), which measures a trial in the norm of the simplified
+Newton correction
 
 ```math
 \bar d(\alpha) = -J(x)^{-1} F(x + \alpha d), \qquad d = -J(x)^{-1} F(x).
