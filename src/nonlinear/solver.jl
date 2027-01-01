@@ -381,7 +381,7 @@ a [`Continuation`](@ref) raises an `ArgumentError` before evaluating the residua
 
 [`record`](@ref) measures the rate ``θ_k = \\|Δ_k\\| / \\|Δ_{k-1}\\|`` of each step into
 `status.rate`. The rate test of [`Options`](@ref) joins the step test: after a step that is
-neither `STALLED` nor `limited` and that no line search `shortened`, where the residual test fails
+neither `STALLED` nor `limited` nor `shortened`, where the residual test fails
 and the rate test, which reads the
 larger of the rates of that step and of the step before it, holds, along a last fresh factor of
 that step that reports no rank or full column rank, and on a [`LeastSquaresProblem`](@ref), a
@@ -470,7 +470,7 @@ function solve!!(
         # a zero step or the round-off stop ends it unconverged, unless the iterate it returns is
         # stationary, which a step of zero length cannot show. These tests read the steps that
         # neither stalled nor were limited: the `NaN` norm of any other step fails the bound of
-        # the rate test. The rate test reads no step that a line search shortened either, and it
+        # the rate test. The rate test reads no `shortened` step either, and it
         # reads the rank of the step's own factor, in `state_step`, not that of a re-measure at `x`.
         steptested = !(info.code == STALLED || info.limited)
         xnorm = steptested ? R(rnorm(x)) : R(NaN)

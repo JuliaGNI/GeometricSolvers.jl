@@ -301,7 +301,7 @@ end
 
     # `start!!` on a state between two steps drops the estimate of the last step too
     m, state, Fx = started(prob, R(3), nothing, natural())
-    x, F₊, state, _ = step!!(state, m, prob, R(3), Fx, nothing)
+    x, _, state, _ = step!!(state, m, prob, R(3), Fx, nothing)
     @test state.rule.h > 0
     state = start!!(state, m, prob, R(3), Fx, nothing, rnorm(Fx))
     @test step!!(state, m, prob, R(3), Fx, nothing)[1] === x
@@ -346,7 +346,7 @@ end
     state = init_state(m, prob, R(3), nothing)
     x₊, F₊, _, info = step!!(state, m, prob, R(3), atan(R(3)), nothing)
     @test kept(info, NONFINITE) && x₊ == 3 && F₊ == atan(R(3))
-    x, status, closed = solve!!(state, prob, R(3), m, nothing)
+    _, status, closed = solve!!(state, prob, R(3), m, nothing)
     @test status.code == SUCCESS
     @test kept(step!!(closed, m, prob, R(3), atan(R(3)), nothing)[4], NONFINITE)
 
@@ -408,7 +408,7 @@ end
 
     # no damping down to `λ_min` is accepted from some iterate of this solve
     cubic = NonlinearProblem((x, p) -> x^3 - 2x + 2, (x, p) -> 3x^2 - 2)
-    x, status = solve(cubic, R(0.5), m)
+    _, status = solve(cubic, R(0.5), m)
     @test status.code == LINESEARCH_FAILED && status.stepnorm == 0
     @test status.step_failures == 1
 
