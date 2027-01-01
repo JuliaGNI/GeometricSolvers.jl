@@ -128,11 +128,12 @@ function reference_damping(F, J, owners, xs, p; γ = big(1e-4), capacity = 16)
     x = big.(last(xs))
     d = -(J(x, p) \ F(x, p))
     α = big(1.0)
-    while true
+    for _ in 1:64
         θ = norms(x + α * d)
         all(e -> reference_passes(θ, e, s, γ), (norms(x), entries...)) && return α, d
         α /= 2
     end
+    error("no damping down to 2^-63 passes the reference test")
 end
 
 @testset "construction, validation and adaptation" begin

@@ -203,12 +203,7 @@ end
     return true
 end
 
-@inline function dominates(a, b)
-    for i in eachindex(a, b)
-        a[i] <= b[i] || return false
-    end
-    return true
-end
+@inline dominates(a, b) = all(i -> a[i] <= b[i], eachindex(a, b))
 
 # Add the block norms `θ` to the filter. Where an entry dominates `θ`, `θ` dominates no other entry,
 # because no entry dominates another one, and the filter stays as it is.
@@ -252,10 +247,7 @@ end
 
 # Whether no block norm of the trial differs from that of the iterate by more than its round-off.
 @inline function unchanged_norms(g::FilterWorkspace)
-    for i in eachindex(g.θ, g.θt)
-        abs(g.θt[i] - g.θ[i]) <= roundoff(g.θ[i]) || return false
-    end
-    return true
+    return all(i -> abs(g.θt[i] - g.θ[i]) <= roundoff(g.θ[i]), eachindex(g.θ, g.θt))
 end
 
 @inline function globalize!!(
