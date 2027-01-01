@@ -239,9 +239,9 @@ average ``C_k`` and its weight ``Q_k``. The search reads the argument whatever t
 `nonmonotone`. A reference below ``\varphi(0)`` counts as ``\varphi(0)``. With one that is not
 finite the search returns `NONFINITE` and evaluates nothing, except where ``\varphi(0)`` is the same
 value: the anchor is then checked as in a call without a reference, which costs one ``\varphi'``
-where the slope is measured. The other searches ignore the reference. Here
-the unit step along the negative gradient from ``(3, 0)`` raises the objective from 1.1 to 549, and
-the search accepts it below a reference of 1000:
+where the slope is measured. The other searches ignore the reference. Here the unit step along the
+negative gradient from ``(3, 0)`` raises the objective from 1.1 to 549, and the search accepts it
+below a reference of 1000:
 
 ```jldoctest globalization
 julia> x = [3.0, 0.0]; g = ∇f(x); ray = Ray(x, -g); slope = -sum(abs2, g);
@@ -311,9 +311,8 @@ reuse.
 - From a distant start, a line search or a trust region makes the merit decrease. A line search
   needs only residual evaluations and slopes along one direction. With `nonmonotone > 0`,
   [`Backtracking`](@ref) lets the merit rise for some steps, which serves a path along a curved
-  valley. [`DogLeg`](@ref) and
-  [`LevenbergMarquardt`](@ref) change the direction and continue where the Jacobian is singular or
-  ill-conditioned.
+  valley. [`DogLeg`](@ref) and [`LevenbergMarquardt`](@ref) change the direction and continue where
+  the Jacobian is singular or ill-conditioned.
 - For a least-squares problem, [`LevenbergMarquardt`](@ref) damps the Gauss–Newton step.
 - On a device array, the stacked `LevenbergMarquardt` path is refused with an `ArgumentError`,
   because it indexes scalars: only [`SVDFactorization`](@ref) with `scaling = :none` runs there.
