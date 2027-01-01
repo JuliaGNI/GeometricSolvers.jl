@@ -3,6 +3,7 @@
 using Adapt: Adapt
 using GPUArraysCore: GPUArraysCore
 using KernelAbstractions: @index, @kernel, get_backend, synchronize
+using LinearAlgebra: Diagonal, SymTridiagonal, mul!
 using Metal: Metal
 using StaticArrays: SMatrix, SVector
 using Test
@@ -410,6 +411,35 @@ end
             @test all(s -> s.code == SUCCESS, Array(S))
             @test all(x -> maximum(abs, x .- 1) ≤ sqrt(eps(Float32)), Array(X))
         end
+    elseif Metal.functional()
+        @test_skip on_virtual_gpu()  # issue #34
+    else
+        @test_skip Metal.functional()
+    end
+end
+
+# `BlockFilter` on two coupled fields of 20 points each, whose first step is damped: an R3 solve on an
+# `MtlArray` against the same solve on the host.
+metal_fields!(y, x, K) = (mul!(y, K, atan.(x .- 1)); y)
+metal_fields_jacobian!(J, x, K) = (J .= K ./ (1 .+ (transpose(x) .- 1) .^ 2); J)
+
+@testset "Metal: BlockFilter" begin
+    if Metal.functional() && !on_virtual_gpu()
+        GPUArraysCore.allowscalar(false)
+        n = 20
+        L = Matrix(SymTridiagonal(fill(4.0f0, n), fill(-1.0f0, n - 1)))
+        C = Matrix(Diagonal(fill(0.5f0, n)))
+        K = [L -C; 0.01f0*C 0.01f0*L]
+        x₀ = [fill(4.0f0, n); fill(0.9f0, n)]
+        prob = NonlinearProblem(metal_fields!, metal_fields_jacobian!)
+        m = Newton(; globalization = BlockFilter(BlockPartition(2n, 2; overlap = 0)))
+        tolerances = (; f_abstol = 0, f_reltol = 1.0f-5)
+        x_cpu, status_cpu = solve(prob, x₀, m, K; tolerances...)
+        x, status = solve(prob, Metal.MtlArray(x₀), m, Metal.MtlArray(K); tolerances...)
+        @test x isa Metal.MtlVector{Float32}
+        @test status_cpu.code == status.code == SUCCESS
+        @test maximum(abs, Array(x) .- x_cpu) ≤ 1.0f-3
+        @test maximum(abs, Array(x) .- 1) ≤ 1.0f-3
     elseif Metal.functional()
         @test_skip on_virtual_gpu()  # issue #34
     else

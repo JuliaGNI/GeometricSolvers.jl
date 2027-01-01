@@ -44,6 +44,7 @@ export jacobi_eigen
 export Static, Backtracking, Bisection, StrongWolfe, DogLeg, LevenbergMarquardt, Steihaug
 export PseudoTransient
 export NaturalMonotonicity
+export BlockFilter
 export MINRESQLP
 export BiCGStab, DQGMRES
 export GMRES, AbstractForcingTerm, EisenstatWalkerChoice2, EisenstatWalkerChoice1,
@@ -151,6 +152,7 @@ include("composition/fallback.jl")
 include("composition/continuation.jl")
 include("composition/anderson.jl")
 include("composition/ras.jl")
+include("globalization/blockfilter.jl") # after `ras.jl`, which defines `BlockPartition`
 include("composition/preconditioning.jl")
 include("composition/implicit.jl")
 
