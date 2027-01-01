@@ -162,12 +162,12 @@ not because the iteration contracts, so it passes no rate test. The larger of th
 keeps the one small rate of an irregular step of full length, such as a secant step or an inexact
 Krylov step, from ending a solve. It does not guard a run of such steps: a run of steps of full
 length along a factor of `reuse = k`, with or without the stored pairs of a
-[`BroydenUpdate`](@ref), can contract onto a point that is no root. The rate is `NaN` at the first step and after a step of zero norm, and a
-`NaN` rate passes no test, so the rate test holds at the third step at the earliest;
-`status.rate` is ``θ_k``. The test reads only a solve whose last fresh factor reports no
-rank (`status.rank == -1`, as an LU or a QR factor does) or full column rank: along a
-rank-deficient SVD factor the steps can contract onto a point that is no root, and the step test
-decides. On a [`LeastSquaresProblem`](@ref), a
+[`BroydenUpdate`](@ref), can contract onto a point that is no root. The rate is `NaN` at the first
+step and after a step of zero norm, and a `NaN` rate passes no test, so the rate test holds at the
+third step at the earliest; `status.rate` is ``θ_k``. The test reads only a solve whose last fresh
+factor reports no rank (`status.rank == -1`, as an LU or a QR factor does) or full column rank:
+along a rank-deficient SVD factor the steps can contract onto a point that is no root, and the step
+test decides. On a [`LeastSquaresProblem`](@ref), a
 [`VariableProjection`](@ref) and a [`Reparametrized`](@ref) problem around a
 `LeastSquaresProblem` it reads no step along a reused factor of `reuse = k`: such steps
 contract onto the point where ``J_0^\\top F(x) = 0`` for the Jacobian ``J_0`` of the factor, which

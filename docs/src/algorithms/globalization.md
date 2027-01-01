@@ -367,9 +367,10 @@ the current one included, a trial passes an entry when at least one block with `
 
 The step tries ``α = 1, 1/2, 1/4, \dots`` along the Newton direction and accepts the first trial whose
 block norms are finite and that passes the current iterate and every entry. Each trial costs one
-evaluation of `F` and one norm per block. The scales and the margin are the form of this package. The
-margin is a part of the norm of all scaled blocks, so a block that is solved, whose norm is zero or
-round-off, does not let a trial pass while another block is large.
+evaluation of `F` and one norm per block. The paper combines its filter with a trust region; the
+backtracking, the scales and the margin are the form of this package. The margin is a part of the
+norm of all scaled blocks, so a block that is solved, whose norm is zero or round-off, does not let
+a trial pass while another block is large.
 
 Before the trials, the norms of the current iterate enter the filter. An entry dominates another one
 when it is at most as large in every block, and only entries that no other one dominates stay. Where

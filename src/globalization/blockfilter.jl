@@ -23,9 +23,10 @@ of the filter. An accepted step with ``α < 1`` sets `shortened` in its [`StepIn
 costs one evaluation of `F` and one norm per block, and an accepted step costs no evaluation beyond
 those of its trials.
 
-The filter method is that of Gould, Leyffer and Toint (2004). The scales ``s_i`` and the margin,
-``γ`` times the norm of all scaled blocks of the entry, are this package's form. A block whose norm
-is zero or at its round-off gives no progress under this margin while another block is large.
+The filter is that of Gould, Leyffer and Toint (2004), who combine it with a trust region. The
+backtracking, the scales ``s_i`` and the margin, ``γ`` times the norm of all scaled blocks of the
+entry, are this package's form. A block whose norm is zero or at its round-off gives no progress
+under this margin while another block is large.
 
 An accepted step may raise the norm of the whole residual, because one block decides it. No global
 convergence is claimed: the filter can accept steps along which the iterates move away from a root,
