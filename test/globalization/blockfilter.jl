@@ -478,6 +478,7 @@ end
     shifted(k) = (x, p) -> x == x₀ ? ones(R, 2) : fill(1 + k * eps(R), 2)
     @test edge(shifted(4), eye)[1] == rejected(STALLED, 0, 12)
     @test edge(shifted(8), eye)[1] == rejected(LINESEARCH_FAILED, 1, 12)
+    @test edge(shifted(-8), eye)[1] == rejected(LINESEARCH_FAILED, 1, 12)
 end
 
 @testset "the partition and the blocks it names, $R" for R in REAL_ELTYPES
