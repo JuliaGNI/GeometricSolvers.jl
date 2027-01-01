@@ -43,6 +43,8 @@ consistent start, a stable steady state and a small `δ₀`. The method checks n
 - a vector `w`: ``M = \\operatorname{diag}(w)``. A zero marks an algebraic equation, whose row of `J`
   gets no shift, so that the sign of this row of `F` changes no step beyond round-off.
 - an `n × n` matrix, which need not be symmetric. A zero row marks an algebraic equation.
+- any other object `M` with a method `mul!(y, M, v, α, β)`, which writes `α M v + β y` into `y`: for
+  a matrix-free linear method only.
 
 `μ` multiplies `M` too, so a `regularization` leaves the algebraic rows as they are. The mass of a
 `StationarityProblem` acts on the unknowns `x[U]`, in the order of `U`. A static iterate takes a
@@ -59,12 +61,16 @@ one; an explicit `jacobian_prototype` that lacks it raises an `ArgumentError`.
 
 # Linear methods and problems
 
-The linear method factorises the shifted matrix.
+A factorising method factorises the shifted matrix. [`GMRES`](@ref), [`BiCGStab`](@ref) and
+[`DQGMRES`](@ref) solve the system with the product ``v \\mapsto J v + (μ + 1/δ_k) M v``, one product
+of `J`, which the solve counts, and one of `M`, which it does not. Their preconditioner receives no
+shift: where [`refresh!`](@ref) builds an approximate inverse of `J`, it does not approximate the
+inverse of the shifted matrix at a small `δ`, and comes close to it only as `δ` grows.
 
 The parameters satisfy `0 < δ₀ ≤ δ_max < Inf`, else the constructor raises an `ArgumentError`;
 [`ToReal`](@ref) converts them, and a mass that is a number or static, to the real type of the
 iterate. `Newton` with a `PseudoTransient` raises an `ArgumentError` for `reuse`, a refinement, a
-matrix-free linear method and a [`KroneckerFactorization`](@ref). Every problem other than a
+[`MINRESQLP`](@ref) and a [`KroneckerFactorization`](@ref). Every problem other than a
 `NonlinearProblem` and a `StationarityProblem` raises one where the state is built: a
 [`LeastSquaresProblem`](@ref), and the problem that a combinator such as [`BlockEliminated`](@ref)
 or [`LeftPreconditioned`](@ref) builds for its outer method.
@@ -179,6 +185,31 @@ function add_mass!(J::AbstractMatrix{T}, c, M::AbstractMatrix) where {T}
     return J
 end
 
+# `y + c M v` in the storage of `y` and in its element type.
+@inline function add_mass_product!(y::AbstractVector{T}, c, ::Nothing, v) where {T}
+    return axpby!!(y, one(T), y, T(c), v)
+end
+@inline function add_mass_product!(y::AbstractVector{T}, c, w::AbstractVector, v) where {T}
+    y .+= T(c) .* T.(w) .* v
+    return y
+end
+@inline function add_mass_product!(y::AbstractVector{T}, c, M, v) where {T}
+    mul!(y, M, v, T(c), one(T))
+    return y
+end
+
+# The product `J v + c M v` of a matrix-free `PseudoTransient` step: `prep` is the preparation of
+# `J v`, and `c = μ + 1/δ` is that of the step, so each step builds its own.
+struct MassJVP{P, R <: Real, M}
+    prep::P
+    c::R
+    mass::M
+end
+
+@inline function jvp!!(Jv, s::MassJVP, prob, x, v, p)
+    return add_mass_product!(jvp!!(Jv, s.prep, prob, x, v, p), s.c, s.mass, v)
+end
+
 # ─── The checks of a mass ────────────────────────────────────────────────────
 
 # Whether `c M` adds only to positions that the sparse pattern `P` holds. A pattern of another type
@@ -229,8 +260,9 @@ end
         Base.require_one_based_indexing(mass)
         return check_mass_entries(eltype(x), mass)
     end
-    throw(ArgumentError(
-        "the mass of a PseudoTransient on an array iterate must be a vector or a matrix, got a $(nameof(typeof(mass))) with $(nameof(typeof(ls)))"))
+    matrix_free(ls) && !(mass isa Union{Number, AbstractArray}) || throw(ArgumentError(
+        "the mass of a PseudoTransient on an array iterate must be a vector or a matrix, or an operator with mul!(y, M, v, α, β) on a matrix-free linear method, got a $(nameof(typeof(mass))) with $(nameof(typeof(ls)))"))
+    return nothing
 end
 
 @inline fits_iterate(w::AbstractVector, n::Int) = length(w) == n

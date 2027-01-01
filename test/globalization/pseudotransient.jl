@@ -5,7 +5,7 @@
 # non-finite residual, the refusals, a linear gradient scaled to the ends of the float range, and
 # the kernel path. On a `NonlinearProblem`: the mass of the type and its edges, one step in closed
 # form, scalar residuals from which Newton's method diverges, a differential-algebraic system of
-# index 1, and the regimes R1, R2 and R3 of the host.
+# index 1, the matrix-free step against the factorised one, and every regime of the host.
 
 using Adapt: Adapt
 using ADTypes: AutoForwardDiff, AutoSparse
@@ -21,13 +21,13 @@ using StaticArrays: SMatrix, SVector, StaticArray
 using Test
 
 using GeometricSolvers
-using GeometricSolvers: BatchEliminated, BlockEliminated, CholeskyFactorization,
-                        Deflated, DepositedMoments,
+using GeometricSolvers: BatchEliminated, BiCGStab, BlockEliminated, CholeskyFactorization,
+                        DQGMRES, Deflated, DepositedMoments, FixedForcing, JVPFunction,
                         KroneckerFactorization, LeastSquaresProblem, LeftPreconditioned,
                         NONFINITE, NonlinearProblem, Options, PseudoTransient,
                         PseudoTimeStep, Refinement, Reparametrized, SINGULAR, SolverStatus,
                         StationarityProblem, SUCCESS, ToReal, UMFPACKFactorization,
-                        factorize!!, init, init_state, jacobian!!, newton_solve,
+                        factorize!!, init, init_state, jacobian!!, jvp_calls, newton_solve,
                         pt_next_step, regularize!!, residual!!, rnorm, solve, solve!,
                         solve!!, solve_batch!, start!!, step!!, with_rule
 
@@ -91,14 +91,14 @@ end
     end
     @test_throws r"^ArgumentError: Newton with a PseudoTransient globalization takes no refinement" Newton(;
         globalization = PseudoTransient(0.1), refinement = Refinement())
-    for linsolve in (GMRES(), MINRESQLP(), KroneckerFactorization())
-        @test_throws r"^ArgumentError: Newton with a PseudoTransient globalization needs a factorising" Newton(;
+    for linsolve in (MINRESQLP(), KroneckerFactorization())
+        @test_throws r"^ArgumentError: Newton with a PseudoTransient globalization takes no MINRESQLP" Newton(;
             globalization = PseudoTransient(0.1), linsolve)
     end
 end
 
 const PT_METHODS = (LUFactorization(), QRFactorization(), SVDFactorization(),
-    CholeskyFactorization())
+    CholeskyFactorization(), GMRES(), BiCGStab(), DQGMRES())
 
 @testset "the problems it refuses: $(nameof(typeof(linsolve)))" for linsolve in PT_METHODS
     refusal = r"^ArgumentError: PseudoTransient solves a NonlinearProblem or a StationarityProblem,"
@@ -568,6 +568,8 @@ end
     @test status.code != SUCCESS
 end
 
+# ─── The matrix-free step ────────────────────────────────────────────────────
+
 # `F(x) = A₆ x + x³/20 − b₆` with an unsymmetric tridiagonal `A₆`, a mass vector with two zeros and
 # an unsymmetric mass matrix.
 const A₆ = [i == j ? 2 + i / 8 : j == i + 1 ? 0.5 : j == i - 1 ? -0.25 : 0.0
@@ -584,6 +586,158 @@ function problem₆(::Type{T}) where {T}
         LinearAlgebra.mul!(y, A, x, true, true)
         return nothing
     end
+end
+
+const KRYLOV_METHODS = (GMRES(; maxiter = 100, forcing = FixedForcing(0)),
+    GMRES(; maxiter = 100, restart = 3, forcing = FixedForcing(0)),
+    BiCGStab(; maxiter = 100, forcing = FixedForcing(0)),
+    DQGMRES(; maxiter = 100, forcing = FixedForcing(0)))
+
+@testset "the matrix-free step equals the factorised one: $T, μ = $μ" for T in REAL_ELTYPES,
+    μ in (0.0, 0.5)
+
+    prob = problem₆(T)
+    A = T.(A₆)
+    calls = Ref(0)
+    function jvp!(Jv, x, v, p)
+        calls[] += 1
+        LinearAlgebra.mul!(Jv, A, v)
+        Jv .+= 3 .* x .^ 2 .* v ./ 20
+        return nothing
+    end
+    function method(linsolve, mass, jacobian)
+        m = Newton(; linsolve, regularization = μ, jacobian,
+            globalization = PseudoTransient(0.1; mass))
+        return Adapt.adapt(ToReal{T}(), m)
+    end
+    for (name, mass, dense) in (("nothing", nothing, nothing), ("vector", T.(W₆), T.(W₆)),
+        ("Diagonal", Diagonal(T.(W₆)), T.(W₆)), ("matrix", T.(M₆), T.(M₆)),
+        ("operator", MassOperator(T.(M₆)), T.(M₆)))
+        M = dense === nothing ? LinearAlgebra.I : dense isa Vector ? Diagonal(dense) : dense
+        lu = method(LUFactorization(), dense, nothing)
+        @testset "$name, $(nameof(typeof(linsolve))), $source" for linsolve in KRYLOV_METHODS,
+            (source, jacobian) in (("AD", nothing), ("JVPFunction", JVPFunction(jvp!)))
+
+            mf = method(linsolve, mass, jacobian)
+            x, Fx, state = started(lu, prob, start₆(T))
+            y, Fy, state_y = started(mf, prob, start₆(T))
+            f₀ = norm(Fx)
+            calls[] = 0
+            for _ in 1:5
+                shifted = A + Diagonal(3 .* x .^ 2 ./ 20) + (T(μ) + inv(state.rule.δ)) * M
+                @test cond(shifted) <= 10
+                x, Fx, state, info = step!!(state, lu, prob, x, Fx, nothing)
+                y, Fy, state_y, info_y = step!!(state_y, mf, prob, y, Fy, nothing)
+                @test info.code == info_y.code == SUCCESS
+                @test info.limited && info_y.limited
+                @test relative_error(y, big.(x)) <= 1e4 * eps(T)
+                @test isapprox(state_y.rule.δ, state.rule.δ; rtol = 1e4 * eps(T))
+                @test norm(Fx) >= 1e-3 * f₀
+            end
+            @test y isa Vector{T} && state_y.rule.δ isa T
+            # the product of `J` is counted, and that of the mass is not
+            @test jvp_calls(state_y) > 0
+            jacobian === nothing || @test jvp_calls(state_y) == calls[]
+        end
+    end
+end
+
+@testset "a product of J in another type: $T" for T in REAL_ELTYPES
+    # `jvp_eltype` forms `J v + c M v` in `Float32`, and the steps reach the root of the type `T`
+    prob = problem₆(T)
+    x_lu, _ = solve(prob, start₆(T), Newton(); f_abstol = 1e3 * eps(T), f_reltol = 0)
+    for mass in (nothing, T.(W₆), T.(M₆))
+        m = Newton(; linsolve = GMRES(; jvp_eltype = Float32),
+            globalization = PseudoTransient(0.1; mass))
+        x, status = solve(prob, start₆(T), m; f_abstol = 1e3 * eps(T), f_reltol = 0)
+        @test status.code == SUCCESS
+        @test x isa Vector{T}
+        @test isapprox(x, x_lu; rtol = 1e4 * eps(T))
+    end
+end
+
+with_maxiter(::GMRES, maxiter) = GMRES(; maxiter, forcing = FixedForcing(0))
+with_maxiter(::BiCGStab, maxiter) = BiCGStab(; maxiter, forcing = FixedForcing(0))
+with_maxiter(::DQGMRES, maxiter) = DQGMRES(; maxiter, forcing = FixedForcing(0))
+
+@testset "the guards of the matrix-free step: $T, $(nameof(typeof(linsolve)))" for T in REAL_ELTYPES,
+    linsolve in KRYLOV_METHODS
+
+    # `F(x) = D x + x³ − D − 1`, whose root is `(1, 1, 1, 1)`
+    D = T[1, 10, 100, 1000]
+    prob = NonlinearProblem((y, x, p) -> (y .= D .* x .+ x .^ 3 .- D .- 1; nothing))
+    method(ls, δ₀) = Adapt.adapt(
+        ToReal{T}(), Newton(; linsolve = ls, globalization = PseudoTransient(δ₀)))
+    m = method(linsolve, 0.5)
+    start = PseudoTimeStep(T(0.5))
+    x₀ = T[2, 2, 2, 2]
+    # an exact root
+    x, Fx, state = started(m, prob, ones(T, 4))
+    @test iszero(Fx)
+    x₊, _, state₊, info = step!!(state, m, prob, x, Fx, nothing)
+    @test info.code == SUCCESS && iszero(info.stepnorm) && x₊ == ones(T, 4)
+    @test state₊.rule == start
+    # a pseudo-time step that is zero, infinite or `NaN`
+    for δ in (zero(T), T(Inf), T(NaN))
+        x, Fx, state = started(m, prob, x₀)
+        x₊, _, _, info = step!!(
+            with_rule(state, PseudoTimeStep(δ)), m, prob, x, Fx, nothing)
+        @test info.code == NONFINITE && x₊ == x₀
+    end
+    # a residual with a `NaN` entry
+    x, _, state = started(m, prob, x₀)
+    x₊, _, state₊, info = step!!(state, m, prob, x, T[1, NaN, 1, 1], nothing)
+    @test info.code == NONFINITE && x₊ == x₀ && state₊.rule == start
+    # a residual that is `NaN` below `x₁ = −1/2`, where the step from zero ends
+    trap = NonlinearProblem() do y, x, p
+        y .= D .* (x .+ 2)
+        @inbounds x[1] < -1 / 2 && (y[1] = eltype(y)(NaN))
+        return nothing
+    end
+    long = method(linsolve, 1e3)
+    x, Fx, state = started(long, trap, zeros(T, 4))
+    x₊, F₊, state₊, info = step!!(state, long, trap, x, Fx, nothing)
+    @test info.code == NONFINITE
+    @test iszero(x₊) && F₊ == 2 .* D && state₊.rule == PseudoTimeStep(T(1e3))
+    # a product that is `NaN`
+    broken = Newton(; linsolve, jacobian = JVPFunction((Jv, x, v, p) -> (Jv .= T(NaN))),
+        globalization = PseudoTransient(T(0.5)))
+    x, Fx, state = started(broken, prob, x₀)
+    x₊, _, state₊, info = step!!(state, broken, prob, x, Fx, nothing)
+    @test info.code == NONFINITE && x₊ == x₀ && state₊.rule == start
+    # a cap of one inner iteration on a system that needs more: one failure, and the step is taken
+    capped = method(with_maxiter(linsolve, 1), 0.5)
+    x, Fx, state = started(capped, prob, x₀)
+    x₊, _, state₊, info = step!!(state, capped, prob, x, Fx, nothing)
+    @test info.code == SUCCESS && info.failures == 1 && info.limited
+    @test info.stepnorm > 0 && x₊ != x₀ && state₊.rule != start
+    @test x₊ isa Vector{T}
+end
+
+# The right preconditioner `diag(a)⁻¹`, which counts its refreshes.
+struct DiagonalInverse{V}
+    a::V
+    inverse::V
+    refreshes::Base.RefValue{Int}
+end
+function GeometricSolvers.refresh!(P::DiagonalInverse, prob, x, Fx, p)
+    P.refreshes[] += 1
+    P.inverse .= inv.(P.a)
+    return nothing
+end
+GeometricSolvers.apply_preconditioner!(z, P::DiagonalInverse, v) = (z .= P.inverse .* v; z)
+
+@testset "a preconditioner: $T" for T in REAL_ELTYPES
+    a = collect(T, range(1, 10^4; length = 40))
+    prob = NonlinearProblem((y, x, p) -> (y .= a .* x .- 1; nothing))
+    P = DiagonalInverse(a, zeros(T, 40), Ref(0))
+    x, status = solve(prob, zeros(T, 40),
+        Newton(; linsolve = GMRES(; preconditioner = P), globalization = PseudoTransient(1e-2)))
+    @test status.code == SUCCESS
+    @test P.refreshes[] == status.iterations > 0
+    @test x isa Vector{T}
+    # the default residual test, relative to `‖F(0)‖ = √40`
+    @test norm(a .* x .- 1) <= 2 * sqrt(eps(T)) * sqrt(T(40))
 end
 
 # ─── The edges of the mass ───────────────────────────────────────────────────
@@ -611,7 +765,7 @@ end
         @test_throws shape init(value, xs, pt(mass))
     end
     operator = r"^ArgumentError: the mass of a PseudoTransient on an array iterate must be"
-    for linsolve in (LUFactorization(), QRFactorization())
+    for linsolve in (LUFactorization(), GMRES(), BiCGStab(), DQGMRES())
         for mass in (ones(T, 3), ones(T, 1), ones(T, 3, 3), ones(T, 2, 3), ones(T, 3, 2),
             Diagonal(ones(T, 3)))
             @test_throws shape init(buffered, x, pt(mass, linsolve))
@@ -625,7 +779,7 @@ end
         @test_throws r"^ArgumentError: offset arrays are not supported" init(
             buffered, x, pt(offset, linsolve))
     end
-    # a factorisation takes no operator
+    # an operator needs a matrix-free method
     for linsolve in (LUFactorization(), QRFactorization(), SVDFactorization())
         @test_throws operator init(buffered, x, pt(MassOperator(T[1 0; 0 1]), linsolve))
     end
@@ -637,7 +791,7 @@ end
         for mass in (SVector(1, bad), SMatrix{2, 2}(1, bad, 0, 1), Diagonal(SVector(1, bad)))
             @test_throws finite init(value, xs, pt(mass))
         end
-        for linsolve in (LUFactorization(), QRFactorization()),
+        for linsolve in (LUFactorization(), GMRES()),
             mass in ([1, bad], [1 0; bad 1], Diagonal([1, bad]))
 
             @test_throws finite init(buffered, x, pt(mass, linsolve))
@@ -649,11 +803,13 @@ end
     @test_throws real_mass init(value, xs, pt(SVector{2, Complex{T}}(1, 1)))
     @test_throws real_mass init(buffered, x, pt(Complex{T}[1, 1]))
 
-    # the sign of an entry is not checked
+    # the sign of an entry and the values of an operator are not checked
     @test init(buffered, x, pt(T[-1, 1])) isa GeometricSolvers.NonlinearSolver
+    @test init(buffered, x, pt(MassOperator(T[NaN 0; 0 1]), GMRES())) isa
+          GeometricSolvers.NonlinearSolver
 
     # an empty iterate
-    for mass in (nothing, T[], zeros(T, 0, 0)), linsolve in (LUFactorization(),)
+    for mass in (nothing, T[], zeros(T, 0, 0)), linsolve in (LUFactorization(), GMRES())
 
         y, status = solve(buffered, T[], pt(mass, linsolve))
         y_static, status_static = solve(
@@ -709,6 +865,8 @@ end
             @test_throws r"^ArgumentError: the jacobian_prototype lacks the position" built(
                 prototype, mass; regularization = T(μ))
         end
+        # a matrix-free method reads no pattern
+        @test solves(built(prototype, mass; linsolve = GMRES(), regularization = T(μ)))
     end
     # a method with no dense factor, which takes `Float64` alone
     if T === Float64
@@ -762,6 +920,7 @@ end
     unknowns = big.([3, 1]) - (H + 4 * Diagonal(w)) \ g
     reference = [unknowns[2], 2, unknowns[1]]
     for (x, mass, linsolve) in ((x₀, w, LUFactorization()),
+        (x₀, w, GMRES(; forcing = FixedForcing(0))),
         (SVector{3, T}(x₀), SVector{2, T}(w), LUFactorization()))
         m = Newton(; linsolve, globalization = PseudoTransient(0.25; mass))
         x₁, status = solve(prob, x, m; max_iterations = 1)
@@ -836,10 +995,10 @@ end
         end
     end
 
-    # R3 on `Array` and `JLArray`
+    # R3 and R5 on `Array` and `JLArray`
     buffered = NonlinearProblem(dae_broadcast!)
     for A in ARRAY_BACKENDS,
-        linsolve in (LUFactorization(), QRFactorization()),
+        linsolve in (LUFactorization(), GMRES(), BiCGStab(), DQGMRES()),
         mass in (A(R[1, 0]), Diagonal(A(R[1, 0])), A(R[1 0; 0 0]))
         x, status = solve(buffered, A(R[-2, 0]), pt(mass; linsolve); tight(R)...)
         @test status.code == SUCCESS
@@ -849,7 +1008,7 @@ end
     # a step on an `Array` iterate allocates nothing, as that of `Static`
     prob = problem₆(R)
     x₀ = start₆(R)
-    for linsolve in (LUFactorization(), QRFactorization())
+    for linsolve in (LUFactorization(), QRFactorization(), GMRES(), BiCGStab(), DQGMRES())
         newton = Newton(; linsolve, globalization = Static(one(R)))
         @test step_allocations(newton, prob, x₀) == 0
         for mass in (nothing, R.(W₆), Diagonal(R.(W₆)), R.(M₆))

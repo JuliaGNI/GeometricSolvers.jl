@@ -57,10 +57,11 @@ product of the problem's automatic differentiation. `MINRESQLP` takes no precond
 keyword `preconditioner` accepts only its default `nothing`, and any other value raises an
 `ArgumentError` that names [`GMRES`](@ref), which takes one; so does a `preconditioner` other
 than `nothing` in a [`Newton`](@ref) with `MINRESQLP`. `maxiter < 1`, a factor reuse, a
-[`Refinement`](@ref) and a [`LevenbergMarquardt`](@ref), [`NaturalMonotonicity`](@ref) or
-[`BlockFilter`](@ref) globalization raise an `ArgumentError` too. A [`DogLeg`](@ref) takes its
-Cauchy point from two Hessian–vector products and its predicted reduction from one more per trial,
-and [`Steihaug`](@ref) replaces the inner solve by its truncated conjugate gradients.
+[`Refinement`](@ref) and a [`LevenbergMarquardt`](@ref), [`PseudoTransient`](@ref),
+[`NaturalMonotonicity`](@ref) or [`BlockFilter`](@ref) globalization raise an `ArgumentError` too.
+A [`DogLeg`](@ref) takes its Cauchy point from two Hessian–vector products and its predicted
+reduction from one more per trial, and [`Steihaug`](@ref) replaces the inner solve by its truncated
+conjugate gradients.
 """
 struct MINRESQLP{F <: AbstractForcingTerm} <: LinearMethod{Nothing}
     maxiter::Int32
