@@ -438,6 +438,20 @@ end
     moved = NonlinearProblem((x, p) -> one.(x), (x, p) -> SMatrix{2, 2, R}(4 / eps(R), 0, 0, 1))
     @test kept(one_step(moved, ones(SVector{2, R}), nothing, m)[4], LINESEARCH_FAILED, 1)
 
+    # a trial whose threshold `1 - (1 - θ_max) * α` rounds to 1 must still reject `θ == 1`
+    small_λ = R === Float32 ? 1e-8 : 1e-16
+    x₀_round = R === Float32 ? R(1) : R(2)
+    cutoff = R === Float32 ? R(1e-7) : R(1e-15)
+    round_prob = NonlinearProblem(
+        (x, p) -> x == x₀_round ? one(R) : (abs(x - x₀_round) > cutoff ? R(-100) : one(R)),
+        (x, p) -> one(R))
+    m_small = natural(; λ_min = small_λ)
+    x₊, _, _, info = one_step(round_prob, x₀_round, nothing, m_small)
+    @test kept(info, STALLED) && x₊ === x₀_round
+    x_end, st_end = solve(round_prob, x₀_round, m_small;
+        max_iterations = 10, x_abstol = zero(R), x_reltol = zero(R))
+    @test st_end.code == STALLED && x_end === x₀_round
+
     # the in-place step keeps the iterate and the residual of a rejected step
     unmoved! = NonlinearProblem((y, x, p) -> (y .= 1; y), (J, x, p) -> (J .= p; J))
     for (J, code, failures) in ((R[4/eps(R) 0; 0 4/eps(R)], STALLED, 0),
@@ -687,4 +701,21 @@ end
     end
     # the control: the barrier sees an allocation where there is one
     @test min_allocated(collect, SVector{2, R}(1, 2)) > 0
+end
+
+@testset "strict decrease under Float16 defaults" begin
+    # Under all defaults (`λ_min = 1e-4`, `θ_max = 0.5`), `1 - Float16(0.5) * α` rounds to
+    # `Float16(1)` at small `α`; an unmoved trial (`θ == 1`) must stall instead of accepting.
+    x₀ = Float16(2)
+    prob = NonlinearProblem(
+        (x, p) -> x == x₀ ? one(Float16) :
+                  (abs(x - x₀) > Float16(2e-3) ? Float16(-100) : one(Float16)),
+        (x, p) -> one(Float16))
+    m = natural()
+    x₊, _, _, info = one_step(prob, x₀, nothing, m)
+    @test info.code == STALLED && iszero(info.stepnorm) && info.failures == 0 &&
+          !info.shortened && x₊ === x₀
+    x_end, st_end = solve(prob, x₀, m;
+        max_iterations = 10, x_abstol = zero(Float16), x_reltol = zero(Float16))
+    @test st_end.code == STALLED && x_end === x₀
 end

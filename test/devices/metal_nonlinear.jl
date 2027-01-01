@@ -451,6 +451,18 @@ end
         @test x isa Metal.MtlVector{Float32}
         @test status.code == SUCCESS
         @test maximum(abs, Array(x) .- 1) ≤ 1.0f-3
+
+        # rejected and stalled `x₊ == x` branches on `MtlArray` without scalar indexing
+        unmoved! = NonlinearProblem(
+            (y, x, p) -> (y .= one(Float32); y), (J, x, p) -> (J .= p; J))
+        x_stall, st_stall = solve(
+            unmoved!, Metal.MtlArray(ones(Float32, 2)), m,
+            Metal.MtlArray(Float32[4/eps(Float32) 0; 0 4/eps(Float32)]))
+        @test st_stall.code == STALLED && Array(x_stall) == Float32[1, 1]
+        x_fail, st_fail = solve(
+            unmoved!, Metal.MtlArray(ones(Float32, 2)), m,
+            Metal.MtlArray(Float32[1 0; 0 1]))
+        @test st_fail.code == LINESEARCH_FAILED && Array(x_fail) == Float32[1, 1]
     elseif Metal.functional()
         @test_skip on_virtual_gpu()  # issue #34
     else
