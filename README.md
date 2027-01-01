@@ -52,8 +52,8 @@ and [Methods by regime](https://JuliaGNI.github.io/GeometricSolvers.jl/dev/guide
   `GMRESRefinement`).
 - **Bracketing scalar root finder**: `ITP` on an `IntervalNonlinearProblem`.
 - **Globalization**: the line searches `Static`, `Backtracking`, `Bisection` and `StrongWolfe`,
-  the affine-invariant damping `NaturalMonotonicity`, the trust regions `DogLeg` and `Steihaug`,
-  and `LevenbergMarquardt`.
+  the affine-invariant damping `NaturalMonotonicity`, the filter on block norms `BlockFilter`, the
+  trust regions `DogLeg` and `Steihaug`, and `LevenbergMarquardt`.
 - **Linear solvers**: the LU, LDLT, Cholesky, QR and SVD factorisations (`LUFactorization`,
   `LDLTFactorization`, `CholeskyFactorization`, `QRFactorization`, `SVDFactorization`) on static,
   dense host and device matrices, sparse LU (`UMFPACKFactorization`, and Sparspak or cuDSS through

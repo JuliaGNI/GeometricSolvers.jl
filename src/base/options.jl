@@ -156,13 +156,13 @@ residual test fails, a step with ``\\hat θ_k = \\max(θ_k, θ_{k-1}) < 1`` and
 ``\\hat θ_k / (1 - \\hat θ_k) \\|Δ_k\\|_2 ≤ κ \\max(x_{abstol}, x_{reltol} \\|x\\|_2)`` returns
 `SUCCESS` with `status.contracted == true`. The left side estimates the distance of `x` to the
 limit of a contraction of rate ``\\hat θ_k``. The test reads only a step of full length: a step
-that a line search or a [`NaturalMonotonicity`](@ref) damping cut below the full step (`shortened`
-in its [`StepInfo`](@ref)) has a small rate because it was shortened, not because the iteration
-contracts, so it passes no rate test. The larger of the last two rates keeps the one small rate of
-an irregular step of full length, such as a secant step or an inexact Krylov step, from ending a
-solve. It does not guard a run of such steps: a run of steps of full length along a factor of
-`reuse = k`, with or without the stored pairs of a [`BroydenUpdate`](@ref), can contract onto a
-point that is no root. The rate is `NaN` at the first step and after a step of zero norm, and a
+that a line search, a [`NaturalMonotonicity`](@ref) damping or a [`BlockFilter`](@ref) cut below
+the full step (`shortened` in its [`StepInfo`](@ref)) has a small rate because it was shortened,
+not because the iteration contracts, so it passes no rate test. The larger of the last two rates
+keeps the one small rate of an irregular step of full length, such as a secant step or an inexact
+Krylov step, from ending a solve. It does not guard a run of such steps: a run of steps of full
+length along a factor of `reuse = k`, with or without the stored pairs of a
+[`BroydenUpdate`](@ref), can contract onto a point that is no root. The rate is `NaN` at the first step and after a step of zero norm, and a
 `NaN` rate passes no test, so the rate test holds at the third step at the earliest;
 `status.rate` is ``θ_k``. The test reads only a solve whose last fresh factor reports no
 rank (`status.rank == -1`, as an LU or a QR factor does) or full column rank: along a
