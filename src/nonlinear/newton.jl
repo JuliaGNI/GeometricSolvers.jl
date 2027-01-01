@@ -60,7 +60,8 @@ Newton's method for [`NonlinearProblem`](@ref), [`StationarityProblem`](@ref) an
 matrix-free [`GMRES`](@ref), [`BiCGStab`](@ref), [`DQGMRES`](@ref) and [`MINRESQLP`](@ref), or
 [`KroneckerFactorization`](@ref) for the stage system of an implicit Runge–Kutta method),
 globalization `globalization` ([`Static`](@ref), [`Backtracking`](@ref), [`Bisection`](@ref),
-[`StrongWolfe`](@ref), the trust regions [`DogLeg`](@ref) and [`Steihaug`](@ref), the damped
+[`StrongWolfe`](@ref), the affine-invariant damping [`NaturalMonotonicity`](@ref), the trust
+regions [`DogLeg`](@ref) and [`Steihaug`](@ref), the damped
 step [`LevenbergMarquardt`](@ref) or, for a [`StationarityProblem`](@ref), the pseudo-transient
 continuation [`PseudoTransient`](@ref)), Jacobian selector `jacobian`, iterative refinement
 `refinement` ([`NoRefinement`](@ref), [`Refinement`](@ref) or [`GMRESRefinement`](@ref)),
@@ -86,8 +87,13 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
   `(x, Fx)` that the last `start!!` or `step!!` on its state returned, as in [`solve!!`](@ref).
   A line-search step on a state that no `start!!` saw, or that `solve!!` returned, returns
   `NONFINITE` and keeps its iterate, and so does a [`LevenbergMarquardt`](@ref) step, whose
-  damping parameter that state holds as `NaN`, and a [`PseudoTransient`](@ref) step, whose
-  pseudo-time step it holds as `NaN`.
+  damping parameter that state holds as `NaN`, a [`PseudoTransient`](@ref) step, whose
+  pseudo-time step it holds as `NaN`, and a [`NaturalMonotonicity`](@ref) step, whose estimate
+  of the nonlinearity it holds as `NaN`. A `NaturalMonotonicity` takes no `reuse`, no
+  refinement, no `regularization > 0`, and no linear method that is matrix-free
+  ([`matrix_free`](@ref)) or a [`KroneckerFactorization`](@ref), and the constructor raises an
+  `ArgumentError`; [`init_state`](@ref) raises one for a factorisation precision below the
+  element type of the iterate and for a [`LeastSquaresProblem`](@ref).
 - `jacobian::J`: `nothing` (use `prob.J` when present, or `AutoForwardDiff()` otherwise), an
   `AbstractADType`, or a custom Jacobian callable: `J(x, p)`, which returns the Jacobian, on a
   value iterate (a `Number` or a `StaticArray`), and `J!(J, x, p)`, which writes it into `J`, on
@@ -197,8 +203,8 @@ the norm of the global residual; its inner method takes `best = true`, which has
 that takes either of them with any other linear method, or a `preconditioner` with `MINRESQLP`,
 raises an `ArgumentError`. A `Newton` with a matrix-free linear method ([`matrix_free`](@ref))
 forms no factor, so it takes no `reuse`, except a `GMRES` with a preconditioner, where `reuse` is
-the period of its refresh, no [`Refinement`](@ref), no
-[`LevenbergMarquardt`](@ref) and no [`PseudoTransient`](@ref) globalization, and a
+the period of its refresh, no [`Refinement`](@ref), no [`LevenbergMarquardt`](@ref), no
+[`PseudoTransient`](@ref) and no [`NaturalMonotonicity`](@ref) globalization, and a
 [`DogLeg`](@ref) needs an unrestarted `GMRES` without a preconditioner and with
 `basis_eltype = Nothing`, or a `MINRESQLP`. A
 [`Steihaug`](@ref) globalization needs a `MINRESQLP`. A [`JVPFunction`](@ref) in `jacobian` needs
@@ -263,6 +269,18 @@ struct Newton{L, G, J, RF, R <: Real, K <: Union{Nothing, Int32},
                 throw(ArgumentError("Newton with a PseudoTransient globalization takes no refinement; use refinement = NoRefinement()"))
             (matrix_free(linsolve) || linsolve isa KroneckerFactorization) &&
                 throw(ArgumentError("Newton with a PseudoTransient globalization needs a factorising linear method other than KroneckerFactorization: its step factorises the shifted Jacobian J + I/δ"))
+        end
+        if globalization isa NaturalMonotonicity
+            reuse === nothing ||
+                throw(ArgumentError("Newton with a NaturalMonotonicity globalization takes no reuse: its test reads the factor of the Jacobian at the current iterate"))
+            is_refining(refinement) &&
+                throw(ArgumentError("Newton with a NaturalMonotonicity globalization takes no refinement: its test compares two solves of one factor; use refinement = NoRefinement()"))
+            regularization > zero(R) &&
+                throw(ArgumentError("Newton with a NaturalMonotonicity globalization takes no regularization: a correction with J + μ I is not invariant under a scaling of the equations"))
+            matrix_free(linsolve) &&
+                throw(ArgumentError("Newton with a NaturalMonotonicity globalization needs a factor of the Jacobian, which GMRES, BiCGStab, DQGMRES and MINRESQLP do not form"))
+            linsolve isa KroneckerFactorization &&
+                throw(ArgumentError("Newton with a NaturalMonotonicity globalization takes no KroneckerFactorization"))
         end
         if linsolve isa MINRESQLP
             reuse === nothing ||
@@ -768,6 +786,9 @@ end
 @inline function newton_rule(::PseudoTransient, ::Nothing, ::Type{R}) where {R}
     return PseudoTimeStep(R(NaN))
 end
+@inline function newton_rule(::NaturalMonotonicity, ::Nothing, ::Type{R}) where {R}
+    return NonlinearityEstimate(R(NaN), R(NaN))
+end
 
 @inline reset_rule(::Nothing, _) = nothing
 @inline reset_rule(::FactorAge, _) = FactorAge(Int32(0), false, false)
@@ -777,6 +798,9 @@ end
 end
 @inline function reset_rule(::PseudoTimeStep{R}, pt::PseudoTransient) where {R}
     return PseudoTimeStep(R(pt.δ₀))
+end
+@inline function reset_rule(::NonlinearityEstimate{R}, _) where {R}
+    return NonlinearityEstimate(zero(R), one(R))
 end
 
 # The range and spectrum diagnostics of the last `newton_factor` call of the solve, which
@@ -795,9 +819,9 @@ end
 
 # The state of `Newton`: the AD preparations, the residual, direction, factor, Jacobian and
 # globalization workspace, the rule state of its reuse, its `DogLeg` or `Steihaug`, its
-# `LevenbergMarquardt` or its `PseudoTransient`, the merit `norm2(Fx)` of the current residual for a
-# line search (a `NonMonotoneMerit` with its average for a non-monotone `Backtracking`, `nothing`
-# for any other globalization), the norm `‖Fx‖` of the current residual, the
+# `LevenbergMarquardt`, its `PseudoTransient` or its `NaturalMonotonicity`, the merit `norm2(Fx)` of
+# the current residual for a line search (a `NonMonotoneMerit` with its average for a non-monotone
+# `Backtracking`, `nothing` for any other globalization), the norm `‖Fx‖` of the current residual, the
 # diagnostics of the last factorisation, the refinement buffer (`nothing` for a step that refines
 # nothing, as under `NoRefinement` or with a factor wider than the working precision, and for R1),
 # the working-precision factor slot for mixed-precision promotion (`nothing` where the factorisation
@@ -1260,6 +1284,12 @@ end
 
 @inline function newton_init_state(m::Newton, prob::AbstractNonlinearProblem, x, p)
     m.globalization isa PseudoTransient && check_pseudotransient_problem(prob)
+    if m.globalization isa NaturalMonotonicity
+        least_squares_steps(prob) && throw(ArgumentError(
+            "Newton with a NaturalMonotonicity globalization takes no LeastSquaresProblem: its test needs a square Jacobian"))
+        is_mixed(m, eltype(x)) && throw(ArgumentError(
+            "Newton with a NaturalMonotonicity globalization takes no factorisation precision below the element type of the iterate: its estimate divides the error of a solve by the square of the damping"))
+    end
     m.linsolve isa MINRESQLP && return init_minresqlp_state(m, m.linsolve, prob, x, p)
     matrix_free(m.linsolve) && return init_gmres_state(m, m.linsolve, prob, x, p)
     m.linsolve isa KroneckerFactorization &&
@@ -1448,6 +1478,8 @@ end
         state_end = with_rule(state_end, DampingParameter(R(NaN)))
     elseif state.rule isa PseudoTimeStep
         state_end = with_rule(state_end, PseudoTimeStep(R(NaN)))
+    elseif state.rule isa NonlinearityEstimate
+        state_end = with_rule(state_end, NonlinearityEstimate(R(NaN), R(NaN)))
     elseif state.rule isa FactorAge && m.keep_factor && !keeps_factor(state, status)
         state_end = with_rule(state_end, FactorAge(Int32(0), false, false))
     end
@@ -2314,6 +2346,42 @@ end
     state₊ = with_rule(with_merit(state_d, state.merit, info.fnorm), PseudoTimeStep(δ₊))
     info = StepInfo{R}(SUCCESS, info.fnorm, info.stepnorm, Int32(0), false, true)
     return x₊, F₊, state₊, info
+end
+
+# The `NaturalMonotonicity` step: one Jacobian, one factorisation and one Newton direction, then
+# the trial loop of `natural_step`, which solves with the same factor. The constructor and
+# `init_state` refuse reuse, refinement, regularisation, a method with no factor and a factor
+# narrower than the iterate, so the step reads none of them.
+@inline function newton_step!!(
+        state::NewtonState, m::Newton{L, G, J, RF, Reg, Nothing},
+        prob::AbstractNonlinearProblem, x, Fx, p) where {
+        L, G <: NaturalMonotonicity, J, RF, Reg}
+    R = real(eltype(x))
+    fnorm = R(rnorm(Fx))
+    if !(isfinite(state.rule.dnorm) && isfinite(fnorm))
+        info = StepInfo{R}(NONFINITE, fnorm, zero(R), Int32(0), false, false)
+        return x, Fx, state, info
+    end
+    # A root is a step of zero, as for `LevenbergMarquardt`, and leaves the estimate as it is.
+    if iszero(fnorm)
+        info = StepInfo{R}(SUCCESS, zero(R), zero(R), Int32(0), false, false)
+        return x, Fx, state, info
+    end
+    _, fac, diag = newton_factor(m, state, prob, x, Fx, p)
+    state_d = with_diag(state, diag)
+    if fac.info > Int32(0)
+        info = StepInfo{R}(SINGULAR, fnorm, zero(R), Int32(0), false, false)
+        return x, Fx, state_d, info
+    end
+    d = newton_solve(state, fac, Fx)
+    dnorm = R(rnorm(d))
+    if iszero(dnorm) || !isfinite(dnorm)
+        code = iszero(dnorm) ? STALLED : NONFINITE
+        return x, Fx, state_d, StepInfo{R}(code, fnorm, zero(R), Int32(0), false, false)
+    end
+    x₊, F₊, rule, info = natural_step(
+        state.g, m.globalization, prob, x, Fx, p, fac, d, dnorm, fnorm, state.rule)
+    return x₊, F₊, with_rule(with_merit(state_d, state.merit, info.fnorm), rule), info
 end
 
 # ─── R5 matrix-free Newton–Krylov ────────────────────────────────────────────

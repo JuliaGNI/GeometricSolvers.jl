@@ -44,10 +44,10 @@ product that is not finite ends the step with `NONFINITE`, and the iterate stays
 
 A `Newton` with `BiCGStab` takes the iterate and the problems of a `Newton` with `GMRES`, and the
 `forcing` and `preconditioner` keywords of `Newton` replace those of the method. It takes no
-`reuse`, no [`Refinement`](@ref), no [`LevenbergMarquardt`](@ref), no [`PseudoTransient`](@ref) and
-no [`DogLeg`](@ref), whose trial loop reads the Arnoldi relation of a `GMRES` solve, and `solve`
-refuses a `ForwardDiff.Dual` in `x₀` or `p`; each refusal raises an `ArgumentError`, and so does
-`maxiter < 1`.
+`reuse`, no [`Refinement`](@ref), no [`LevenbergMarquardt`](@ref), no [`PseudoTransient`](@ref),
+no [`NaturalMonotonicity`](@ref) and no [`DogLeg`](@ref), whose trial loop reads the
+Arnoldi relation of a `GMRES` solve, and `solve` refuses a `ForwardDiff.Dual` in `x₀` or `p`; each
+refusal raises an `ArgumentError`, and so does `maxiter < 1`.
 """
 struct BiCGStab{F <: AbstractForcingTerm, P} <: LinearMethod{Nothing}
     maxiter::Int32

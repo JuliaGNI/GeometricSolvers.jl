@@ -44,8 +44,8 @@ true
 
 - [Nonlinear methods](@ref nonlinear): [`Newton`](@ref), [`GaussNewton`](@ref),
   [`Picard`](@ref), factor reuse and implicit differentiation.
-- [Globalization](@ref globalization): line searches, the dogleg and Steihaug trust regions and
-  Levenberg–Marquardt.
+- [Globalization](@ref globalization): line searches, damping by natural monotonicity, the
+  dogleg and Steihaug trust regions and Levenberg–Marquardt.
 - [Linear solvers](@ref linear): static, dense, device and sparse factorisations, and the
   matrix-free [`GMRES`](@ref), [`BiCGStab`](@ref), [`DQGMRES`](@ref) and [`MINRESQLP`](@ref).
 - [Automatic differentiation](@ref ad): ForwardDiff, DifferentiationInterface and sparse

@@ -852,6 +852,31 @@ if CUDA.functional()
         end
     end
 
+    # `NaturalMonotonicity` solves twice with one factor in each trial: the Rosenbrock system from a
+    # start whose first step is damped, on a `CuArray` iterate with the LU, QR and SVD of cuSOLVER,
+    # and a batch of scalar equations in one kernel.
+    @testset "NaturalMonotonicity on CUDA: $T" for T in filter(T -> T <: Real, CUDA_BLAS_ELTYPES)
+        function rosen!(y, x, p)
+            @views y[1:1] .= 10 .* (x[2:2] .- x[1:1] .^ 2)
+            @views y[2:2] .= 1 .- x[1:1]
+            return y
+        end
+        for linsolve in (LUFactorization(), QRFactorization(), SVDFactorization())
+            m = Newton(; linsolve, globalization = NaturalMonotonicity())
+            x, st = solve(NonlinearProblem(rosen!), CuArray(T[-1.2, 1]), m)
+            @test x isa CuArray{T, 1}
+            @test st.code == SUCCESS
+            @test maximum(abs, Array(x) .- 1) <= 100 * sqrt(eps(T))
+        end
+        # `atan(x) = 0` from starts where the full step overshoots
+        X = CuArray(T.(3:10))
+        S = CuArray(Vector{SolverStatus{T}}(undef, 8))
+        solve_batch!(X, S, NonlinearProblem((x, p) -> atan(x)),
+            Newton(; globalization = NaturalMonotonicity()))
+        @test all(s -> s.code == SUCCESS, Array(S))
+        @test maximum(abs, Array(X)) <= 100 * sqrt(eps(T))
+    end
+
     BLAS.set_num_threads(old_blas_threads)
 else
     @test_skip CUDA.functional()

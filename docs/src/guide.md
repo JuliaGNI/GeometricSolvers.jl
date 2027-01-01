@@ -75,6 +75,15 @@ where `Backtracking` does.
 [`DogLeg`](@ref) and [`LevenbergMarquardt`](@ref) change the direction and continue where the
 Jacobian is singular or ill-conditioned; they take no factor reuse (see
 [Globalization](@ref globalization)).
+[`NaturalMonotonicity`](@ref) damps the Newton direction from a distant start, with steps that a
+scaling of the equations does not change where the solve keeps every direction, which an
+[`SVDFactorization`](@ref) with a cutoff need not do. It runs in R1, R2 and R3, on the host and on a
+device, with the factorisations of the table and of R3, each under its own conditions: an
+[`UMFPACKFactorization`](@ref), for one, takes only a host `Vector{Float64}` or
+`Vector{ComplexF64}` with a sparse pattern. It needs a square nonsingular Jacobian. It takes no
+factor reuse, no refinement, no regularisation, no factorisation precision below the element type
+of the iterate, no [`KroneckerFactorization`](@ref) and no [`LeastSquaresProblem`](@ref), and it
+does not run in R5; each of them raises an `ArgumentError`.
 
 **Conditions of the regime.** The static factorisations unroll over the size of the system, so
 the compile time and the register use grow with it. A [`GMRES`](@ref) solve and
