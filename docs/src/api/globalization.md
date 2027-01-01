@@ -24,6 +24,9 @@ A search runs along any smooth objective, not only along the residual norm of a 
 names are public and not exported: reach them as `GeometricSolvers.name`. A type of your own
 defines [`φ`](@ref) and [`φ′`](@ref), and [`φφ′`](@ref) where one evaluation gives both, and
 [`linesearch`](@ref) runs a search along it. [Globalization](@ref globalization) has an example.
+Its argument `φ_ref` is the reference merit of a non-monotone [`Backtracking`](@ref) in an iteration
+of your own; [`Newton`](@ref) and [`Picard`](@ref) carry that reference themselves with
+`Backtracking(; nonmonotone = η)`.
 
 ```@docs
 linesearch

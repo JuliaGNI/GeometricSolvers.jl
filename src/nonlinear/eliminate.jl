@@ -3138,11 +3138,24 @@ end
     return DenseElimState(outer_state, ws, st.oprob)
 end
 
-@inline function _sync_outer_merit(outer_state::NewtonState, Fz, fnorm₊)
-    merit = outer_state.merit === nothing ? nothing : norm2(Fz)
+# The outer state with the merit and the norm of the residual `Fz` after the elimination at the new
+# `z`. `outer_state₀` is the outer state before the step of the outer method `m`.
+@inline function _sync_outer_merit(outer_state::NewtonState, outer_state₀, m, Fz, fnorm₊)
+    merit = _eliminated_merit(outer_state.merit, outer_state₀.merit, m.globalization, Fz)
     return with_merit(outer_state, merit, fnorm₊)
 end
-@inline _sync_outer_merit(outer_state, _, _) = outer_state
+@inline _sync_outer_merit(outer_state, _, _, _, _) = outer_state
+
+# The average of a `NonMonotoneMerit` advances from the merit before the step, so that a step
+# counts once, with the merit of `Fz` and not with that of the trial of the line search. A step
+# that kept the iterate returned `merit₀`, and its average stays. Any other step was taken, and
+# counts also where the merit of `Fz` equals that of `merit₀`.
+@inline _eliminated_merit(::Nothing, merit₀, g, Fz) = nothing
+@inline _eliminated_merit(merit, merit₀, g, Fz) = norm2(Fz)
+@inline function _eliminated_merit(merit::NonMonotoneMerit, merit₀, g, Fz)
+    merit === merit₀ && return NonMonotoneMerit(norm2(Fz), merit.C, merit.Q)
+    return next_merit(g, merit₀, norm2(Fz))
+end
 
 @inline function step!!(
         st::StaticElimState, m, elim::BlockEliminated,
@@ -3171,7 +3184,7 @@ end
         elim, st.inner_state, y_curr, z₊, p, st.fnorm_z_prev,
         st.Y, st.Z, st.E_y, st.E_z, st.z_curr)
     fnorm₊ = R(rnorm(Fz₊))
-    outer_state₊ = _sync_outer_merit(outer_state₊, Fz₊, fnorm₊)
+    outer_state₊ = _sync_outer_merit(outer_state₊, st.outer_state, m, Fz₊, fnorm₊)
     extra_fail = st.init_failures +
                  ((pre_fail | jac_fail | step_fail) ? Int32(1) : Int32(0))
     info = StepInfo{R}(
@@ -3201,7 +3214,7 @@ end
     y₊, r₊, x₊, step_fail, _ = _eliminate_vp_r1(
         vp, st.y_warm, z₊, p, st.fnorm_z_prev, st.Y, st.Z)
     fnorm₊ = R(rnorm(r₊))
-    outer_state₊ = _sync_outer_merit(outer_state₊, r₊, fnorm₊)
+    outer_state₊ = _sync_outer_merit(outer_state₊, st.outer_state, m, r₊, fnorm₊)
     gr = state_gradratio(outer_state₊)
     fnorm_prev_vp = (isfinite(gr) && gr > zero(R)) ? min(fnorm₊, gr * fnorm₊) : fnorm₊
     extra_fail = st.init_failures + ((jac_fail | step_fail) ? Int32(1) : Int32(0))
@@ -3240,7 +3253,7 @@ end
     Fx === ws.Fz_buf || copyto!(Fx, ws.Fz_buf)
     _scatter_yz!(x, ws.y_warm, ws.z_curr, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
     ws.fnorm_z_prev = fnorm₊
-    outer_state₊ = _sync_outer_merit(outer_state₊, Fx, fnorm₊)
+    outer_state₊ = _sync_outer_merit(outer_state₊, st.outer_state, m, Fx, fnorm₊)
     extra_fail = ws.init_failures + (ws.inner_failures > Int32(0) ? Int32(1) : Int32(0))
     ws.init_failures = Int32(0)
     info = StepInfo{R}(
@@ -3267,7 +3280,7 @@ end
     fnorm₊ = R(rnorm(ws.Fz_buf))
     Fx === ws.Fz_buf || copyto!(Fx, ws.Fz_buf)
     _scatter_yz!(x, ws.y_warm, ws.z_curr, ws.Y_h, ws.Z_h, ws.Y_d, ws.Z_d)
-    outer_state₊ = _sync_outer_merit(outer_state₊, Fx, fnorm₊)
+    outer_state₊ = _sync_outer_merit(outer_state₊, st.outer_state, m, Fx, fnorm₊)
     gr = state_gradratio(outer_state₊)
     ws.fnorm_z_prev = (isfinite(gr) && gr > zero(R)) ? min(fnorm₊, gr * fnorm₊) : fnorm₊
     extra_fail = ws.init_failures + (ws.inner_failures > Int32(0) ? Int32(1) : Int32(0))

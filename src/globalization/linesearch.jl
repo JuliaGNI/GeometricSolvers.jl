@@ -151,7 +151,9 @@ The result of one [`linesearch`](@ref). It is `isbits` when the residual is.
   round-off, or a stationary anchor; `NONFINITE` for a non-finite anchor; `LINESEARCH_FAILED` for
   anything else: an ascending anchor, a spent cap, an increase of the merit, an invalid `αmax`, or
   a [`StrongWolfe`](@ref) step without the curvature condition. `φ` tells the caller whether the
-  step of a failure still decreases the merit.
+  step of a failure still decreases the merit. For [`Backtracking`](@ref) with a reference merit
+  `φ_ref` above ``φ(0)`` the change is that from `φ_ref`, so the merit of a `SUCCESS` may be above
+  ``φ(0)``, and a non-finite `φ_ref` is `NONFINITE`.
 - `evaluations::Int32`: the evaluations of [`φ`](@ref) and [`φ′`](@ref) together, where a
   [`φφ′`](@ref) that returns a slope counts as one of each. A search by [`StrongWolfe`](@ref), or
   by [`Backtracking`](@ref) with `expand = true`, whose trials share one residual buffer evaluates
@@ -173,7 +175,7 @@ function LineSearchResult{R}(α, φ, code, evaluations) where {R <: Real}
 end
 
 """
-    linesearch(ls::LineSearch{R}, lf, step, φ₀::R, α::R, αmax::R = R(Inf))
+    linesearch(ls::LineSearch{R}, lf, step, φ₀::R, α::R, αmax::R = R(Inf), φ_ref::R = φ₀)
 
 Run the line search `ls` along the line function `lf` from the trial step `α`, and return a
 [`LineSearchResult{R}`](@ref LineSearchResult). `lf` is a value of any type with methods of
@@ -190,12 +192,25 @@ kinds as `step` instead: [`ExactStep`](@ref), [`InexactStep{R}`](@ref InexactSte
 A non-positive or `NaN` `αmax` is a caller error. The search then evaluates nothing and returns
 `LINESEARCH_FAILED` with the trial step, bounded by the ceiling of the method.
 
+`φ_ref` is the reference merit of a non-monotone search, and only [`Backtracking`](@ref) reads it.
+Its acceptance test is then ``φ(α) - φ_{ref} ≤ \\min(0, c_1 α φ′(0) + τ_{ref})`` with
+``τ_{ref}`` the round-off of ``φ_{ref}``, so that a step may raise the merit above ``φ(0)``, up to
+the reference. For an [`InexactStep`](@ref) the demand is
+``([1 - c_1 (1 - η(α))]^2 - 1) φ_{ref}``. The code of the result compares with the reference as
+well, and the interpolation goes through ``φ(0)`` and ``φ′(0)``. A caller with its own iteration
+passes an average of its past merits, such as the ``C_k`` of Zhang and Hager
+([`Backtracking`](@ref) gives the recurrence), and updates it after each step that it takes.
+A `φ_ref` below `φ₀` counts as `φ₀`, which is the default and gives the monotone search. A `φ_ref`
+that is not finite is a caller error: `Backtracking` returns `NONFINITE` with the trial step. It
+evaluates nothing, except where `φ_ref` is `φ₀` itself, as in a call without a reference: the check
+of the anchor then reports it, after the one evaluation of ``φ′(0)`` of a [`MeasuredSlope`](@ref).
+
 This is the one entry point: it applies the ceiling, the trial step and the anchor checks, then
 runs the loop of the method. Each loop runs while it has no result, for at most `ls.maxiter`
 trips. [`Static`](@ref) has no loop.
 """
 function linesearch(ls::LineSearch{R}, lf, step::StepKind{R}, φ₀::R, α::R,
-        αmax::R = R(Inf)) where {R}
+        αmax::R = R(Inf), φ_ref::R = φ₀) where {R}
     F₀ = anchor_residual(lf)
     usable_ceiling(αmax) ||
         return LineSearchResult{R, typeof(F₀)}(
@@ -204,12 +219,27 @@ function linesearch(ls::LineSearch{R}, lf, step::StepKind{R}, φ₀::R, α::R,
     α = trial_step(α, ceiling)
     usable_step(step) ||
         return LineSearchResult{R, typeof(F₀)}(α, R(NaN), LINESEARCH_FAILED, 0, F₀)
+    usable_reference(ls, φ₀, φ_ref) ||
+        return LineSearchResult{R, typeof(F₀)}(α, R(NaN), NONFINITE, 0, F₀)
     d₀, n = search_slope(ls, step, lf, φ₀)
     usable_anchor(φ₀, d₀) ||
         return LineSearchResult{R, typeof(F₀)}(α, R(NaN), anchor_code(φ₀, d₀), n, F₀)
     τ = roundoff(φ₀)
     α = min(raised_step(ls, d₀, τ, α), ceiling)
+    # The reference is at least φ(0), so that no step that the monotone search takes is refused.
+    reads_reference(ls) ?
+    search(ls, lf, step, φ₀, d₀, τ, α, ceiling, n, max(φ_ref, φ₀)) :
     search(ls, lf, step, φ₀, d₀, τ, α, ceiling, n)
+end
+
+# Whether the acceptance test of the method reads the reference merit. The other methods test
+# against φ(0), and their `search` takes no reference.
+reads_reference(ls) = false
+
+# A reference that is read is finite. One that is φ₀ itself, as in a call without a reference, is
+# left to the check of the anchor.
+function usable_reference(ls, φ₀, φ_ref)
+    !reads_reference(ls) || isfinite(φ_ref) || isequal(φ_ref, φ₀)
 end
 
 # An inexact step needs 0 ≤ η < 1; `NaN` fails both tests.
@@ -276,7 +306,8 @@ The Armijo test on the difference, ``φ(α) - φ(0) ≤ \\min(0, \\mathrm{demand
 `demand` is the negative decrease the test demands and ``τ`` the round-off allowance. The
 difference keeps a demand below one ulp of ``φ(0)``, which ``φ(0) + \\mathrm{demand}`` would
 round away; the `min` lets ``τ`` lower the demand, never accept an increase. [`StrongWolfe`](@ref)
-passes ``τ = 0``.
+passes ``τ = 0``, and [`Backtracking`](@ref) its reference merit, with the round-off of that, in the
+place of ``φ(0)``.
 """
 sufficient_decrease(φα, φ₀, demand, τ) = φα - φ₀ ≤ min(zero(φ₀), demand + τ)
 
@@ -285,7 +316,7 @@ sufficient_decrease(φα, φ₀, demand, τ) = φα - φ₀ ≤ min(zero(φ₀),
 
 The code of an accepted step: `SUCCESS` for a finite decrease by more than ``τ``, `STALLED` for
 a change by no more than ``τ``, and `LINESEARCH_FAILED` for an increase by more than ``τ`` or a
-merit that is not finite.
+merit that is not finite. [`Backtracking`](@ref) passes its reference merit as `φ₀`.
 """
 function classify(φα, φ₀, τ)
     isfinite(φα) && φα - φ₀ < -τ && return SUCCESS

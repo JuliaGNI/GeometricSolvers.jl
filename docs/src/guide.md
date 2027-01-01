@@ -69,6 +69,9 @@ matrix-free and never a combinator: the problem carries no information that sele
 
 **Globalizations.** [`Static`](@ref) applies close to the solution. [`Backtracking`](@ref),
 [`Bisection`](@ref) and [`StrongWolfe`](@ref) search along the direction from a distant start.
+`Backtracking(; nonmonotone = η)` with ``0 < η < 1`` lets the merit rise for some steps, below an
+average of its earlier values, which serves a path along a curved valley. It runs in every regime
+where `Backtracking` does.
 [`DogLeg`](@ref) and [`LevenbergMarquardt`](@ref) change the direction and continue where the
 Jacobian is singular or ill-conditioned; they take no factor reuse (see
 [Globalization](@ref globalization)).

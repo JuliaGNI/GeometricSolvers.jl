@@ -42,9 +42,9 @@ the common case inside an integrator, where the start is close to the solution.
 
 ## `Backtracking`
 
-[`Backtracking`](@ref)`(; c₁ = 1e-4, p = 0.5, expand = false, maxiter = 100)` is the Armijo
-line search with safeguarded quadratic and cubic interpolation. It shrinks the trial step until the
-sufficient decrease condition
+[`Backtracking`](@ref)`(; c₁ = 1e-4, p = 0.5, expand = false, nonmonotone = 0, maxiter = 100)` is
+the Armijo line search with safeguarded quadratic and cubic interpolation. It shrinks the trial
+step until the sufficient decrease condition
 ``\varphi(\alpha) - \varphi(0) \le c_1 \alpha \varphi'(0)`` holds, with a round-off allowance.
 For an inexact step it tests the decrease of the residual norm against the linear residual of the
 step instead. It needs one residual evaluation per trial.
@@ -58,6 +58,80 @@ is too short, such as an unscaled gradient. An inexact step is not lengthened.
 julia> x, status = solve(prob, 3.0, Newton(; globalization = Backtracking()));
 
 julia> status.code === SUCCESS && abs(x) < 1e-8
+true
+```
+
+### Non-monotone backtracking
+
+Where the level sets of the merit are curved, a full step along the direction can raise the merit
+although it makes progress, and a search that asks for a decrease at each step then takes many
+short steps. With `nonmonotone = η`, ``0 < \eta < 1``, the acceptance test compares with an average
+``C_k`` of the merits ``\varphi_0, \dots, \varphi_k`` of the iterates instead of ``\varphi(0) =
+\varphi_k``:
+
+```math
+\varphi(\alpha) - C_k \le \min\bigl(0,\; c_1 \alpha \varphi'(0) + \tau\bigr),
+```
+
+with ``\tau`` the round-off of ``C_k``. An inexact step, whose linear residual is at most
+``\rho \|F(x)\|``, keeps its own test, also with ``C_k`` in the place of ``\varphi(0)``. With
+``\rho(\alpha) = |1 - \alpha| + \alpha \rho`` it needs ``\rho(\alpha) < 1`` and
+
+```math
+\varphi(\alpha) - C_k \le
+    \min\bigl(0,\; ([1 - c_1 (1 - \rho(\alpha))]^2 - 1)\, C_k + \tau\bigr).
+```
+
+The average is that of Zhang and Hager (2004), with
+``C_0 = \varphi_0`` and ``Q_0 = 1``:
+
+```math
+Q_{k+1} = \eta Q_k + 1, \qquad
+C_{k+1} = \frac{\eta Q_k C_k + \varphi_{k+1}}{Q_{k+1}}.
+```
+
+``C_k`` is a weighted mean in which the merit of the iterate ``i`` has the weight
+``\eta^{k-i}``. A small ``\eta`` follows the current merit, and one near 1 weights all merits alike.
+The default `nonmonotone = 0` is the monotone search. The interpolation still goes through
+``\varphi(0)`` and ``\varphi'(0)``, and `nonmonotone` combines with `expand`. The two numbers
+``(C_k, Q_k)`` are part of the state of [`Newton`](@ref) and [`Picard`](@ref), with factor reuse, in
+a combinator and under an elimination too; a step that is not taken leaves them. In a combinator,
+the average of a member counts the merit after each of its own steps, and the merit of the iterate
+that it is given where that differs from the last one. Iterates that the other members pass between
+themselves are not counted.
+
+The merit can rise from one iterate to the next, but an accepted step ends below ``C_k``. In a
+combinator, another member can raise the merit above the average of a member. The search of that
+member then tests against ``\varphi(0)``, as the monotone one does, so its step can end above
+``C_k``, but not above ``\varphi(0)``.
+
+Two consequences of the average follow. A step at the round-off floor of the residual is `SUCCESS`
+and not `STALLED` while ``C_k`` is far above the merit, so a solve with a tolerance below that floor
+can end with `MAXITERS` where the monotone search ends with `STALLED`. And a direction whose full
+step overshoots, such as that of a [`Picard`](@ref) iteration that is no contraction, is shortened
+later than under the monotone search, so the solve can take more steps.
+
+The example is the gradient of ``100 (x_2 - x_1^2)^2 + (1 - x_1)^2``, whose zero ``(1, 1)`` lies in a
+curved valley. From ``(-1.2, 1)`` the monotone search follows the valley in short steps:
+
+```jldoctest globalization
+julia> using StaticArrays: SVector
+
+julia> valley = NonlinearProblem((x, p) -> SVector(
+           -400 * x[1] * (x[2] - x[1]^2) - 2 * (1 - x[1]), 200 * (x[2] - x[1]^2)));
+
+julia> run(η) = solve(valley, SVector(-1.2, 1.0),
+           Newton(; globalization = Backtracking(; nonmonotone = η)); max_iterations = 1000);
+
+julia> (x, monotone), (y, nonmonotone) = run(0), run(0.85);
+
+julia> monotone.code === nonmonotone.code === SUCCESS
+true
+
+julia> isapprox(x, [1, 1]; atol = 1e-5) && isapprox(y, [1, 1]; atol = 1e-5)
+true
+
+julia> nonmonotone.iterations < monotone.iterations
 true
 ```
 
@@ -159,6 +233,35 @@ julia> descend(StrongWolfe(), [1.0, 0.5])[2] === SUCCESS
 false
 ```
 
+A caller runs a non-monotone search with its own iteration: the optional last argument `φ_ref` of
+[`linesearch`](@ref) is the reference merit of [`Backtracking`](@ref), and the caller keeps the
+average ``C_k`` and its weight ``Q_k``. The search reads the argument whatever the value of
+`nonmonotone`. A reference below ``\varphi(0)`` counts as ``\varphi(0)``. With one that is not
+finite the search returns `NONFINITE` and evaluates nothing, except where ``\varphi(0)`` is the same
+value: the anchor is then checked as in a call without a reference, which costs one ``\varphi'``
+where the slope is measured. The other searches ignore the reference. Here the unit step along the
+negative gradient from ``(3, 0)`` raises the objective from 1.1 to 549, and the search accepts it
+below a reference of 1000:
+
+```jldoctest globalization
+julia> x = [3.0, 0.0]; g = ∇f(x); ray = Ray(x, -g); slope = -sum(abs2, g);
+
+julia> linesearch(Backtracking(), ray, slope, f(x), 1.0).α < 1
+true
+
+julia> result = linesearch(Backtracking(), ray, slope, f(x), 1.0, Inf, 1000.0);
+
+julia> result.α, result.code === SUCCESS, result.φ > f(x)
+(1.0, true, true)
+
+julia> average(η, C, Q, φ₊) = ((η * Q * C + φ₊) / (η * Q + 1), η * Q + 1);
+
+julia> C, Q = average(0.85, 1000.0, 1.0, result.φ);
+
+julia> result.φ < C < 1000
+true
+```
+
 ## `DogLeg`
 
 [`DogLeg`](@ref)`(; radius = nothing)` is the trust-region globalization on the dogleg curve of
@@ -206,9 +309,10 @@ reuse.
 - Close to the solution, as in the stages of an implicit integrator, [`Static`](@ref) costs
   nothing beyond the Newton step.
 - From a distant start, a line search or a trust region makes the merit decrease. A line search
-  needs only residual evaluations and slopes along one direction. [`DogLeg`](@ref) and
-  [`LevenbergMarquardt`](@ref) change the direction and continue where the Jacobian is singular or
-  ill-conditioned.
+  needs only residual evaluations and slopes along one direction. With `nonmonotone > 0`,
+  [`Backtracking`](@ref) lets the merit rise for some steps, which serves a path along a curved
+  valley. [`DogLeg`](@ref) and [`LevenbergMarquardt`](@ref) change the direction and continue where
+  the Jacobian is singular or ill-conditioned.
 - For a least-squares problem, [`LevenbergMarquardt`](@ref) damps the Gauss–Newton step.
 - On a device array, the stacked `LevenbergMarquardt` path is refused with an `ArgumentError`,
   because it indexes scalars: only [`SVDFactorization`](@ref) with `scaling = :none` runs there.
@@ -223,3 +327,6 @@ The repository's GitHub issues list the problems where a globalization is known 
 - W. W. Hager and H. Zhang, *A New Conjugate Gradient Method with Guaranteed Descent and an
   Efficient Line Search*, SIAM Journal on Optimization 16(1), 170–192 (2005).
   [doi:10.1137/030601880](https://doi.org/10.1137/030601880)
+- H. Zhang and W. W. Hager, *A Nonmonotone Line Search Technique and Its Application to
+  Unconstrained Optimization*, SIAM Journal on Optimization 14(4), 1043–1056 (2004).
+  [doi:10.1137/S1052623403428208](https://doi.org/10.1137/S1052623403428208)

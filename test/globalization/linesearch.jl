@@ -19,7 +19,10 @@ inR(R, m) = adapt(ToReal{R}(), m)
 
 const EXPAND = Backtracking(; expand = true)
 const APPROXIMATE = StrongWolfe(; approximate = true)
-const SEARCHES = (Backtracking(), Bisection(), StrongWolfe(), EXPAND, APPROXIMATE)
+const NONMONOTONE = Backtracking(; nonmonotone = 0.85)
+const EXPAND_NONMONOTONE = Backtracking(; expand = true, nonmonotone = 0.85)
+const SEARCHES = (Backtracking(), Bisection(), StrongWolfe(), EXPAND, APPROXIMATE,
+    NONMONOTONE, EXPAND_NONMONOTONE)
 const METHODS = (Static(), SEARCHES...)
 const STEPS = (ExactStep(), MeasuredSlope(), InexactStep(0.1))
 
@@ -94,7 +97,7 @@ end
     @test APPROXIMATE isa StrongWolfe{Float64, true}
     @test EXPAND.expand === true
     @test APPROXIMATE.approximate === true
-    @test propertynames(EXPAND) == (:c₁, :p, :expand, :maxiter)
+    @test propertynames(EXPAND) == (:c₁, :p, :expand, :nonmonotone, :maxiter)
     @test propertynames(APPROXIMATE) == (:c₁, :c₂, :αmax, :approximate, :maxiter)
     # a constant option beside run-time values of the other keywords is inferred
     @test (@inferred (c -> Backtracking(; c₁ = c))(0.1)).c₁ === 0.1
@@ -107,7 +110,7 @@ end
     @test Backtracking(1e-4, 0.5, 100) === Backtracking()
     @test Backtracking{Float32}(1e-4, 0.5, 100) === inR(Float32, Backtracking())
     @test Backtracking{Float64, true}(1e-4, 0.5, 100) === EXPAND
-    @test fieldnames(Backtracking) == (:c₁, :p, :maxiter)
+    @test fieldnames(Backtracking) == (:c₁, :p, :nonmonotone, :maxiter)
     @test StrongWolfe().approximate === false
     @test StrongWolfe(1e-4, 0.9, 65536.0, 100) === StrongWolfe()
     @test StrongWolfe{Float32}(1e-4, 0.9, 65536, 100) === inR(Float32, StrongWolfe())
@@ -123,6 +126,243 @@ end
         @test_throws r"^ArgumentError: StrongWolfe type parameter A must be a Bool" begin
             StrongWolfe{Float64, E}(1e-4, 0.9, 1.0, 100)
         end
+    end
+end
+
+@testset "Backtracking() is monotone by default" begin
+    @test Backtracking().nonmonotone === 0.0
+    @test Backtracking() isa Backtracking{Float64, false, false}
+    @test Backtracking() === Backtracking(; nonmonotone = 0) ===
+          Backtracking(; nonmonotone = 0.0) === Backtracking(; nonmonotone = false)
+    @test EXPAND isa Backtracking{Float64, true, false}
+    for R in REAL_ELTYPES,
+        m in (Backtracking(1e-4, 0.5, 100),
+            Backtracking{R}(1e-4, 0.5, 100), Backtracking{R, false}(1e-4, 0.5, 100),
+            Backtracking{R, true}(1e-4, 0.5, 100))
+
+        @test iszero(m.nonmonotone)
+        @test typeof(m).parameters[3] === false
+    end
+end
+
+@testset "nonmonotone is a number of the working type and a type parameter" begin
+    @test NONMONOTONE isa Backtracking{Float64, false, true}
+    @test EXPAND_NONMONOTONE isa Backtracking{Float64, true, true}
+    @test NONMONOTONE.nonmonotone === 0.85
+    @test isbits(NONMONOTONE) && isconcretetype(typeof(NONMONOTONE))
+    # a literal value beside run-time values of the other keywords is inferred
+    @test (@inferred (c -> Backtracking(; c₁ = c, nonmonotone = 0.0))(1e-4)) ===
+          Backtracking()
+    @test (@inferred (c -> Backtracking(; c₁ = c, nonmonotone = 0.85))(1e-4)) ===
+          NONMONOTONE
+    @test (@inferred (c -> Backtracking(; c₁ = c, expand = true, nonmonotone = 0.85))(
+        1e-4)) === EXPAND_NONMONOTONE
+    # the real type is promoted over the three numbers
+    single = Backtracking(; c₁ = 1.0f-4, p = 0.5f0, nonmonotone = 0.85f0)
+    @test single isa Backtracking{Float32, false, true}
+    @test single.nonmonotone === 0.85f0
+    @test Backtracking(; c₁ = 1.0f-4, p = 0.5f0) isa Backtracking{Float32, false, false}
+    @test Backtracking(; c₁ = 1.0f-4, p = 0.5f0, nonmonotone = 0.85).nonmonotone === 0.85
+end
+
+@testset "nonmonotone is in [0, 1), in the working type" begin
+    refused = r"^ArgumentError: Backtracking needs 0 ≤ nonmonotone < 1"
+    for η in (-0.1, 1.0, 1.5, NaN, Inf, -Inf, 1, true, -1), expand in (false, true)
+
+        @test_throws refused Backtracking(; nonmonotone = η, expand)
+    end
+    @test Backtracking(; nonmonotone = prevfloat(1.0)).nonmonotone === prevfloat(1.0)
+    # a value that rounds to 1 in the working type, and a negative one that rounds to zero
+    @test_throws refused Backtracking{Float32, false, true}(1e-4, 0.5, prevfloat(1.0), 100)
+    @test_throws refused Backtracking{Float32, false, true}(1e-4, 0.5, -1e-60, 100)
+    for N in (1, :on, nothing, Bool)
+        @test_throws r"^ArgumentError: Backtracking type parameter N must be a Bool" begin
+            Backtracking{Float64, false, N}(1e-4, 0.5, 0.85, 100)
+        end
+    end
+    # a monotone type does not hold a value that it would ignore
+    @test_throws r"^ArgumentError: Backtracking with N = false needs nonmonotone = 0" begin
+        Backtracking{Float64, false, false}(1e-4, 0.5, 0.85, 100)
+    end
+end
+
+@testset "Adapt keeps nonmonotone, $R" for R in REAL_ELTYPES
+    for expand in (false, true), η in (0.0, 0.85)
+
+        m = Backtracking(; expand, nonmonotone = η)
+        mR = inR(R, m)
+        @test mR isa Backtracking{R, expand, η > 0}
+        @test mR.nonmonotone === R(η)
+        @test (mR.c₁, mR.p, mR.maxiter) === (R(1e-4), R(0.5), Int32(100))
+        @test adapt(Array, m) === m
+    end
+    near = Backtracking(; nonmonotone = prevfloat(1.0))
+    if R === Float32
+        @test_throws r"^ArgumentError: Backtracking needs 0 ≤ nonmonotone < 1" inR(R, near)
+    else
+        @test inR(R, near) === near
+    end
+    # a value that rounds to zero keeps the type
+    @test inR(R, Backtracking(; nonmonotone = 1e-60)) isa Backtracking{R, false, true}
+end
+
+# `linesearch` with a reference merit, in precision `R`.
+function referenced(m, lf, R, φ_ref; step = MeasuredSlope(), α = 1, αmax = Inf)
+    linesearch(inR(R, m), lf, inR(R, step), φ(bare(lf), zero(R)), R(α), R(αmax), R(φ_ref))
+end
+
+@testset "a reference merit admits a controlled rise, $R" for R in REAL_ELTYPES
+    # φ(0) = 1, φ′(0) = -2, and φ(1) = 1.5
+    rising = Line(α -> 1 - 2α + R(2.5) * α^2, α -> -2 + 5α)
+    for m in (Backtracking(), NONMONOTONE, EXPAND, EXPAND_NONMONOTONE),
+        step in (ExactStep(), MeasuredSlope(), InexactStep(0.1), -2.0), c in (3e-8, 1, 3e8)
+        lf = Line(α -> R(c) * rising.f(α), α -> R(c) * rising.d(α))
+        step = step isa Real ? step * c : step
+        w = Watched(lf, R)
+        r = referenced(m, w, R, 2c; step)
+        @test r === LineSearchResult{R}(1, R(c) * R(1.5), SUCCESS, length(w.atφ′) + 1)
+        @test w.atφ == [1]
+        @test w.atφ′ == (step isa MeasuredSlope ? [0] : [])
+        # the same trial is refused against φ(0), and against a reference below it
+        r₀ = search(m, lf, R; step)
+        @test r₀.α < 1 && r₀.code == SUCCESS
+        @test referenced(m, lf, R, 1.4c; step).α < 1
+    end
+    # the demand is taken from the reference: 1.5 against 1.5 + c₁ φ′(0) fails, and against
+    # a reference that is higher by twice the demand it passes
+    m = Backtracking(; c₁ = 0.01)
+    @test referenced(m, rising, R, 1.5).α < 1
+    @test referenced(m, rising, R, 1.51).α < 1
+    @test referenced(m, rising, R, 1.54).α == 1
+    # Eisenstat and Walker's factor multiplies the reference: ((1 - 0.9c₁)² - 1) φ_ref is
+    # -0.0269 at 1.5, so 1.52 is too low and 1.54 is not
+    @test referenced(m, rising, R, 1.52; step = InexactStep(0.1)).α < 1
+    @test referenced(m, rising, R, 1.54; step = InexactStep(0.1)).α == 1
+    # with a reference of 10⁴ the demand is -179, so 9900 fails, where the factor on φ(0) = 1
+    # demands -0.018
+    cliff = Line(α -> α > R(0.5) ? R(9900) : 1 - α, α -> -one(R))
+    @test referenced(m, cliff, R, 1e4; step = InexactStep(0.1)).α < 1
+end
+
+@testset "an accepted step is classified against the reference, $R" for R in REAL_ELTYPES
+    φ_ref = R(2)
+    τ = roundoff(φ_ref)
+    for (φ₁, code) in ((φ_ref - 2τ, SUCCESS), (φ_ref - τ / 2, STALLED), (
+        φ_ref - τ, STALLED))
+        # the demand c₁ φ′(0) = -10⁻²⁰ is below τ in magnitude
+        lf = Line(α -> α > 0 ? φ₁ : one(R), α -> -one(R))
+        r = referenced(Backtracking(; c₁ = 1e-20), lf, R, φ_ref)
+        @test (r.α, r.φ, r.code) === (one(R), φ₁, code)
+    end
+    # the step floor of a high reference is that of φ(0), so the trial step is not raised
+    lf = Line(α -> (α - 1)^2, α -> 2 * (α - 1))
+    r = referenced(Backtracking(), lf, R, 1 / eps(R)^2; α = 0.5)
+    @test r.α == R(0.5)
+    # at the step floor, a merit above the reference is a failure and one within its
+    # round-off is at the floor of the merit
+    for (φ₁, code) in ((R(3), LINESEARCH_FAILED), (φ_ref + τ / 2, STALLED))
+        lf = Line(α -> α > 0 ? φ₁ : one(R), α -> -one(R))
+        r = referenced(Backtracking(), lf, R, φ_ref)
+        @test (r.φ, r.code) === (φ₁, code)
+        @test r.α == smallest_step(-one(R), roundoff(one(R)))
+    end
+end
+
+@testset "the interpolation model goes through φ(0), not the reference, $R" for R in REAL_ELTYPES
+    # the quadratic model through φ(0) = 1, φ′(0) = -2 and φ(1) = 4 has its minimiser at
+    # 1 / 5, which is where the second trial goes; through the reference 2 it is at 1 / 4
+    lf = Line(α -> 1 - 2α + 5α^2, α -> -2 + 10α)
+    w = Watched(lf, R)
+    r = referenced(NONMONOTONE, w, R, 2)
+    @test r.code == SUCCESS
+    @test w.atφ ≈ [1, R(0.2)] rtol = 8eps(R)
+    # so does the model that lengthens a step: that of (α - 3)² reaches 3, and a rise is
+    # not lengthened
+    w = Watched(Line(α -> (α - 3)^2, α -> 2 * (α - 3)), R)
+    @test referenced(EXPAND_NONMONOTONE, w, R, 20).α ≈ 3 rtol = 16eps(R)
+    @test length(w.atφ) == 2
+    # a longer trial is taken only where it is below the first one: 0.5 is below the
+    # reference and above the merit 0 of the first trial
+    w = Watched(Line(α -> α ≤ 2 ? 1 - α : R(0.5), α -> -one(R)), R)
+    @test referenced(EXPAND_NONMONOTONE, w, R, 2).α == 1
+    @test w.atφ == [1, 10]
+    # and the acceptance test of a longer trial reads the reference: -1 at α = 10 is refused
+    # against φ(0) = 1 with c₁ = 0.4 and accepted against 4
+    lf = Line(α -> α ≤ 2 ? 1 - α : -one(R), α -> -one(R))
+    @test referenced(Backtracking(; c₁ = 0.4, expand = true), lf, R, 1).α == 1
+    @test referenced(Backtracking(; c₁ = 0.4, expand = true), lf, R, 4).α == 10
+end
+
+@testset "hostile reference merits, $R" for R in REAL_ELTYPES
+    lf = Line(α -> 1 - 2α + 5α^2, α -> -2 + 10α)
+    for m in (Backtracking(), NONMONOTONE, EXPAND, EXPAND_NONMONOTONE),
+        step in (STEPS..., -2.0)
+        # a non-finite reference is a caller error: nothing is evaluated
+        for φ_ref in (NaN, Inf, -Inf),
+            (α, αmax, α₁) in ((1, Inf, 1), (4, 0.5, 0.5), (-1, Inf, 1))
+
+            w = Watched(lf, R)
+            r = referenced(m, w, R, φ_ref; step, α, αmax)
+            @test r === LineSearchResult{R}(α₁, r.φ, NONFINITE, 0)
+            @test isnan(r.φ)
+            @test evaluated(w) == 0
+        end
+        # a reference at or below φ(0) gives the monotone search
+        for φ_ref in (1, prevfloat(one(R)), 0.5, 0, -3, -floatmax(R))
+            @test referenced(m, lf, R, φ_ref; step) === search(m, lf, R; step)
+        end
+        # the largest reference accepts any finite merit below it
+        @test referenced(m, lf, R, floatmax(R); step).α == 1
+        # an anchor that is not finite is reported as without a reference
+        for φ₀ in (R(NaN), R(Inf))
+            bad = Line(α -> φ₀, α -> -one(R))
+            @test isequal(referenced(m, bad, R, φ₀; step), search(m, bad, R; step))
+            r = search(m, bad, R; step)
+            @test (r.code, r.evaluations) == (NONFINITE, step isa MeasuredSlope ? 1 : 0)
+            @test referenced(m, bad, R, 1; step).code == NONFINITE
+        end
+        # the checks of the ceiling come first
+        r = referenced(m, lf, R, NaN; step, αmax = -1)
+        @test (r.code, r.evaluations) == (LINESEARCH_FAILED, 0)
+    end
+    # the other searches do not read the reference
+    for m in (Static(), Static(0.8), Bisection(), StrongWolfe(), APPROXIMATE),
+        step in (STEPS..., -2.0), φ_ref in (NaN, Inf, -Inf, 0.5, 1, 2)
+        @test isequal(referenced(m, lf, R, φ_ref; step), search(m, lf, R; step))
+    end
+    # a residual line function returns the residual of its anchor with a non-finite reference
+    prob = NonlinearProblem((x, p) -> x)
+    ray = GeometricSolvers.LineFunction(prob, R(2), R(2), R(-2), nothing, nothing)
+    r = linesearch(inR(R, NONMONOTONE), ray, ExactStep(), R(4), one(R), R(Inf), R(NaN))
+    @test (r.residual, r.code, r.evaluations) === (R(2), NONFINITE, Int32(0))
+end
+
+@testset "the evaluations with a reference do not depend on the scale, $R" for R in REAL_ELTYPES
+    for m in (NONMONOTONE, EXPAND_NONMONOTONE),
+        step in (ExactStep(), MeasuredSlope(),
+            InexactStep(0.1)), k in (2.5, 5, 1000)
+        counts = map((1, 3e-8, 3e8)) do c
+            lf = Line(α -> R(c) * (1 - 2α + R(k) * α^2), α -> R(c) * (-2 + 2R(k) * α))
+            w = Watched(lf, R)
+            r = referenced(m, w, R, 2c; step)
+            @test r.code == SUCCESS
+            length(w.atφ)
+        end
+        @test allequal(counts)
+        # the reference 2 admits the first trial on the first line only
+        @test (first(counts) == 1) == (k == 2.5)
+    end
+end
+
+@testset "a search with a reference is inferred and allocation-free, $R" for R in REAL_ELTYPES
+    lf = MoreThuente(R, 1)
+    φ₀ = φ(lf, zero(R))
+    for m in METHODS, step in (STEPS..., -0.5)
+
+        ls, stepr = inR(R, m), inR(R, step)
+        r = @inferred linesearch(ls, lf, stepr, φ₀, one(R), R(Inf), φ₀ + one(R))
+        @test r isa LineSearchResult{R, Nothing}
+        @test min_allocated(linesearch, ls, lf, stepr, φ₀, one(R), R(Inf), φ₀ + one(R)) == 0
     end
 end
 
@@ -850,7 +1090,7 @@ end
         rs = map(c -> scaled(m, f, d, R, c; α), (decimal..., random...))
         @test all(r -> r.code == base.code && r.evaluations == base.evaluations, rs)
         # an expansion multiplies the rounding error of the merit by a growth of up to 10
-        rtol = m === EXPAND ? 160eps(R) : 16eps(R)
+        rtol = m in (EXPAND, EXPAND_NONMONOTONE) ? 160eps(R) : 16eps(R)
         @test all(r -> isapprox(r.α, base.α; rtol), rs)
     end
     for m in SEARCHES

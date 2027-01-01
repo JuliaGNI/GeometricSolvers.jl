@@ -366,7 +366,7 @@ end
         prob = NonlinearProblem((x, p) -> atan.(x))
         starts = [SVector(1.5f0 + k / 4.0f0) for k in 1:B_METAL_NL]
         for globalization in (Backtracking(; expand = true),
-            StrongWolfe(; approximate = true))
+            Backtracking(; nonmonotone = 0.85), StrongWolfe(; approximate = true))
             m = Newton(; globalization)
             X, X_cpu = Metal.MtlArray(starts), copy(starts)
             S = Metal.MtlArray(Vector{SolverStatus{Float32}}(undef, B_METAL_NL))
@@ -379,6 +379,36 @@ end
             @test all(s -> s.code == SUCCESS, Array(S))
             @test all(x -> abs(x[1]) ≤ sqrt(eps(Float32)), Array(X))
             @test Array(X) != starts
+        end
+    elseif Metal.functional()
+        @test_skip on_virtual_gpu()  # issue #34
+    else
+        @test_skip Metal.functional()
+    end
+end
+
+# A non-monotone search along the curved valley of `100 (x₂ - x₁²)² + (1 - x₁)²`: the state of the
+# R2 kernel carries the average of the merits, and steps raise the merit on the way to `(1, 1)`.
+@testset "Metal: a non-monotone Backtracking" begin
+    if Metal.functional() && !on_virtual_gpu()
+        GPUArraysCore.allowscalar(false)
+        prob = NonlinearProblem((x, p) -> SVector(
+            -400 * x[1] * (x[2] - x[1]^2) - 2 * (1 - x[1]), 200 * (x[2] - x[1]^2)))
+        starts = [SVector(-1.2f0 + k / 20.0f0, 1.0f0) for k in 1:B_METAL_NL]
+        g = Backtracking(; nonmonotone = 0.85)
+        for m in (Newton(; globalization = g), Newton(; globalization = g, reuse = 4))
+            X, X_cpu = Metal.MtlArray(starts), copy(starts)
+            S = Metal.MtlArray(Vector{SolverStatus{Float32}}(undef, B_METAL_NL))
+            S_cpu = Vector{SolverStatus{Float32}}(undef, B_METAL_NL)
+            # the smallest singular value of the Jacobian at the root is 0.39, so the tolerance
+            # bounds the error by √eps
+            tolerances = (; f_abstol = 0.39f0 * sqrt(eps(Float32)), f_reltol = 0,
+                max_iterations = 1000)
+            solve_batch!(X, S, prob, m; tolerances...)
+            solve_batch!(X_cpu, S_cpu, prob, m; tolerances...)
+            @test map(s -> s.code, Array(S)) == map(s -> s.code, S_cpu)
+            @test all(s -> s.code == SUCCESS, Array(S))
+            @test all(x -> maximum(abs, x .- 1) ≤ sqrt(eps(Float32)), Array(X))
         end
     elseif Metal.functional()
         @test_skip on_virtual_gpu()  # issue #34

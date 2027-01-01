@@ -796,7 +796,8 @@ end
 # The state of `Newton`: the AD preparations, the residual, direction, factor, Jacobian and
 # globalization workspace, the rule state of its reuse, its `DogLeg` or `Steihaug`, its
 # `LevenbergMarquardt` or its `PseudoTransient`, the merit `norm2(Fx)` of the current residual for a
-# line search (`nothing` for any other globalization), the norm `‖Fx‖` of the current residual, the
+# line search (a `NonMonotoneMerit` with its average for a non-monotone `Backtracking`, `nothing`
+# for any other globalization), the norm `‖Fx‖` of the current residual, the
 # diagnostics of the last factorisation, the refinement buffer (`nothing` for a step that refines
 # nothing, as under `NoRefinement` or with a factor wider than the working precision, and for R1),
 # the working-precision factor slot for mixed-precision promotion (`nothing` where the factorisation
@@ -1544,6 +1545,9 @@ end
 @inline function residual_norm(Fx, merit::R, fnorm) where {R <: Real}
     isfinite(merit) && merit >= length(Fx) * floatmin(R) && return sqrt(merit)
     return rnorm(Fx)
+end
+@inline function residual_norm(Fx, merit::NonMonotoneMerit, fnorm)
+    return residual_norm(Fx, merit.φ, fnorm)
 end
 
 # `‖Jᴴ Fx‖ / (‖J‖_F ‖Fx‖)` at the unregularised Jacobian `J`, before `regularize!!` or

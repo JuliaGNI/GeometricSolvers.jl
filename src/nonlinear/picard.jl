@@ -52,7 +52,8 @@ end
 
 # The state of `Picard`: the Jacobian-vector preparation of its line search, the residual,
 # direction and globalization workspace, each `nothing` for a value iterate, and the merit
-# `norm2(Fx)` of the current residual for a line search, `nothing` for any other globalization.
+# `norm2(Fx)` of the current residual for a line search (a `NonMonotoneMerit` with its average for
+# a non-monotone `Backtracking`), `nothing` for any other globalization.
 struct PicardState{VP, FX, D, G, PH}
     jvpprep::VP
     Fx::FX
