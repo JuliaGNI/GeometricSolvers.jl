@@ -2123,6 +2123,9 @@ function lm_reset_step!(s, prob, x₀)
     return step!!(st, s.method, prob, s.x, s.state.Fx, nothing)
 end
 
+# A solve from `x₀`, for an allocation reading that begins at the same point. `x₀` is not written.
+lm_reset_solve!(s, x₀) = (copyto!(s.x, x₀); solve!(s))
+
 # Constructors with the constant and the run-time arguments whose result type is inferred.
 function lm_const_options(::Type{R}) where {R}
     LevenbergMarquardt(R; update = :nielsen, geodesic = true)
@@ -2699,12 +2702,17 @@ end
             x, st = solve(prob, AT(x₀), m)
             @test x isa AT{R, 1}
             @test st.code == SUCCESS
+            @test st.iterations > 0
             @test root_distance(x, root) <= tol
             solver = init(prob, AT(x₀), m)
             if prob isa StationarityProblem
                 # its residual is no field of the problem, so the whole solve is read
-                if AT === Array && Base.JLOptions().check_bounds != 1
-                    @test min_allocated(solve!, solver, x₀) == 0
+                if AT === Array
+                    _, st₁ = lm_reset_solve!(solver, x₀)
+                    @test st₁.code == SUCCESS && st₁.iterations > 0
+                    if Base.JLOptions().check_bounds != 1
+                        @test min_allocated(lm_reset_solve!, solver, x₀) == 0
+                    end
                 end
             elseif AT === Array
                 @inferred lm_reset_step!(solver, prob, x₀)
