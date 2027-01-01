@@ -10,13 +10,13 @@ using ADTypes: AutoFiniteDiff, AutoForwardDiff
 using ForwardDiff: ForwardDiff
 using JET: JET, @test_opt
 using KernelAbstractions: KernelAbstractions, @Const, @index, @kernel
-using StaticArrays: MMatrix, MVector, SMatrix, SVector
+using StaticArrays: MMatrix, MVector, SMatrix, SVector, SizedVector
 using Test
 
 using GeometricSolvers
-using GeometricSolvers: JacobianFunction, NonlinearProblem, dual_partial, dual_type,
-                        jacobian!!,
-                        jvp!!, mul!!, prepare_ad, seed, tag_of
+using GeometricSolvers: JacobianFunction, NonlinearProblem, _inner_jac_yy_r1, dual_partial,
+                        dual_type, jacobian!!,
+                        jvp!!, mul!!, prepare_ad, seed, static_jacobian, tag_of
 
 include("../helpers/matrix.jl")
 include("../helpers/r1problems.jl")
@@ -270,6 +270,110 @@ end
     prob = r1_coupled_problem(T)
     @test min_allocated(jacobian!!, nothing, AutoForwardDiff(), prob, x, p) == 0
     @test min_allocated(jacobian!!, nothing, nothing, prob, x, p) == 0
+
+    # a residual that returns an `MVector` costs no more, because the entries are read off an
+    # `SVector`. Under code coverage the residual's own `MVector` escapes to the heap, so the check
+    # is skipped where a run collects coverage.
+    prob_mv = NonlinearProblem((z, q) -> MVector(q .* z))
+    @test @inferred(jacobian!!(nothing, AutoForwardDiff(), prob_mv, x, p)) ==
+          r1_scaled_jacobian(x, p)
+    if Base.JLOptions().code_coverage == 0
+        @test min_allocated(jacobian!!, nothing, AutoForwardDiff(), prob_mv, x, p) == 0
+    end
+end
+
+# The entries are read off an `SVector` inside `static_jacobian`, so any static vector type of the
+# residual gives the same Jacobian — for the whole Jacobian and for the elimination block — while a
+# non-`StaticVector` residual is refused at `static_jacobian`.
+@testset "the static vector type of the residual does not change the Jacobian, $T" for T in ELTYPES
+    x, p = r1_inputs(T, N_STATIC)
+    perm = r1_shift(T, N_STATIC)
+    J = r1_coupled_jacobian(x, p, perm)
+    Y, E = SVector(3, 1), SVector(2, 3)
+    for V in (SVector, MVector, SizedVector{N_STATIC})
+        prob = NonlinearProblem((z, q) -> V(R1Coupled(perm)(z, q)))
+        @test jacobian!!(nothing, AutoForwardDiff(), prob, x, p) == J
+        @test _inner_jac_yy_r1(AutoForwardDiff(), prob, x, p, Y, E) == J[E, Y]
+    end
+
+    x2 = SVector{2, T}(2, 3)
+    for bad_F in (
+        (z, _) -> (z[1], z[2]),
+        (z, _) -> (),
+        (z, _) -> [z[1], z[2]],
+        (z, _) -> SMatrix{2, 2}(z[1], z[2], z[2], z[1])
+    )
+        prob_bad = NonlinearProblem(bad_F)
+        @test r1_raises_missing_method(
+            () -> jacobian!!(nothing, AutoForwardDiff(), prob_bad, x2, nothing),
+            static_jacobian)
+    end
+end
+
+# A residual entry that is not finite on the duals gives `NaN` in its row and leaves the other rows
+# alone, and a finite residual whose sum overflows gives the Jacobian itself.
+@testset "a non-finite residual entry marks its row of the Jacobian, $T" for T in ELTYPES
+    R = real(T)
+    x = T <: Complex ? SVector{2, T}(T(2, 1), T(3, -2)) : SVector{2, T}(2, 3)
+    for bad in (R(NaN), R(Inf), -R(Inf))
+        prob = NonlinearProblem((z, _) -> SVector(z[1] * z[2], zero(z[1]) + bad, z[2]))
+        J = jacobian!!(nothing, AutoForwardDiff(), prob, x, nothing)
+        @test J[1, :] == T[x[2], x[1]]
+        @test J[3, :] == T[0, 1]
+        # the imaginary component of the entry is finite, so that of its row is the zero derivative
+        @test all(isnan ∘ real, J[2, :])
+        @test all(iszero ∘ imag, J[2, :])
+
+        # a dropped-`Dual` residual carrying a non-finite entry takes the same guarded path
+        prob_drop = NonlinearProblem((z, _) -> SVector(T(1), T(bad), T(2)))
+        J_drop = jacobian!!(nothing, AutoForwardDiff(), prob_drop, x, nothing)
+        @test iszero(J_drop[1, :]) && iszero(J_drop[3, :])
+        @test all(isnan ∘ real, J_drop[2, :]) && all(iszero ∘ imag, J_drop[2, :])
+
+        if T <: Complex
+            # real(sum(rdual)) stays finite while imag(sum(rdual)) is non-finite
+            prob_im = NonlinearProblem(
+                (z, _) -> SVector(z[1] * z[2], zero(z[1]) + im * bad, z[2]))
+            J_im = jacobian!!(nothing, AutoForwardDiff(), prob_im, x, nothing)
+            @test J_im[1, :] == T[x[2], x[1]]
+            @test J_im[3, :] == T[0, 1]
+            @test all(iszero ∘ real, J_im[2, :]) && all(isnan ∘ imag, J_im[2, :])
+
+            prob_drop_im = NonlinearProblem((z, _) -> SVector(T(1), T(zero(R), bad), T(2)))
+            J_drop_im = jacobian!!(nothing, AutoForwardDiff(), prob_drop_im, x, nothing)
+            @test iszero(J_drop_im[1, :]) && iszero(J_drop_im[3, :])
+            @test all(iszero ∘ real, J_drop_im[2, :]) &&
+                  all(isnan ∘ imag, J_drop_im[2, :])
+        end
+    end
+
+    # cancelling infinities across two entries make `sum(rdual)` `NaN`, not finite
+    prob_cancel = NonlinearProblem(
+        (z, _) -> SVector(z[1] + R(Inf), z[2] - R(Inf), z[1] * z[2]))
+    J_cancel = jacobian!!(nothing, AutoForwardDiff(), prob_cancel, x, nothing)
+    @test J_cancel[3, :] == T[x[2], x[1]]
+    @test all(isnan ∘ real, J_cancel[1, :]) && all(iszero ∘ imag, J_cancel[1, :])
+    @test all(isnan ∘ real, J_cancel[2, :]) && all(iszero ∘ imag, J_cancel[2, :])
+    if T <: Complex
+        prob_cancel_im = NonlinearProblem(
+            (z, _) -> SVector(z[1] + im * R(Inf), z[2] - im * R(Inf), z[1] * z[2]))
+        J_cancel_im = jacobian!!(nothing, AutoForwardDiff(), prob_cancel_im, x, nothing)
+        @test J_cancel_im[3, :] == T[x[2], x[1]]
+        @test real.(J_cancel_im[1, :]) == R[1, 0] && all(isnan ∘ imag, J_cancel_im[1, :])
+        @test real.(J_cancel_im[2, :]) == R[0, 1] && all(isnan ∘ imag, J_cancel_im[2, :])
+    end
+
+    big = SVector{2, T}(floatmax(R), floatmax(R))
+    @test !isfinite(sum(big))
+    prob = NonlinearProblem((z, _) -> z)
+    @test jacobian!!(nothing, AutoForwardDiff(), prob, big, nothing) ==
+          identity_matrix(T, 2)
+    if T <: Complex
+        big_im = SVector{2, T}(T(1, floatmax(R)), T(2, floatmax(R)))
+        @test isfinite(real(sum(big_im))) && !isfinite(imag(sum(big_im)))
+        @test jacobian!!(nothing, AutoForwardDiff(), prob, big_im, nothing) ==
+              identity_matrix(T, 2)
+    end
 end
 
 # The `Number` iterate — `n = 1` — has a Jacobian that is a `Number` and not a `1 × 1` matrix, so
