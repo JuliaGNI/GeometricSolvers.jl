@@ -1,5 +1,5 @@
 """
-    LevenbergMarquardt{R, S}
+    LevenbergMarquardt{R, S, U, P, G}
     LevenbergMarquardt(::Type{R} = Float64; μ₀ = R(1e-6), μ_min = max(R(1e-15), 4 * eps(R)),
                        μ_max = R(1e12), μ_decrease = R(1) / R(3), μ_increase = R(4),
                        ρ_accept = zero(R), scaling = :none, update = :multiplicative,
@@ -51,8 +51,8 @@ real type of the iterate. `Newton(; globalization = LevenbergMarquardt(), reuse 
 `scaling` also takes `Val(:none)` or `Val(:diagonal)`, which give the type of their `Symbol`.
 The scaling is the type parameter `S = Val{scaling}`, so the result type is inferred concretely
 for a constant `Symbol` or a `Val`, but not for a `Symbol` known only at run time; give the `Val`
-form there. `update` and `geodesic` are type parameters in the same way, and take a `Val` too;
-whether `residual_power` is `nothing` is a type parameter that follows from its type.
+form there. `update` and `geodesic` are the type parameters `U` and `G` in the same way, and take a
+`Val` too; `P` is the type of `residual_power`, which is `Nothing` or `R`.
 
 The three options below are off by default, and the rules for `μ` and for the acceptance above are
 those without them. They combine with each other, with both scalings and with every linear method
@@ -80,9 +80,10 @@ of the reduction of the residual,
 ```
 
 with `g = μ_decrease`, or the factor of `:nielsen`. A rejected trial raises `μ` as it does without
-the option. So `μ` falls at least as fast as `‖F‖^δ`, and the tail at a root where `J` is
-rank-deficient is quadratic instead of nearly linear, where a local error bound holds: near the root,
-`‖F(x)‖` bounds the distance of `x` to the set of the roots. This needs a smooth set of roots. At an
+the option. So an accepted step with `g ≤ 1`, which for `:nielsen` is one with `ρ ≥ 1/2`, lowers `μ`
+at least as fast as `‖F‖^δ`, and the tail at a root where `J` is rank-deficient is quadratic instead
+of nearly linear, where a local error bound holds: near the root, `‖F(x)‖` bounds the distance of
+`x` to the set of the roots. This needs a smooth set of roots. At an
 isolated singular root, such as that of `x₁² = 0`, the tail stays linear. The quadratic tail ends
 where `μ` meets its lower bound. Far from a root the small `μ` can make the next step reject more
 trials. Yamashita and Fukushima (2001) and Fan and Yuan (2005) prove the quadratic rate for a damping
