@@ -228,9 +228,11 @@ end
 
 # Refuse an entry of a mass that the element type `T` of the iterate does not hold as a finite
 # number. The step cannot report it: an LU factorisation of a matrix with an infinite entry can
-# give a finite direction. A kernel cannot format a message, so each is constant.
+# give a finite direction. The complex test reads the entries: an empty static mass has the element
+# type `Union{}` after `ToReal`, a subtype of `Complex`. A kernel cannot format a message, so each
+# is constant.
 @inline function check_mass_entries(::Type{T}, mass) where {T}
-    T <: Real && eltype(mass) <: Complex &&
+    T <: Real && any(w -> w isa Complex, mass) &&
         throw(ArgumentError("the mass of a PseudoTransient on a real iterate must be real"))
     all(w -> isfinite(T(w)), mass) || throw(ArgumentError(
         "the mass of a PseudoTransient needs entries that are finite in the element type of the iterate"))
@@ -273,6 +275,6 @@ end
 # it lacks a position of the shift.
 @inline function check_mass_pattern(pt::PseudoTransient, prob)
     holds_mass(jacobian_prototype(prob), pt.mass) || throw(ArgumentError(
-        "the jacobian_prototype lacks the position of a nonzero entry of the shift of PseudoTransient: add the positions of the mass, or the whole diagonal where mass = nothing"))
+        "the jacobian_prototype lacks the position of a nonzero entry of the shift of PseudoTransient: add the positions of the mass, or the whole diagonal where mass = nothing, and let an analytic J! write them too"))
     return nothing
 end

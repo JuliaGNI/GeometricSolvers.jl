@@ -630,6 +630,8 @@ const KRYLOV_METHODS = (GMRES(; maxiter = 100, forcing = FixedForcing(0)),
                 y, Fy, state_y, info_y = step!!(state_y, mf, prob, y, Fy, nothing)
                 @test info.code == info_y.code == SUCCESS
                 @test info.limited && info_y.limited
+                # the state carries the residual norm of the new iterate
+                @test state.fnorm == info.fnorm && state_y.fnorm == info_y.fnorm
                 @test relative_error(y, big.(x)) <= 1e4 * eps(T)
                 @test isapprox(state_y.rule.δ, state.rule.δ; rtol = 1e4 * eps(T))
                 @test norm(Fx) >= 1e-3 * f₀
@@ -802,6 +804,16 @@ end
     @test_throws real_mass init(number, zero(T), pt(Complex{T}(1, 1)))
     @test_throws real_mass init(value, xs, pt(SVector{2, Complex{T}}(1, 1)))
     @test_throws real_mass init(buffered, x, pt(Complex{T}[1, 1]))
+    # also where the element type of the mass does not say it
+    for linsolve in (LUFactorization(), GMRES())
+        @test_throws real_mass init(buffered, x, pt(Any[1, Complex{T}(1, 1)], linsolve))
+    end
+    # a complex iterate takes one: a step from zero on `F(x) = x − 1` ends at `1 / (1 + M / δ)`
+    m = Adapt.adapt(ToReal{T}(), pt(Complex{T}[1, im]))
+    z, Fz, state = started(m, buffered, zeros(Complex{T}, 2))
+    z, _, _, info = step!!(state, m, buffered, z, Fz, nothing)
+    @test info.code == SUCCESS && z isa Vector{Complex{T}}
+    @test isapprox(z, inv.(1 .+ 10 .* [1, im]); rtol = 1e2 * eps(T))
 
     # the sign of an entry and the values of an operator are not checked
     @test init(buffered, x, pt(T[-1, 1])) isa GeometricSolvers.NonlinearSolver
@@ -816,6 +828,20 @@ end
             buffered, T[], Newton(; linsolve, globalization = Static()))
         @test status.code == status_static.code
         @test y == y_static && y isa Vector{T}
+    end
+    # an empty static iterate, whose static mass has the element type `Union{}` after `ToReal`
+    x₀ = SVector{0, T}()
+    opt = Options(T)
+    for mass in (nothing, SVector{0, T}(), SMatrix{0, 0, T}(), Diagonal(SVector{0, T}())),
+        linsolve in (LUFactorization(), QRFactorization())
+
+        _, status_static = solve(value, x₀, Newton(; linsolve, globalization = Static()))
+        y, status = solve(value, x₀, pt(mass, linsolve))
+        @test status.code == status_static.code == SUCCESS
+        @test y === x₀
+        statuses = Vector{SolverStatus{T}}(undef, 2)
+        solve_batch!([x₀, x₀], statuses, value, pt(mass, linsolve); options = opt)
+        @test all(s -> s.code == SUCCESS, statuses)
     end
 end
 
