@@ -183,7 +183,7 @@ end
 # contraction whose sub-steps point the same way has an outer step at least as long as each of
 # them, while sub-steps along a cycle of the members, such as the Newton cycle `0 → 1 → 0` of
 # `x³ - 2x + 2`, have an outer step far shorter than each. The rate test does not read such a
-# step, as it does not read a step that a line search shortened. One sub-step is the outer step
+# step, as it does not read a `shortened` step. One sub-step is the outer step
 # itself, whose norm differs from the member's only by rounding. A `NaN` norm marks nothing.
 @inline function cancelled_substeps(substeps::Int32, stepnorm::R, longest::R) where {R}
     return substeps >= Int32(2) && stepnorm < longest
