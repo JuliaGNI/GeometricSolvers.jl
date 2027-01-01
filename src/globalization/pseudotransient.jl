@@ -57,7 +57,8 @@ The state raises an `ArgumentError` for a mass that does not fit the iterate, fo
 real iterate, and for a number, a vector or a matrix with an entry that is not finite in the element
 type of the iterate. It checks neither the sign of an entry nor the values of an operator. Where a
 detected sparse pattern of `J` lacks the position of a nonzero entry of `M`, the factor is the dense
-one; an explicit `jacobian_prototype` that lacks it raises an `ArgumentError`.
+one; an explicit `SparseMatrixCSC` `jacobian_prototype` that lacks it raises an `ArgumentError`, and
+a prototype of another type is not checked.
 
 # Linear methods and problems
 
@@ -212,8 +213,8 @@ end
 
 # ─── The checks of a mass ────────────────────────────────────────────────────
 
-# Whether `c M` adds only to positions that the sparse pattern `P` holds. A pattern of another type
-# holds every position.
+# Whether `c M` adds only to positions that the sparse pattern `P` holds. Without a pattern the
+# factor is dense and holds every position; a pattern of another type is not checked.
 @inline holds_mass(P, mass) = true
 @inline holds_mass(P::SparseArrays.SparseMatrixCSC, ::Nothing) = has_structural_diagonal(P)
 @inline holds_mass(P::SparseArrays.SparseMatrixCSC, mass::Diagonal) = holds_mass(P, mass.diag)
