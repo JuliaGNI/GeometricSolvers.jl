@@ -47,10 +47,10 @@ Update a started line-search member state's stored baseline merit
 since `state`'s last step. Preserves `NaN` on an un-started state so calling `step!!`
 without `start!!` still fails closed with `NONFINITE`, and leaves the merit of a `Static` or
 `DogLeg` state (`merit === nothing`) as it is. The average of a [`Backtracking`](@ref) with
-`nonmonotone > 0` advances by the new merit, as after a step of the member; where the merit is the
-one that the state holds, no member moved the iterate, and the average stays. A `Newton` state also
-sets the residual norm it carries to `NaN`, so that its next step measures ``\\|F(x)\\|`` of the
-residual it is given.
+`nonmonotone > 0` advances by the new merit, as after a step of the member; where the merit equals
+the one that the state holds, the average stays, also if another member moved the iterate to one of
+exactly the same merit. A `Newton` state also sets the residual norm it carries to `NaN`, so that
+its next step measures ``\\|F(x)\\|`` of the residual it is given.
 """
 @inline sync_merit(state, method, merit::Real) = state
 

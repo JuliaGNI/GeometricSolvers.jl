@@ -488,6 +488,36 @@ end
     @test taken.C ≈ 2 rtol = 8eps(R)
     @test _eliminated_merit(before, before, g, SVector{1, R}(1)) ===
           NonMonotoneMerit(one(R), R(4), one(R))
+    # a step to another iterate of exactly the same merit counts as well
+    tied = _eliminated_merit(trial, before, g, SVector{1, R}(2))
+    @test (tied.φ, tied.Q) === (R(4), R(1.5))
+    @test tied.C ≈ 4 rtol = 8eps(R)
+end
+
+# `F = (y, f(z))`, where the unit Newton steps go from `z = -1` over 0 to 1 with the merits 4, 1, 1.
+@testset "an elimination counts a step between equal merits, $R" for R in REAL_ELTYPES
+    f(z) = 3z^4 / 4 + z^3 / 2 - z^2 / 4 - z + 1
+    value(x, p) = SVector(x[1], f(x[2]))
+    in_place(F, x, p) = (F[1] = x[1]; F[2] = f(x[2]); F)
+    m = Adapt.adapt(
+        ToReal{R}(), Newton(; globalization = Backtracking(; nonmonotone = 0.5)))
+    for (F, x) in ((value, SVector{2, R}(0, -1)), (in_place, R[0, -1]))
+        prob = BlockEliminated(NonlinearProblem(F), (1,); linear_inner = true)
+        state = init_state(m, prob, x, nothing)
+        Fx = x isa SVector ? residual!!(nothing, prob, x, nothing) :
+             residual!!(residual_buffer(state), prob, x, nothing)
+        state = start!!(state, m, prob, x, Fx, nothing, rnorm(Fx))
+        # C₁ = (4 / 2 + 1) / 1.5 = 2 and C₂ = (1.5 ⋅ 2 / 2 + 1) / 1.75 = 10 / 7
+        for (z, φ₊, C, Q) in ((0, 1, R(2), 1.5), (1, 1, R(10) / 7, 1.75))
+            x, Fx, state, info = step!!(state, m, prob, x, Fx, nothing)
+            merit = state.outer_state.merit
+            @test info.code == SUCCESS
+            @test x[2] ≈ z atol = 8eps(R)
+            @test merit.φ ≈ φ₊ rtol = 16eps(R)
+            @test merit.C ≈ C rtol = 32eps(R)
+            @test merit.Q === R(Q)
+        end
+    end
 end
 
 # F = ∇(100 (x₂ - x₁²)² + (1 - x₁)²), whose zero (1, 1) lies in a curved valley.

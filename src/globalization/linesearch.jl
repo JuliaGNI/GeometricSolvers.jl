@@ -201,8 +201,9 @@ well, and the interpolation goes through ``φ(0)`` and ``φ′(0)``. A caller wi
 passes an average of its past merits, such as the ``C_k`` of Zhang and Hager
 ([`Backtracking`](@ref) gives the recurrence), and updates it after each step that it takes.
 A `φ_ref` below `φ₀` counts as `φ₀`, which is the default and gives the monotone search. A `φ_ref`
-that is not finite is a caller error: `Backtracking` evaluates nothing and returns `NONFINITE` with
-the trial step.
+that is not finite is a caller error: `Backtracking` returns `NONFINITE` with the trial step. It
+evaluates nothing, except where `φ_ref` is `φ₀` itself, as in a call without a reference: the check
+of the anchor then reports it, after the one evaluation of ``φ′(0)`` of a [`MeasuredSlope`](@ref).
 
 This is the one entry point: it applies the ceiling, the trial step and the anchor checks, then
 runs the loop of the method. Each loop runs while it has no result, for at most `ls.maxiter`

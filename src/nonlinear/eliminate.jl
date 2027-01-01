@@ -3148,12 +3148,13 @@ end
 
 # The average of a `NonMonotoneMerit` advances from the merit before the step, so that a step
 # counts once, with the merit of `Fz` and not with that of the trial of the line search. A step
-# that kept the iterate returned `merit₀`, and its average stays.
+# that kept the iterate returned `merit₀`, and its average stays. Any other step was taken, and
+# counts also where the merit of `Fz` equals that of `merit₀`.
 @inline _eliminated_merit(::Nothing, merit₀, g, Fz) = nothing
 @inline _eliminated_merit(merit, merit₀, g, Fz) = norm2(Fz)
 @inline function _eliminated_merit(merit::NonMonotoneMerit, merit₀, g, Fz)
     merit === merit₀ && return NonMonotoneMerit(norm2(Fz), merit.C, merit.Q)
-    return synced_merit(merit₀, g, norm2(Fz))
+    return next_merit(g, merit₀, norm2(Fz))
 end
 
 @inline function step!!(

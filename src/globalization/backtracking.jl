@@ -43,16 +43,18 @@ merit of the iterate ``k``, ``C_0 = φ_0`` and ``Q_0 = 1``,
 Q_{k+1} = η Q_k + 1, \\qquad C_{k+1} = \\frac{η Q_k C_k + φ_{k+1}}{Q_{k+1}},
 ```
 
-and the test is ``φ(α) - C_k ≤ \\min(0, c_1 α φ′(0) + τ)`` with ``τ`` the round-off of ``C_k``. The
-default `nonmonotone = 0` is the monotone search, whose reference is ``φ(0)``; a value near 1
-weights all earlier merits alike. An accepted step is `SUCCESS` where its merit is below ``C_k`` by
-more than ``τ``, also where it is above ``φ(0)``, and `STALLED` where it is within ``τ`` of
-``C_k``. While ``C_k`` is far above the merit, a step at the round-off floor of the residual is
-therefore `SUCCESS`, where the monotone search reports `STALLED`. A step that the solver does not
-take leaves ``C_k`` and ``Q_k`` as they are. [`Newton`](@ref) and [`Picard`](@ref) carry
-``(C_k, Q_k)`` in their state; [`linesearch`](@ref) itself keeps no state and takes the reference as
-its argument `φ_ref`, whatever the value of `nonmonotone`. The interpolation model always goes
-through ``φ(0)``.
+and the test is ``φ(α) - C_k ≤ \\min(0, c_1 α φ′(0) + τ)`` with ``τ`` the round-off of ``C_k``. For
+an [`InexactStep`](@ref) the demand is ``([1 - c_1 (1 - η(α))]^2 - 1) C_k`` instead, with the
+``η(α)`` above. Where ``C_k < φ(0)``, as after a step of another member of a combinator that raised
+the merit, ``φ(0)`` takes the place of ``C_k``. The default `nonmonotone = 0` is the monotone
+search, whose reference is ``φ(0)``; a value near 1 weights all earlier merits alike. An accepted
+step is `SUCCESS` where its merit is below ``C_k`` by more than ``τ``, also where it is above
+``φ(0)``, and `STALLED` where it is within ``τ`` of ``C_k``. While ``C_k`` is far above the merit,
+a step at the round-off floor of the residual is therefore `SUCCESS`, where the monotone search
+reports `STALLED`. A step that the solver does not take leaves ``C_k`` and ``Q_k`` as they are.
+[`Newton`](@ref) and [`Picard`](@ref) carry ``(C_k, Q_k)`` in their state; [`linesearch`](@ref)
+itself keeps no state and takes the reference as its argument `φ_ref`, whatever the value of
+`nonmonotone`. The interpolation model always goes through ``φ(0)``.
 
 `expand` is a type parameter, read as `ls.expand`, so a search without it compiles no code of the
 longer trials. Whether `nonmonotone` is zero is a type parameter too, so a solver with the monotone

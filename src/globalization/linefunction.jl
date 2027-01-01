@@ -136,7 +136,9 @@ end
 
 # The carried merit of a state whose iterate moved, outside a step of its own, to the merit `φ₊`.
 # A merit that is not finite belongs to a state that no `start!!` saw, or to one that failed, and
-# stays. An equal merit belongs to the same iterate, which the average holds already.
+# stays. An equal merit counts as the same iterate, because a combinator synchronises a member
+# before each of its steps, also where nothing moved. So another iterate of exactly the same merit
+# is not counted, and the average moves towards that merit one update later.
 @inline synced_merit(::Nothing, g, φ₊) = nothing
 @inline synced_merit(merit::Real, g, φ₊) = isfinite(merit) ? oftype(merit, φ₊) : merit
 @inline function synced_merit(merit::NonMonotoneMerit{R}, g, φ₊) where {R}

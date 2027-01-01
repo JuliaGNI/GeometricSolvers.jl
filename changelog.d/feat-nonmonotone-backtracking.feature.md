@@ -8,5 +8,7 @@
   constructors with `c₁`, `p` and `maxiter` stay.
 - **`linesearch` takes a reference merit as an optional seventh argument `φ_ref`.** `Backtracking`
   tests a step against `φ_ref` instead of `φ₀`, so a caller with its own iteration can run a
-  non-monotone search. A `φ_ref` below `φ₀` counts as `φ₀`, and one that is not finite returns
-  `NONFINITE` with no evaluation. The other line searches ignore it.
+  non-monotone search. A `φ_ref` below `φ₀` counts as `φ₀`. One that is not finite returns
+  `NONFINITE` with no evaluation, except where `φ₀` is the same value: the search then checks the
+  anchor as without a reference, which evaluates `φ′(0)` once for a `MeasuredSlope`. The other line
+  searches ignore `φ_ref`.
