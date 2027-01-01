@@ -309,7 +309,8 @@ p)` and `fnorm₀ = rnorm(Fx)`, and calls [`start!!`](@ref) once, which resets t
 of the method (the reuse age and the stalled flag under factor reuse, unless a [`Newton`](@ref)
 with `keep_factor = true` keeps them from the last solve, the radius under [`DogLeg`](@ref), the
 damping parameter under [`LevenbergMarquardt`](@ref), the pseudo-time step under
-[`PseudoTransient`](@ref), and the anchor merit of a line search). Every return goes through
+[`PseudoTransient`](@ref), the estimate of the nonlinearity under [`NaturalMonotonicity`](@ref),
+and the anchor merit of a line search). Every return goes through
 [`finish!!`](@ref), and `solve!!` returns the triple that `finish!!` returns. The residual test
 reads the [`StoppingNorm`](@ref) of `options`: under [`MaxNorm`](@ref), `solve!!` takes one
 [`rmaxnorm`](@ref) of the residual at the start and after each step that reaches the test, and
