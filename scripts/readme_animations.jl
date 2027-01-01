@@ -135,16 +135,11 @@ end
 function trace_method(prob, x0::SVector{2, Float64}, method, p::Float64; max_k::Int = 40)
     xs = SVector{2, Float64}[x0]
     fnorms = Float64[max(norm(rosenbrock_grad(x0, p)), 1e-16)]
-    for k in 1:max_k
-        opts = Options(Float64;
-            max_iterations = k, f_abstol = 1e-15, f_reltol = 0.0,
-            x_abstol = 0.0, x_reltol = 0.0, rate_test = false)
-        xk, st = solve(prob, x0, method, p; options = opts)
-        push!(xs, xk)
-        fn = max(norm(rosenbrock_grad(xk, p)), 1e-16)
-        push!(fnorms, fn)
-        st.code === SUCCESS && break
-    end
+    opts = Options(Float64;
+        max_iterations = max_k, f_abstol = 1e-15, f_reltol = 0.0,
+        x_abstol = 0.0, x_reltol = 0.0, rate_test = false)
+    solve(prob, x0, method, p; options = opts,
+        callback = (x, Fx, _) -> (push!(xs, x); push!(fnorms, max(norm(Fx), 1e-16)); false))
     return (; xs, fnorms)
 end
 
@@ -308,7 +303,7 @@ function render_solvers(data, th::ThemeSpec, outdir::String;
     out_webp = joinpath(outdir, "nonlinear_solvers_$(th.name).webp")
     mktempdir() do fdir
         for fi in 1:nframes
-            update_frame!((fi - 1) / (nframes - 1))
+            update_frame!(nframes == 1 ? 1.0 : (fi - 1) / (nframes - 1))
             save(joinpath(fdir, "frame_$(lpad(fi, 4, '0')).png"), fig; px_per_unit = 1.25)
         end
         encode_webp(fdir, out_webp; fps = fps, hold_ms = 1600, quality = 84)
