@@ -51,7 +51,9 @@ returns the start point of a step it discards, the numbers are those of the fact
 point, the iterate at return, and not those of the later re-measure at the end of the step.
 With `regularization = μ ≠ 0`, `rank` and `nullnorm` are those of the
 factored matrix ``J(x_k) + μ I`` and `gradratio` is that of ``J(x_k)``, so the classification
-below holds for `μ = 0` only. For a [`Newton`](@ref) solve with `n ≥ 2` (for `n = 1`, any
+below holds for `μ = 0` only. Under [`PseudoTransient`](@ref) the factored matrix is
+``J(x_k) + (μ + 1/δ_k) M`` with its `mass` ``M``, and the classification does not hold. For a
+[`Newton`](@ref) solve with any other globalization and `n ≥ 2` (for `n = 1`, any
 nonzero scalar Jacobian has `gradratio == 1`, and `rank == 1` with an SVD factor), they
 classify the outcome and a `STALLED` or
 `MAXITERS` return: a consistent rank-deficient system that converged has a small residual

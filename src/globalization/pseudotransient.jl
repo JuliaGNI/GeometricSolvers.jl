@@ -32,9 +32,10 @@ it. For a `StationarityProblem` with `E == U` and no mass the flow is the gradie
 sets `F` is no gradient, and the shifted steps still aim at a root of `F`.
 
 The convergence theory of Kelley and Keyes (1998) covers ordinary differential equations, and that
-of Coffey, Kelley and Keyes (2003), whose equations (2.2) and (2.3) are the step above with their
-`D` as `M`, semi-explicit differential-algebraic systems. It assumes a system of index 1, a
-consistent start, a stable steady state and a small `δ₀`. The method checks none of these.
+of Coffey, Kelley and Keyes (2003), whose equations (2.2) and (2.3) are the flow and the step above
+with their `D` as `M` and `μ = 0`, semi-explicit differential-algebraic systems. It assumes a system
+of index 1, a consistent start, a stable steady state and a small `δ₀`. The method checks none of
+these.
 
 # The mass
 
@@ -64,9 +65,10 @@ a prototype of another type is not checked.
 
 A factorising method factorises the shifted matrix. [`GMRES`](@ref), [`BiCGStab`](@ref) and
 [`DQGMRES`](@ref) solve the system with the product ``v \\mapsto J v + (μ + 1/δ_k) M v``, one product
-of `J`, which the solve counts, and one of `M`, which it does not. Their preconditioner receives no
-shift: where [`refresh!`](@ref) builds an approximate inverse of `J`, it does not approximate the
-inverse of the shifted matrix at a small `δ`, and comes close to it only as `δ` grows.
+of `J`, which the solve counts, and one of `M`, which it does not. The forcing term of the next step
+reads the linear residual of this shifted system. Their preconditioner receives no shift: where
+[`refresh!`](@ref) builds an approximate inverse of `J`, it does not approximate the inverse of the
+shifted matrix at a small `δ`, and comes close to it only as `δ` grows.
 
 The parameters satisfy `0 < δ₀ ≤ δ_max < Inf`, else the constructor raises an `ArgumentError`;
 [`ToReal`](@ref) converts them, and a mass that is a number or static, to the real type of the

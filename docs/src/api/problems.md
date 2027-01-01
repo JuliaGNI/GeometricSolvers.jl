@@ -180,7 +180,9 @@ status carries the diagnostics of the factorisation at that point, not those of 
 re-measure at the end of the step; its `iterations` counts the steps that reached that point, and
 its `stepnorm` is that of the last of them.
 With `regularization = μ ≠ 0`, `rank` and `nullnorm` describe ``J(x_k) + μ I`` and `gradratio`
-describes ``J(x_k)``, so the classification below holds for `μ = 0` only.
+describes ``J(x_k)``, so the classification below holds for `μ = 0` only. Under
+[`PseudoTransient`](@ref) the matrix is ``J(x_k) + (μ + 1/δ_k) M`` with its `mass` ``M``, and the
+classification does not hold.
 For `n ≥ 2` (for `n = 1`, a nonzero scalar Jacobian always gives `gradratio = 1`, and `rank = 1`
 with an SVD factor), they classify the outcome and a `STALLED` or `MAXITERS` return:
 a consistent rank-deficient system that converged has a small residual (`fnorm` small) and
