@@ -500,6 +500,45 @@ end
     end
 end
 
+# `LevenbergMarquardt` with its three options on the same system and starts, with the SVD step: the R2
+# kernel of `solve_batch!` against the same batch on the host, and an R3 `MtlArray` solve against the
+# host solve.
+@testset "Metal: the options of LevenbergMarquardt" begin
+    if Metal.functional() && !on_virtual_gpu()
+        GPUArraysCore.allowscalar(false)
+        prob = NonlinearProblem(metal_rosen)
+        m = Newton(; linsolve = SVDFactorization(),
+            globalization = LevenbergMarquardt(;
+                update = :nielsen, residual_power = 1.5, geodesic = true))
+        # `‖F‖ ≤ 1e-4` bounds the distance to the root by `3e-4`; the default relative tolerance of
+        # the far starts does not bound it by `1e-3`
+        tolerances = (; f_abstol = 1.0f-4, f_reltol = 0)
+        xs_host = [SVector{2, Float32}(-1.2 - 0.3k, 1 + 0.25k) for k in 1:B_METAL_NL]
+        X, S = copy(xs_host), Vector{SolverStatus{Float32}}(undef, B_METAL_NL)
+        solve_batch!(X, S, prob, m; tolerances...)
+        X_dev = Metal.MtlArray(xs_host)
+        S_dev = Metal.MtlArray(Vector{SolverStatus{Float32}}(undef, B_METAL_NL))
+        solve_batch!(X_dev, S_dev, prob, m; tolerances...)
+        @test all(s -> s.code == SUCCESS, S)
+        @test [s.code for s in Array(S_dev)] == [s.code for s in S]
+        for x in (X..., Array(X_dev)...)
+            @test maximum(abs, x .- 1) ≤ 1.0f-3
+        end
+
+        prob! = NonlinearProblem(metal_rosen!)
+        x_cpu, status_cpu = solve(prob!, Float32[-1.2, 1], m; tolerances...)
+        x, status = solve(prob!, Metal.MtlArray(Float32[-1.2, 1]), m; tolerances...)
+        @test x isa Metal.MtlVector{Float32}
+        @test status_cpu.code == status.code == SUCCESS
+        @test maximum(abs, x_cpu .- 1) ≤ 1.0f-3
+        @test maximum(abs, Array(x) .- 1) ≤ 1.0f-3
+    elseif Metal.functional()
+        @test_skip on_virtual_gpu()  # issue #34
+    else
+        @test_skip Metal.functional()
+    end
+end
+
 # `Newton(; best = true)` and the max-norm stopping test on the device: the R2 kernel of
 # `solve_batch!` holds the record of the best iterate in its `isbits` state, and an R3 `MtlArray`
 # solve takes the max norm through one device reduction.

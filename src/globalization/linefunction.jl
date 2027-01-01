@@ -66,12 +66,12 @@ Allocate the workspace named tuple for globalization method `g` at iterate `x` t
 [`buffer(x)`](@ref buffer): `(; xt, Ft)` for [`Static`](@ref), `(; xt, Ft, Jv)` for a
 [`LineSearch`](@ref), `(; g̃, ĝ, Jg, s, xt, Ft, u, b)` for [`DogLeg`](@ref), whose `u` and `b`
 share the storage of `s` and `Jg` for a square problem, and
-`(; Jδ, xt, Ft, R₀, c₀, R, c, d_diag, w)` for [`LevenbergMarquardt`](@ref), whose stacked slots
-`R₀` to `w` are `nothing` where the step reads the SVD factor and not the stacked solve. In R1
-every slot is `nothing`; in R3 each slot is a preallocated array like `x`. The method with
-`linsolve` takes the linear method of the solve into account, and for any `g` but
-`LevenbergMarquardt` it is the method without it. The method with the residual `Fx` is the one
-`Newton` calls: it gives the residual-shaped slots the length of `Fx`.
+`(; Jδ, xt, Ft, R₀, c₀, R, c, d_diag, w, a)` for [`LevenbergMarquardt`](@ref), whose stacked slots
+`R₀` to `w` are `nothing` where the step reads the SVD factor and not the stacked solve, and whose
+slot `a` is `nothing` without `geodesic = true`. In R1 every slot is `nothing`; in R3 each slot is
+a preallocated array like `x`. The method with `linsolve` takes the linear method of the solve into
+account, and for any `g` but `LevenbergMarquardt` it is the method without it. The method with the
+residual `Fx` is the one `Newton` calls: it gives the residual-shaped slots the length of `Fx`.
 [`NaturalMonotonicity`](@ref) has this method only, with the workspace `(; xt, Ft, ct)`, where `ct`
 holds the simplified correction of a trial. [`BlockFilter`](@ref) has this method only too, and its
 workspace is a mutable struct that also holds the filter and the scales of the blocks.

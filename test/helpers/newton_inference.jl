@@ -14,6 +14,15 @@ function newton_lm_qr(μ)
     return Newton(; linsolve = QRFactorization(), globalization = LevenbergMarquardt(;
         μ₀ = μ))
 end
+function newton_lm_power(δ)
+    return Newton(;
+        globalization = LevenbergMarquardt(;
+        update = :nielsen, residual_power = δ))
+end
+function newton_lm_geodesic(α)
+    return Newton(; globalization = LevenbergMarquardt(;
+        geodesic = true, α_geo = α))
+end
 newton_reg(μ) = Newton(; regularization = μ)
 newton_reuse(k) = Newton(; reuse = k)
 newton_best(b) = Newton(; best = b)
@@ -32,6 +41,9 @@ function newton_inference_cases()
         ("globalization = NaturalMonotonicity()", newton_glob, NaturalMonotonicity()),
         ("globalization = LevenbergMarquardt(; μ₀ = μ)", newton_lm, 1e-3),
         ("QRFactorization(), LevenbergMarquardt(; μ₀ = μ)", newton_lm_qr, 1e-3),
+        ("LevenbergMarquardt(; update = :nielsen, residual_power = δ)",
+            newton_lm_power, 1.5),
+        ("LevenbergMarquardt(; geodesic = true, α_geo = α)", newton_lm_geodesic, 0.5),
         ("regularization = μ", newton_reg, 0.25),
         ("reuse = k", newton_reuse, 3),
         ("refinement = Refinement()", newton_refinement, Refinement()),

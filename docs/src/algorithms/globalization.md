@@ -442,7 +442,7 @@ cycle without a preconditioner.
 
 ## `LevenbergMarquardt`
 
-[`LevenbergMarquardt`](@ref)`(R = Float64; μ₀, μ_min, μ_max, μ_decrease, μ_increase, ρ_accept, scaling)`
+[`LevenbergMarquardt`](@ref)`(R = Float64; μ₀, μ_min, μ_max, μ_decrease, μ_increase, ρ_accept, scaling, update, residual_power, geodesic, α_geo)`
 computes the trial step from the damped model
 ``(J^\mathsf{H} J + \mu D^\mathsf{T} D)\, \delta = -J^\mathsf{H} F`` and adapts ``\mu`` from the
 gain ratio of the actual and the predicted reduction. A rejected trial raises ``\mu`` and solves
@@ -463,6 +463,70 @@ true
 scalars and runs on a host array only. `LevenbergMarquardt` takes no refinement and no factor
 reuse.
 
+Three options change the schedule of ``\mu`` or the step. They are off by default and combine with
+each other, with both scalings and with every factorisation that the method takes.
+
+`update = :nielsen` replaces the constant factors `μ_decrease` and `μ_increase` by those of Nielsen
+(1999). An accepted step multiplies ``\mu`` by ``\max(1/3, 1 - (2\rho - 1)^3)``, a continuous function
+of the gain ratio ``\rho``, and the rejected trials of a step multiply it by 2, 4, 8 and so on.
+
+`residual_power = δ`, with ``1 \le \delta \le 2``, multiplies ``\mu`` after an accepted step by
+``(\|F(x_+)\|/\|F(x)\|)^\delta`` too, and clamps it to `[max(μ_min, 4 eps), μ_max]`. At a root where
+``J`` is rank-deficient, the constant factors lower ``\mu`` by the same ratio at each step, and the
+convergence falls towards a linear one. With the option it is quadratic, where ``\|F(x)\|`` bounds
+the distance of ``x`` to the set of the roots, as on the circle of roots of this system:
+
+```jldoctest globalization
+julia> circle = NonlinearProblem((F, x, p) -> (F .= (x[1]^2 + x[2]^2 - 1) .* (1, 2); nothing));
+
+julia> steps(lm) = solve(circle, [1.2, 0.5], Newton(; globalization = lm);
+           f_abstol = 1e-14, f_reltol = 0)[2];
+
+julia> plain = steps(LevenbergMarquardt(; μ₀ = 100));
+
+julia> power = steps(LevenbergMarquardt(; μ₀ = 100, residual_power = 2));
+
+julia> power.code === SUCCESS && power.iterations < plain.iterations
+true
+```
+
+The limits of the option:
+
+- The quadratic tail needs that local error bound, up to a constant factor, near the root. It holds
+  on the circle above, but a smooth set of roots does not imply it: the roots of
+  ``F(x) = (x_1^2, 0)`` form a line, and the tail there is linear. At an isolated singular root, such
+  as that of ``x_1^2 = 0``, the tail stays linear too.
+- It ends where ``\mu`` meets its lower bound `max(μ_min, 4 eps)`.
+- Far from a root, a step that reduces the residual much leaves a small ``\mu``, and the next step can
+  reject more trials.
+- Yamashita and Fukushima (2001) and Fan and Yuan (2005) prove the quadratic rate for a damping
+  proportional to ``\|F\|^\delta``. They are cited for that damping, and not for a theorem on the
+  multiplier of this option, which lowers the previous ``\mu``.
+
+`geodesic = true` adds the geodesic acceleration of Transtrum, Machta and Sethna (2011) to the damped
+step ``v``. One more evaluation of ``F``, at ``x + v/10``, gives the second derivative ``f_{vv}`` of the
+residual along ``v``, and one more solve with the factor of the trial gives the correction
+``a = -\tfrac12 (J^\mathsf{H} J + \mu D^\mathsf{T} D)^{-1} J^\mathsf{H} f_{vv}``. Where
+``2\|a\| \le \alpha_{geo}\|v\|``, the ratio test of Transtrum and Sethna (2012) with `α_geo = 0.75` by
+default, the trial step is ``v + a``, which follows a curved valley. The paper rejects every step that
+fails the ratio test. Here the trial then still tests ``v``, and accepts it at ``\rho > 9/10``. This fit
+has the residuals of a narrow valley along ``x_2 = x_1^2``:
+
+```jldoctest globalization
+julia> valley = LeastSquaresProblem(
+           (F, x, p) -> (F .= (1000 * (x[2] - x[1]^2), 1 - x[1], (1 - x[1]) / 2); nothing), 3);
+
+julia> steps(lm) = solve(valley, [-1.2, 1.0], GaussNewton(; globalization = lm);
+           f_abstol = 1e-10, f_reltol = 0, max_iterations = 1000)[2];
+
+julia> plain = steps(LevenbergMarquardt(; μ₀ = 1e-2));
+
+julia> geodesic = steps(LevenbergMarquardt(; μ₀ = 1e-2, geodesic = true));
+
+julia> geodesic.code === SUCCESS && 2 * geodesic.iterations < plain.iterations
+true
+```
+
 ## How to choose
 
 - Close to the solution, as in the stages of an implicit integrator, [`Static`](@ref) costs
@@ -480,7 +544,10 @@ reuse.
   one, and a factor on a block does not change its steps, within the limits that its section states.
   It needs a partition of the equations and no further solve, and the whole residual norm may rise at
   a step.
-- For a least-squares problem, [`LevenbergMarquardt`](@ref) damps the Gauss–Newton step.
+- For a least-squares problem, [`LevenbergMarquardt`](@ref) damps the Gauss–Newton step. Its
+  option `geodesic = true` serves a path along a curved valley, for one more evaluation of ``F`` per
+  trial, and `residual_power` a tail at a rank-deficient root near which ``\|F\|`` bounds the distance
+  to the set of the roots.
 - On a device array, the stacked `LevenbergMarquardt` path is refused with an `ArgumentError`,
   because it indexes scalars: only [`SVDFactorization`](@ref) with `scaling = :none` runs there.
 
@@ -491,12 +558,26 @@ The repository's GitHub issues list the problems where a globalization is known 
 - P. Deuflhard, *Newton Methods for Nonlinear Problems: Affine Invariance and Adaptive
   Algorithms*, Springer Series in Computational Mathematics, Springer (2011).
   [doi:10.1007/978-3-642-23899-4](https://doi.org/10.1007/978-3-642-23899-4)
+- J. Fan and Y. Yuan, *On the Quadratic Convergence of the Levenberg-Marquardt Method without
+  Nonsingularity Assumption*, Computing 74(1), 23–39 (2005).
+  [doi:10.1007/s00607-004-0083-1](https://doi.org/10.1007/s00607-004-0083-1)
 - N. I. M. Gould, S. Leyffer and Ph. L. Toint, *A Multidimensional Filter Algorithm for Nonlinear
   Equations and Nonlinear Least-Squares*, SIAM Journal on Optimization 15(1), 17–38 (2004).
   [doi:10.1137/S1052623403422637](https://doi.org/10.1137/S1052623403422637)
+- H. B. Nielsen, *Damping Parameter in Marquardt's Method*, Technical Report IMM-REP-1999-05,
+  Technical University of Denmark (1999).
 - R. P. Pawlowski, J. P. Simonis, H. F. Walker and J. N. Shadid, *Inexact Newton Dogleg
   Methods*, SIAM Journal on Numerical Analysis 46(4), 2112–2132 (2008).
   [doi:10.1137/050632166](https://doi.org/10.1137/050632166)
+- M. K. Transtrum, B. B. Machta and J. P. Sethna, *Geometry of nonlinear least squares with
+  applications to sloppy models and optimization*, Physical Review E 83(3), 036701 (2011).
+  [doi:10.1103/PhysRevE.83.036701](https://doi.org/10.1103/PhysRevE.83.036701)
+- M. K. Transtrum and J. P. Sethna, *Improvements to the Levenberg-Marquardt algorithm for
+  nonlinear least-squares minimization* (2012).
+  [arXiv:1201.5885](https://arxiv.org/abs/1201.5885)
+- N. Yamashita and M. Fukushima, *On the Rate of Convergence of the Levenberg-Marquardt Method*,
+  Topics in Numerical Analysis, Computing Supplementa, 239–249 (2001).
+  [doi:10.1007/978-3-7091-6217-0_18](https://doi.org/10.1007/978-3-7091-6217-0_18)
 - W. W. Hager and H. Zhang, *A New Conjugate Gradient Method with Guaranteed Descent and an
   Efficient Line Search*, SIAM Journal on Optimization 16(1), 170–192 (2005).
   [doi:10.1137/030601880](https://doi.org/10.1137/030601880)

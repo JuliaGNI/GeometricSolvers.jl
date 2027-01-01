@@ -42,7 +42,9 @@ LineSearchResult
 globalizations of [`Newton`](@ref). Neither is a line search: each needs the Jacobian, its
 factor and a parameter that lives across iterations (the trust-region radius or the damping
 parameter `μ`), so `Newton` keeps that parameter in its state and runs the trial loop against
-the factor itself.
+the factor itself. Three options of `LevenbergMarquardt` are off by default: `update = :nielsen` moves
+`μ` by a function of the gain ratio, `residual_power = δ` lowers it with the residual norm, and
+`geodesic = true` adds a second-order correction to the step.
 
 [`Steihaug`](@ref) is the trust region of a [`Newton`](@ref) with [`MINRESQLP`](@ref) on a
 [`StationarityProblem`](@ref) with `E == U`: truncated conjugate gradients on the quadratic model
