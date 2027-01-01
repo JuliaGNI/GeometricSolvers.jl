@@ -56,15 +56,24 @@ end
 
 # The `M × N` Jacobian of `rdual`, the residual of a dual iterate seeded along `x`: entry `(i, j)`
 # is partial `j` of residual entry `i`, and `M` is a type parameter of `rdual` so that the matrix
-# type is inferred. It stays out of line: `jacobian_partial` guards every real component of every
-# entry, and with those guards inlined into it a large batched `ComplexF32` kernel does not compile
-# on Metal (issue #317). `rdual` is an `SVector`, because a mutable vector passed out of line is
-# allocated on the heap.
-@noinline function static_jacobian(rdual::SVector{M, D}, ::Val{N}, ::Type{T}) where {
-        M, D, N,
-        T}
+# type is inferred. `rdual` is an `SVector`, because reading the entries off an `MVector` can
+# allocate it on the heap.
+#
+# A complex Jacobian takes one check of the whole residual, which keeps the guards of
+# `jacobian_partial`, two per entry, off the path of a finite residual: with the guards on that path
+# a large batched `ComplexF32` kernel does not compile on Metal (issue #317). A finite sum has
+# finite terms, where both paths give the same entries, and a sum that overflows takes the guarded
+# path.
+@inline function static_jacobian(rdual::SVector, n::Val, ::Type{T}) where {T}
+    T <: Complex && isfinite(sum(rdual)) &&
+        return static_partials(dual_partial, rdual, n, T)
+    return static_partials(jacobian_partial, rdual, n, T)
+end
+
+@inline function static_partials(
+        partial::F, rdual::SVector{M}, ::Val{N}, ::Type{T}) where {F, M, N, T}
     return SMatrix{M, N, T, M * N}(
-        ntuple(k -> jacobian_partial(rdual[mod1(k, M)], fld1(k, M)), Val(M * N)))
+        ntuple(k -> partial(rdual[mod1(k, M)], fld1(k, M)), Val(M * N)))
 end
 
 # A `Number` iterate is `n = 1`, and its Jacobian is a `Number` in the same element type.

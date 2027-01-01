@@ -271,9 +271,9 @@ end
     @test min_allocated(jacobian!!, nothing, AutoForwardDiff(), prob, x, p) == 0
     @test min_allocated(jacobian!!, nothing, nothing, prob, x, p) == 0
 
-    # a residual that returns an `MVector` costs no more: the entries are read out of line, and the
-    # mutable vector does not travel there. Under code coverage the residual's own `MVector` escapes
-    # to the heap, so the check is skipped where a run collects coverage.
+    # a residual that returns an `MVector` costs no more, because the entries are read off an
+    # `SVector`. Under code coverage the residual's own `MVector` escapes to the heap, so the check
+    # is skipped where a run collects coverage.
     prob_mv = NonlinearProblem((z, q) -> MVector(q .* z))
     @test @inferred(jacobian!!(nothing, AutoForwardDiff(), prob_mv, x, p)) ==
           r1_scaled_jacobian(x, p)
@@ -294,6 +294,27 @@ end
         @test jacobian!!(nothing, AutoForwardDiff(), prob, x, p) == J
         @test _inner_jac_yy_r1(AutoForwardDiff(), prob, x, p, Y, E) == J[E, Y]
     end
+end
+
+# A residual entry that is not finite on the duals gives `NaN` in its row and leaves the other rows
+# alone, and a finite residual whose sum overflows gives the Jacobian itself.
+@testset "a non-finite residual entry marks its row of the Jacobian, $T" for T in ELTYPES
+    R = real(T)
+    x = SVector{2, T}(2, 3)
+    for bad in (R(NaN), R(Inf), -R(Inf))
+        prob = NonlinearProblem((z, _) -> SVector(z[1] * z[2], zero(z[1]) + bad, z[2]))
+        J = jacobian!!(nothing, AutoForwardDiff(), prob, x, nothing)
+        @test J[1, :] == T[3, 2]
+        @test J[3, :] == T[0, 1]
+        # the imaginary component of the entry is finite, so that of its row is the zero derivative
+        @test all(isnan ∘ real, J[2, :])
+        @test all(iszero ∘ imag, J[2, :])
+    end
+    big = SVector{2, T}(floatmax(R), floatmax(R))
+    @test !isfinite(sum(big))
+    prob = NonlinearProblem((z, _) -> z)
+    @test jacobian!!(nothing, AutoForwardDiff(), prob, big, nothing) ==
+          identity_matrix(T, 2)
 end
 
 # The `Number` iterate — `n = 1` — has a Jacobian that is a `Number` and not a `1 × 1` matrix, so
