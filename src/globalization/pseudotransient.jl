@@ -65,10 +65,11 @@ a prototype of another type is not checked.
 
 A factorising method factorises the shifted matrix. [`GMRES`](@ref), [`BiCGStab`](@ref) and
 [`DQGMRES`](@ref) solve the system with the product ``v \\mapsto J v + (μ + 1/δ_k) M v``, one product
-of `J`, which the solve counts, and one of `M`, which it does not. The forcing term of the next step
-reads the linear residual of this shifted system. Their preconditioner receives no shift: where
-[`refresh!`](@ref) builds an approximate inverse of `J`, it does not approximate the inverse of the
-shifted matrix at a small `δ`, and comes close to it only as `δ` grows.
+of `J`, which the solve counts, and one of `M`, which it does not. The linear residual that an
+[`EisenstatWalkerChoice1`](@ref) forcing term reads at the next step is that of this shifted system.
+Their preconditioner receives no shift: where [`refresh!`](@ref) builds an approximate inverse of
+`J`, it does not approximate the inverse of the shifted matrix at a small `δ`, and comes close to it
+only as `δ` grows.
 
 The parameters satisfy `0 < δ₀ ≤ δ_max < Inf`, else the constructor raises an `ArgumentError`;
 [`ToReal`](@ref) converts them, and a mass that is a number or static, to the real type of the

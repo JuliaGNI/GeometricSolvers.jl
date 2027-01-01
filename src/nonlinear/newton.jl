@@ -2396,8 +2396,8 @@ end
 # The same step on a matrix-free method, from `‖F_k‖ = fnorm` with the shift `c = μ + 1/δ`: one
 # inner solve with the product `v ↦ J v + c M v`, which the step builds from the unshifted
 # preparation of the state, and the full step along its direction, also where the solve reached its
-# cap. The next forcing term reads the residual of this shifted system, as it does for `μ > 0`
-# under `Static`.
+# cap. The Choice 1 forcing term of the next step reads the residual of this shifted system, as it
+# does for `μ > 0` under `Static`.
 @inline function pseudotransient_krylov_step!!(
         state::NewtonState, ws, m::Newton, prob, x, Fx, p, fnorm::R, c) where {R}
     shifted = shifted_jvp(state.jvpprep, R(c), m.globalization.mass)
