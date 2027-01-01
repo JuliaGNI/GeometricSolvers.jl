@@ -357,6 +357,10 @@ end
         x₊, _, _, info = one_step(vprob, SVector{2, R}(1, 2), nothing, m)
         @test kept(info, NONFINITE) && x₊ == SVector{2, R}(1, 2)
         @test !isfinite(info.fnorm)
+        # the residual is tested before the Jacobian, which is singular here
+        sprob = NonlinearProblem((x, p) -> SVector(x[1], bad), (x, p) -> zero(SMatrix{
+            2, 2, R}))
+        @test kept(one_step(sprob, SVector{2, R}(1, 2), nothing, m)[4], NONFINITE)
     end
 
     # an exact root, before the Jacobian is read
@@ -369,14 +373,17 @@ end
     x₊, _, _, info = one_step(steep, one(R), nothing, m)
     @test kept(info, NONFINITE) && x₊ == 1 && info.fnorm == floatmax(R)
 
-    # a singular factor, and a truncated solve that gives a zero direction
+    # a singular factor, and a truncated solve that gives a zero direction and so takes no trial
     singular = NonlinearProblem((x, p) -> SVector{2, R}(1, 1), (x, p) -> SMatrix{2, 2, R}(1, 2, 2, 4))
     x₊, _, _, info = one_step(singular, SVector{2, R}(3, 4), nothing, m)
     @test kept(info, SINGULAR) && x₊ == SVector{2, R}(3, 4)
-    flat = NonlinearProblem((x, p) -> SVector{2, R}(0, 1), (x, p) -> SMatrix{2, 2, R}(1, 0, 0, 0))
+    n = Ref(0)
+    flat = NonlinearProblem(
+        (x, p) -> (n[] += 1; SVector{2, R}(0, 1)), (x, p) -> SMatrix{2, 2, R}(1, 0, 0, 0))
     x₊, _, _, info = one_step(
         flat, SVector{2, R}(3, 4), nothing, natural(; linsolve = SVDFactorization()))
     @test kept(info, STALLED) && x₊ == SVector{2, R}(3, 4) && info.fnorm == 1
+    @test n[] == 1 # `F(x₀)` only
 
     # a residual that is not finite beyond half of the full step, which goes from 1 to 0
     half = NonlinearProblem((x, p) -> x < R(0.5) ? R(NaN) : x, (x, p) -> one(x))
