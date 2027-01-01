@@ -485,10 +485,16 @@ returns `NaN` times its argument outside:
 residual(x, p) = feasible(x) ? F(x) : NaN * x
 ```
 
-An in-place residual writes `y .= NaN .* x`. This is the whole interface, and no globalization has
-an option for a domain: the merit of a point outside is then `NaN`, which fails every comparison of
-an acceptance test. So [`Backtracking`](@ref), [`StrongWolfe`](@ref) and [`DogLeg`](@ref) reject a
-trial outside as they reject one that raises the merit, and shorten the step.
+The product `NaN * x` has the shape of `x`, so this form needs a residual of the same shape. An
+in-place residual writes `y .= NaN`, which also serves a [`LeastSquaresProblem`](@ref) with more
+residuals than unknowns. This is the whole interface, and no globalization has an option for a
+domain: the merit of a point outside is then `NaN`, which fails every comparison of an acceptance
+test. So [`Backtracking`](@ref), [`StrongWolfe`](@ref) and [`DogLeg`](@ref) reject a trial outside
+as they reject one that raises the merit, and shorten the step.
+
+For a `Float32` scalar or `SVector` `x`, `NaN * x` is a `Float64` value. The type of the residual
+then depends on the value of `x`, and the solve allocates; `oftype(first(x), NaN) * x` keeps the
+type.
 
 ```jldoctest globalization
 julia> guarded = NonlinearProblem((x, p) -> x > 0 ? log(x) : NaN * x);
