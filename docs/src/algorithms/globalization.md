@@ -492,9 +492,10 @@ true
 
 The limits of the option:
 
-- The quadratic tail needs that local error bound, which holds near a root on a smooth set of roots
-  such as the circle. At an isolated singular root, such as that of ``x_1^2 = 0``, the tail stays
-  linear.
+- The quadratic tail needs that local error bound, up to a constant factor, near the root. It holds
+  on the circle above, but a smooth set of roots does not imply it: the roots of
+  ``F(x) = (x_1^2, 0)`` form a line, and the tail there is linear. At an isolated singular root, such
+  as that of ``x_1^2 = 0``, the tail stays linear too.
 - It ends where ``\mu`` meets its lower bound `max(μ_min, 4 eps)`.
 - Far from a root, a step that reduces the residual much leaves a small ``\mu``, and the next step can
   reject more trials.
@@ -545,7 +546,8 @@ true
   a step.
 - For a least-squares problem, [`LevenbergMarquardt`](@ref) damps the Gauss–Newton step. Its
   option `geodesic = true` serves a path along a curved valley, for one more evaluation of ``F`` per
-  trial, and `residual_power` a tail at a rank-deficient root on a smooth set of roots.
+  trial, and `residual_power` a tail at a rank-deficient root near which ``\|F\|`` bounds the distance
+  to the set of the roots.
 - On a device array, the stacked `LevenbergMarquardt` path is refused with an `ArgumentError`,
   because it indexes scalars: only [`SVDFactorization`](@ref) with `scaling = :none` runs there.
 

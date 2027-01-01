@@ -3,7 +3,7 @@
   `update = :nielsen` moves the damping by the factors of Nielsen (1999, IMM-REP-1999-05), which vary
   with the gain ratio, instead of `μ_decrease` and `μ_increase`. `residual_power = δ`, `1 ≤ δ ≤ 2`,
   also multiplies the damping after an accepted step by `(‖F(x₊)‖ / ‖F(x)‖)^δ`, so the convergence to
-  a rank-deficient root is quadratic where `‖F‖` bounds the distance to a smooth set of roots, until
+  a rank-deficient root is quadratic where `‖F‖` bounds the distance to the set of the roots, until
   the damping meets its lower bound. An isolated singular root keeps its linear rate.
   `geodesic = true` adds the geodesic acceleration of Transtrum and Sethna (2012, arXiv:1201.5885) to
   the step, for one more evaluation of `F` per trial. A correction that fails the ratio test

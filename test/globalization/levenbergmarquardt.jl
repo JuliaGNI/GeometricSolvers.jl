@@ -1993,7 +1993,7 @@ function line_problem(::Type{R}) where {R}
     return NonlinearProblem(F, J)
 end
 
-# The residual norms of the steps of `m` from `x`, until one is at most `tol`.
+# The residual norms of the steps of `m` from `x`, until one is at most `tol`, and the last iterate.
 function lm_norms(m, prob, x, tol; maxsteps = 400)
     st, Fx = lm_start(m, prob, x)
     norms = [rnorm(Fx)]
@@ -2003,7 +2003,7 @@ function lm_norms(m, prob, x, tol; maxsteps = 400)
         push!(norms, info.fnorm)
         info.fnorm <= tol && break
     end
-    return norms
+    return norms, x
 end
 
 # Whether `‖F₊‖ ≤ ‖F‖² / 2` holds at each step that starts below a tenth of the first norm and
@@ -2075,7 +2075,7 @@ function random_rect(rng, ::Type{T}, κ, columns) where {T}
 end
 
 # The relative error of the solve `a = -(Jᴴ J + μ D²)⁻¹ Jᴴ w` of each path, static and dense,
-# against the same solve in `BigFloat`.
+# against the same solve in `BigFloat`, and the element types of the solutions.
 function acceleration_errors(J::Matrix{T}, w::Vector{T}, μ, scaling) where {T}
     R = real(T)
     B = Complex{BigFloat}
@@ -2083,7 +2083,11 @@ function acceleration_errors(J::Matrix{T}, w::Vector{T}, μ, scaling) where {T}
     d = lm_damping_diagonal(Js, Val(scaling))
     Jb = B.(J)
     a_ref = -((Jb' * Jb + Diagonal(big(μ) .* big.(Vector(d)) .^ 2)) \ (Jb' * B.(w)))
-    err(a) = Float64(norm(B.(Array(a)) - a_ref) / norm(a_ref))
+    types = Set{DataType}()
+    function err(a)
+        push!(types, eltype(a))
+        return Float64(norm(B.(Array(a)) - a_ref) / norm(a_ref))
+    end
 
     errors = Float64[]
     F = ones(T, 5)
@@ -2096,7 +2100,7 @@ function acceleration_errors(J::Matrix{T}, w::Vector{T}, μ, scaling) where {T}
     p = lm_qr_prepare(linsolve, zeros(T, 3), g, copy(J), F, Val(scaling))
     _, ok, Rμ = lm_trial_factor(p, μ)
     push!(errors, ok ? err(lm_acceleration(g.a, p, Rμ, J, copy(w), μ)) : Inf)
-    scaling === :none || return errors
+    scaling === :none || return errors, types
 
     p = LMSvd(factorize!!(nothing, SVDFactorization(), Js), nothing, ws)
     push!(errors, err(lm_acceleration(nothing, p, nothing, Js, ws, μ)))
@@ -2108,7 +2112,7 @@ function acceleration_errors(J::Matrix{T}, w::Vector{T}, μ, scaling) where {T}
         push!(errors,
             err(lm_acceleration(a, LMSvd(fac, a, AT(w)), nothing, AT(J), AT(w), μ)))
     end
-    return errors
+    return errors, types
 end
 
 # One step from the start of a solve, for an allocation reading that begins at the same point.
@@ -2223,6 +2227,45 @@ end
         end
     end
 
+    @testset "An accepted step that starts above μ_max, $R" for R in REAL_ELTYPES
+        # The trial at `μ₀ = μ_max = 1` has `ρ = 0.16`, so the first step stalls with the raised `μ`.
+        # The second step accepts its trial there. `μ_max` bounds the next `μ` only with
+        # `residual_power` or `update = :nielsen`.
+        function second_step(m)
+            prob, _ = recorded_problem(x -> x^2 - 8, x -> 2 * x, R)
+            x₀ = one(R)
+            st, Fx = lm_start(m, prob, x₀)
+            x, Fx, st, info = step!!(st, m, prob, x₀, Fx, nothing)
+            @test info.code == STALLED && x === x₀
+            μ = st.rule.μ
+            x, _, st, info = step!!(st, m, prob, x, Fx, nothing)
+            @test info.code == SUCCESS && info.failures == 0
+            @test x isa R && x > x₀
+            return μ, st.rule.μ
+        end
+        kw = (; μ₀ = 1, μ_max = 1, ρ_accept = 0.5)
+        for (μ_increase, μ_decrease) in ((4, 1 / 3), (1000, 0.9)), geodesic in (false, true)
+
+            lm = LevenbergMarquardt(R; kw..., μ_increase, μ_decrease, geodesic)
+            for m in lm_methods(lm)
+                μ, μ₊ = second_step(m)
+                @test μ === R(μ_increase)
+                @test μ₊ === μ * R(μ_decrease)
+                @test μ₊ > lm.μ_max
+            end
+        end
+        # the lower bound `μ_min` holds there too
+        for m in lm_methods(LevenbergMarquardt(R; kw..., μ_min = 1, μ_decrease = 0.1))
+            @test second_step(m) === (R(4), one(R))
+        end
+        # `μ g ‖F₊‖ / ‖F‖` is about 900, above the bound
+        lm = LevenbergMarquardt(
+            R; kw..., μ_increase = 1000, μ_decrease = 0.9, residual_power = 1)
+        for m in lm_methods(lm)
+            @test second_step(m) === (R(1000), one(R))
+        end
+    end
+
     @testset "Residual-power damping after one step, $R" for R in REAL_ELTYPES
         x₀ = SVector{2, R}(1.2, 0.5)
         for s in (R(3e-8), one(R), R(3e8)), δ in (1, 1.5, 2),
@@ -2231,8 +2274,9 @@ end
             lm = LevenbergMarquardt(R; μ₀ = s^2, μ_min = s^2 / 10^4, μ_max = 10 * s^2,
                 μ_decrease = 0.25, update, residual_power = δ)
             prob = circle_problem(s)
-            # `μ₀` is below `4 eps(R)` at the smallest scale, where only the SVD step is defined
-            for m in (s < 1 ? lm_methods(lm)[2:2] : lm_methods(lm))
+            # in `Float32`, `μ₀` is below `4 eps(R)` at the smallest scale, where only the SVD step
+            # is defined
+            for m in (lm.μ₀ < 4 * eps(R) ? lm_methods(lm)[2:2] : lm_methods(lm))
                 x, st, info, F, F₊ = lm_step(m, prob, x₀)
                 @test info.code == SUCCESS && info.failures == 0
                 ρ = big_gain_ratio(F, prob.J(x₀, nothing), x - x₀, F₊)
@@ -2292,13 +2336,14 @@ end
             for δ in δs,
                 m in lm_methods(LevenbergMarquardt(R; μ₀ = 100, residual_power = δ))
 
-                norms = lm_norms(m, prob, x₀, tol)
+                norms, x = lm_norms(m, prob, x₀, tol)
+                @test x isa SVector{2, R}
                 @test last(norms) <= tol
                 holds, nsteps = quadratic_tail(norms)
                 @test holds && nsteps >= 1
             end
             for m in lm_methods(LevenbergMarquardt(R; μ₀ = 100))
-                @test !first(quadratic_tail(lm_norms(m, prob, x₀, tol)))
+                @test !first(quadratic_tail(first(lm_norms(m, prob, x₀, tol))))
             end
         end
     end
@@ -2311,7 +2356,8 @@ end
             function orders(residual_power)
                 lm = LevenbergMarquardt(BigFloat; μ₀ = 100, μ_min = big"1e-100", residual_power)
                 m = Newton(; linsolve = QRFactorization(), globalization = lm)
-                norms = lm_norms(m, prob, x₀, big"1e-60")
+                norms, x = lm_norms(m, prob, x₀, big"1e-60")
+                @test x isa SVector{2, BigFloat}
                 @test last(norms) <= big"1e-60"
                 l = log.(norms[(end - 3):end])
                 return l[2:end] ./ l[1:(end - 1)]
@@ -2425,6 +2471,7 @@ end
                 globalization = LevenbergMarquardt(R; geodesic = true))
             x, _, info = lm_step(m, prob, x₀)
             @test info.code == SUCCESS && info.failures == 0
+            @test typeof(x) === typeof(x₀)
             @test all(xᵢ -> isapprox(xᵢ, 2 / 3; atol = 1e-4), x)
         end
         prob_d = NonlinearProblem((F, x, _) -> (F .= x .- 1; nothing),
@@ -2446,6 +2493,7 @@ end
             m in lm_methods(LevenbergMarquardt(R; μ₀ = 1e-2, geodesic))
 
             x, st = solve(prob, x₀, m; options = opts)
+            @test x isa SVector{2, R}
             @test holds(st.iterations)
             geodesic || continue
             @test st.code == SUCCESS
@@ -2464,7 +2512,8 @@ end
             plain = lm_methods(LevenbergMarquardt(R))
             geo = lm_methods(LevenbergMarquardt(R; geodesic = true))
             for (m, m₀) in zip(geo, plain)
-                _, st = solve(prob, x₀, m; options = opts)
+                x, st = solve(prob, x₀, m; options = opts)
+                @test x isa SVector{2, R}
                 _, st₀ = solve(prob, x₀, m₀; options = opts)
                 @test st.code == SUCCESS || st.code == st₀.code
             end
@@ -2548,14 +2597,17 @@ end
             (1e1, (1, 1, 1), :none, 1e3), (1e3, (1, 1, 1), :none, 1e5),
             (1e1, (1e4, 1, 1e-4), :diagonal, 1e4), (1e3, (1e4, 1, 1e-4), :diagonal, 1e5))
             worst = zeros(5)
+            types = Set{DataType}()
             for _ in 1:200
                 J = random_rect(rng, T, κ, collect(columns))
                 w = T.(randn(rng, T <: Complex ? ComplexF64 : Float64, 5))
                 μ = scaling === :diagonal ? R(1e-3) :
                     R(opnorm(J)^2 * 10.0^(-6 + 4 * rand(rng)))
-                errors = acceleration_errors(J, w, μ, scaling)
+                errors, types_a = acceleration_errors(J, w, μ, scaling)
                 worst[1:length(errors)] .= max.(worst[1:length(errors)], errors)
+                union!(types, types_a)
             end
+            @test only(types) === T
             @test all(<=(bound * eps(R)), worst)
         end
     end
@@ -2568,11 +2620,14 @@ end
             p = lm_qr_prepare(QRFactorization(), nothing, nothing, J, F, Val(scaling))
             _, ok, Rμ = lm_trial_factor(p, μ)
             @test ok
-            @test lm_acceleration(nothing, p, Rμ, J, w, μ) ≈ a_ref rtol=1e2 * eps(R)
+            a = lm_acceleration(nothing, p, Rμ, J, w, μ)
+            @test typeof(a) === T
+            @test a ≈ a_ref rtol=1e2 * eps(R)
             scaling === :none || continue
             fac = factorize!!(nothing, SVDFactorization(), SMatrix{1, 1, T}(J))
-            @test lm_acceleration(nothing, LMSvd(fac, nothing, F), nothing, J, w, μ) ≈ a_ref rtol=1e2 *
-                                                                                                  eps(R)
+            a = lm_acceleration(nothing, LMSvd(fac, nothing, F), nothing, J, w, μ)
+            @test typeof(a) === T
+            @test a ≈ a_ref rtol=1e2 * eps(R)
         end
     end
 
@@ -2629,7 +2684,8 @@ end
 
     @testset "Regimes in R3, $AT, $R" for AT in ARRAY_BACKENDS, R in REAL_ELTYPES
 
-        S(x, _) = sum(x .^ 4) / 12 + sum(abs2, x) / 2 - sum(x)
+        # one sum without a temporary array, so that the solve is the only source of allocations
+        S(x, _) = sum(xᵢ -> xᵢ^4 / 12 + xᵢ^2 / 2 - xᵢ, x)
         # the real root of `x³ / 3 + x = 1`
         root_S = R(0.8177316738868235)
         cases = (
@@ -2644,9 +2700,13 @@ end
             @test x isa AT{R, 1}
             @test st.code == SUCCESS
             @test root_distance(x, root) <= tol
-            prob isa StationarityProblem && continue
             solver = init(prob, AT(x₀), m)
-            if AT === Array
+            if prob isa StationarityProblem
+                # its residual is no field of the problem, so the whole solve is read
+                if AT === Array && Base.JLOptions().check_bounds != 1
+                    @test min_allocated(solve!, solver, x₀) == 0
+                end
+            elseif AT === Array
                 @inferred lm_reset_step!(solver, prob, x₀)
                 @jet @test_opt lm_reset_step!(solver, prob, x₀)
                 if Base.JLOptions().check_bounds != 1
@@ -2673,6 +2733,7 @@ end
                 x₃, F₃, st₃, info₃ = step!!(st₃, m, prob₃, x₃, F₃, nothing)
                 @test info₁.code == info₃.code == SUCCESS
                 @test info₁.failures == info₃.failures
+                @test eltype(x₁) === eltype(x₃) === T
                 @test isapprox(Array(x₃), Vector(x₁); rtol = 1e3 * eps(R))
             end
         end

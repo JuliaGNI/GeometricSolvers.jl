@@ -83,8 +83,9 @@ with `g = μ_decrease`, or the factor of `:nielsen`. A rejected trial raises `μ
 the option. So an accepted step with `g ≤ 1`, which for `:nielsen` is one with `ρ ≥ 1/2`, lowers `μ`
 at least as fast as `‖F‖^δ`, and the tail at a root where `J` is rank-deficient is quadratic instead
 of nearly linear, where a local error bound holds: near the root, `‖F(x)‖` bounds the distance of
-`x` to the set of the roots. This needs a smooth set of roots. At an
-isolated singular root, such as that of `x₁² = 0`, the tail stays linear. The quadratic tail ends
+`x` to the set of the roots, up to a constant factor. A smooth set of roots does not imply that
+bound: the roots of `F(x) = (x₁², 0)` form a line, and the tail there is linear. At an isolated
+singular root, such as that of `x₁² = 0`, the tail stays linear. The quadratic tail ends
 where `μ` meets its lower bound. Far from a root the small `μ` can make the next step reject more
 trials. Yamashita and Fukushima (2001) and Fan and Yuan (2005) prove the quadratic rate for a damping
 proportional to `‖F‖^δ`, `δ = 2` and `1 ≤ δ ≤ 2`; neither theorem covers this multiplier, which only
@@ -316,13 +317,17 @@ end
     return μ * (fnorm₊ / fnorm)^R(δ)
 end
 
-# The damping after a step that is accepted at `μ` with the gain ratio `ρ`, between the lower bound
-# `μ_low` of the schedule and `μ_max`. Where `μ_max < μ_low`, the lower bound decides. The
-# multiplicative update alone only lowers `μ`, so `μ_max` does not act on it.
+# The damping after a step that is accepted at `μ` with the gain ratio `ρ`, at least the lower bound
+# `μ_low` of the schedule. With Nielsen's update or a residual power it is also at most `μ_max`, and
+# where `μ_max < μ_low`, the lower bound decides. The multiplicative update alone has no upper bound:
+# a step that starts above `μ_max`, as the one after a stalled step does, can leave `μ` above it.
 @inline function lm_accepted_damping(
         lm::LevenbergMarquardt, μ::R, ρ::R, fnorm₊::R, fnorm::R, μ_low::R) where {R}
     μ₊ = lm_residual_power(
         lm.residual_power, μ * lm_decrease(lm.update, lm, ρ), fnorm₊, fnorm)
+    if lm.update === Val(:multiplicative) && lm.residual_power === nothing
+        return max(μ₊, μ_low)
+    end
     return max(min(μ₊, R(lm.μ_max)), μ_low)
 end
 

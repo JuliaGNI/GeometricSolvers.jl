@@ -73,7 +73,9 @@ function main()
         end
         @printf("%-11s %.0e  %-9s %.0e %12.1f %12.1f %12.1f %12.1f\n", T, κ, scaling,
             bound, worst...)
-        passed &= all(e -> isnan(e) || e <= bound, worst)
+        # the SVD columns are `NaN` by design under the column scaling; any other `NaN` fails
+        computed = scaling === :none ? worst : worst[1:2]
+        passed &= all(<=(bound), computed)
     end
     passed || error("an error is above its bound")
     return nothing
