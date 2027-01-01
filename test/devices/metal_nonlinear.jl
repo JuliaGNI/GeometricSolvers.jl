@@ -417,6 +417,47 @@ end
     end
 end
 
+# `NaturalMonotonicity` on the Rosenbrock system from eight starts, whose first steps are damped:
+# the R2 kernel of `solve_batch!` against the same batch on the host, and an R3 `MtlArray` solve.
+metal_rosen(x, p) = SVector(10 * (x[2] - x[1]^2), 1 - x[1])
+
+function metal_rosen!(y, x, p)
+    @views begin
+        y[1:1] .= 10 .* (x[2:2] .- x[1:1] .^ 2)
+        y[2:2] .= 1 .- x[1:1]
+    end
+    return y
+end
+
+@testset "Metal: NaturalMonotonicity" begin
+    if Metal.functional() && !on_virtual_gpu()
+        GPUArraysCore.allowscalar(false)
+        prob = NonlinearProblem(metal_rosen)
+        m = Newton(; globalization = NaturalMonotonicity())
+        xs_host = [SVector{2, Float32}(-1.2 - 0.3k, 1 + 0.25k) for k in 1:B_METAL_NL]
+        X, S = copy(xs_host), Vector{SolverStatus{Float32}}(undef, B_METAL_NL)
+        solve_batch!(X, S, prob, m)
+        X_dev = Metal.MtlArray(xs_host)
+        S_dev = Metal.MtlArray(Vector{SolverStatus{Float32}}(undef, B_METAL_NL))
+        solve_batch!(X_dev, S_dev, prob, m)
+        @test all(s -> s.code == SUCCESS, S)
+        @test [s.code for s in Array(S_dev)] == [s.code for s in S]
+        for x in (X..., Array(X_dev)...)
+            @test maximum(abs, x .- 1) ≤ 1.0f-3
+        end
+
+        x, status = solve(
+            NonlinearProblem(metal_rosen!), Metal.MtlArray(Float32[-1.2, 1]), m)
+        @test x isa Metal.MtlVector{Float32}
+        @test status.code == SUCCESS
+        @test maximum(abs, Array(x) .- 1) ≤ 1.0f-3
+    elseif Metal.functional()
+        @test_skip on_virtual_gpu()  # issue #34
+    else
+        @test_skip Metal.functional()
+    end
+end
+
 # `Newton(; best = true)` and the max-norm stopping test on the device: the R2 kernel of
 # `solve_batch!` holds the record of the best iterate in its `isbits` state, and an R3 `MtlArray`
 # solve takes the max norm through one device reduction.

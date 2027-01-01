@@ -45,6 +45,7 @@ const TESTS = [
         "DogLeg" => "globalization/dogleg.jl",
         "LevenbergMarquardt" => "globalization/levenbergmarquardt.jl",
         "PseudoTransient" => "globalization/pseudotransient.jl",
+        "NaturalMonotonicity" => "globalization/naturalmonotonicity.jl",
         "Nonlinear problem" => "nonlinear/problem.jl",
         "Stationarity problem" => "nonlinear/stationarity.jl",
         "Reparametrized problem" => "nonlinear/reparametrized.jl",

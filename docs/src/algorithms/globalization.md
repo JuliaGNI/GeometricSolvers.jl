@@ -5,12 +5,16 @@ CurrentModule = GeometricSolvers
 # [Globalization](@id globalization)
 
 A globalization decides how far a step goes along the direction of the method. The package has
-two kinds:
+three kinds:
 
 - **line searches** ([`Static`](@ref), [`Backtracking`](@ref), [`Bisection`](@ref),
   [`StrongWolfe`](@ref)) search along the direction `d` on the merit
   ``\varphi(\alpha) = \|F(x + \alpha d)\|_2^2``. They serve [`Newton`](@ref) and [`Picard`](@ref),
   and, through a line function of the caller, any smooth objective.
+- **damping by natural monotonicity** ([`NaturalMonotonicity`](@ref)) shortens the step along `d`
+  too, but tests a trial in the norm of a Newton correction, which a scaling of the equations
+  leaves unchanged where the solve keeps every direction. It needs the factor of the Jacobian and
+  serves [`Newton`](@ref) only.
 - **trust-region and damped steps** ([`DogLeg`](@ref), [`LevenbergMarquardt`](@ref),
   [`PseudoTransient`](@ref) for a `StationarityProblem`) change the direction itself and need the
   Jacobian and its factor. They serve [`Newton`](@ref) only, which keeps the radius, the damping
@@ -262,6 +266,85 @@ julia> result.φ < C < 1000
 true
 ```
 
+## `NaturalMonotonicity`
+
+The equations ``F(x) = 0`` and ``D F(x) = 0``, with a nonsingular matrix ``D``, have the same roots
+and the same Newton directions. A line search on ``\|F\|`` still takes different steps on the two,
+because ``D`` changes the norm that it tests.
+[`NaturalMonotonicity`](@ref)`(; λ_min = 1e-4, θ_max = 0.5, maxiter = 20)` is a damping by the
+natural monotonicity test of Deuflhard (2011), which measures a trial in the norm of the simplified
+Newton correction
+
+```math
+\bar d(\alpha) = -J(x)^{-1} F(x + \alpha d), \qquad d = -J(x)^{-1} F(x).
+```
+
+``D`` cancels in both, so the steps do not depend on it, up to the round-off of the solves and where
+each solve keeps every direction. A trial is accepted when
+
+```math
+\theta(\alpha) = \frac{\|\bar d(\alpha)\|_2}{\|d\|_2} \le 1 - (1 - \theta_{\max})\, \alpha,
+```
+
+and each trial also gives an estimate of the nonlinearity along the step, which is zero for an
+affine ``F``:
+
+```math
+h(\alpha) = \frac{2\, \|\bar d(\alpha) - (1 - \alpha) d\|_2}{\alpha^2\, \|d\|_2}.
+```
+
+A rejected trial is followed by ``\alpha \leftarrow \max(\lambda_{\min},
+\mathrm{clamp}(1/h, \alpha/10, \alpha/2))``. The first step of a solve tries ``\alpha = 1``, and each
+later one ``\alpha = \mathrm{clamp}(1/h_0, \lambda_{\min}, 1)`` with the prediction
+``h_0 = h\, \|d\| / \|d_{\mathrm{prev}}\|`` from the last accepted trial. A trial costs one evaluation
+of `F` and one solve with the factor that the step already holds. A step that rejects the trial at
+``\lambda_{\min}``, or the trial number `maxiter`, ends the solve with `LINESEARCH_FAILED`, or returns
+`STALLED` where that trial point rounds to ``x``.
+
+The example solves one system as it stands and with its equations scaled by ``2^{10}`` and
+``2^{-10}``. The iterations of `NaturalMonotonicity` agree, and the first step of
+[`Backtracking`](@ref) depends on the scaling:
+
+```jldoctest globalization
+julia> using StaticArrays: SMatrix
+
+julia> F(x, D) = D * SVector(x[1]^2 + x[2]^2 - 2, exp(x[1] - 1) + x[2]^3 - 2);
+
+julia> system, D₁, D₂ = NonlinearProblem(F), SMatrix{2, 2}(1.0, 0, 0, 1),
+           SMatrix{2, 2}(2.0^10, 0, 0, 2.0^-10);
+
+julia> steps(globalization, D, n) = solve(system, SVector(2.0, 0.5), Newton(; globalization), D;
+           max_iterations = n, f_abstol = 1e-12, f_reltol = 0);
+
+julia> (x, a), (y, b) = steps(NaturalMonotonicity(), D₁, 100), steps(NaturalMonotonicity(), D₂, 100);
+
+julia> a.code === b.code === SUCCESS && a.iterations == b.iterations
+true
+
+julia> isapprox(x, [1, 1]; atol = 1e-8) && isapprox(y, [1, 1]; atol = 1e-8)
+true
+
+julia> first_step(globalization, D) = steps(globalization, D, 1)[2].stepnorm;
+
+julia> first_step(NaturalMonotonicity(), D₁) ≈ first_step(NaturalMonotonicity(), D₂)
+true
+
+julia> first_step(Backtracking(), D₁) ≈ first_step(Backtracking(), D₂)
+false
+```
+
+The invariance has three limits. The stopping tests of [`Options`](@ref) read ``\|F(x)\|``, so a
+scaling can change the step at which a solve ends. The round-off of a solve grows with the
+condition of ``D J``, so a [`QRFactorization`](@ref) loses accuracy under a badly scaled ``D``. And
+an [`SVDFactorization`](@ref) drops each direction below its cutoff: where it drops one of ``D J`` or
+of ``J``, the steps can differ by more than round-off.
+
+`NaturalMonotonicity` needs the factor of the Jacobian at the current iterate. It raises an
+`ArgumentError` for `reuse = k`, a [`Refinement`](@ref) or a [`GMRESRefinement`](@ref),
+`regularization > 0`, a matrix-free linear method, a [`KroneckerFactorization`](@ref), a
+factorisation precision below the element type of the iterate, and a
+[`LeastSquaresProblem`](@ref).
+
 ## `DogLeg`
 
 [`DogLeg`](@ref)`(; radius = nothing)` is the trust-region globalization on the dogleg curve of
@@ -313,6 +396,10 @@ reuse.
   [`Backtracking`](@ref) lets the merit rise for some steps, which serves a path along a curved
   valley. [`DogLeg`](@ref) and [`LevenbergMarquardt`](@ref) change the direction and continue where
   the Jacobian is singular or ill-conditioned.
+- Where the equations have different units or magnitudes, the steps of a method that tests
+  ``\|F\|`` depend on their scaling, and those of [`NaturalMonotonicity`](@ref) do not, within the
+  limits that its section states. It needs a nonsingular Jacobian and one more solve with the
+  factor per trial.
 - For a least-squares problem, [`LevenbergMarquardt`](@ref) damps the Gauss–Newton step.
 - On a device array, the stacked `LevenbergMarquardt` path is refused with an `ArgumentError`,
   because it indexes scalars: only [`SVDFactorization`](@ref) with `scaling = :none` runs there.
@@ -321,6 +408,9 @@ The repository's GitHub issues list the problems where a globalization is known 
 
 ## References
 
+- P. Deuflhard, *Newton Methods for Nonlinear Problems: Affine Invariance and Adaptive
+  Algorithms*, Springer Series in Computational Mathematics, Springer (2011).
+  [doi:10.1007/978-3-642-23899-4](https://doi.org/10.1007/978-3-642-23899-4)
 - R. P. Pawlowski, J. P. Simonis, H. F. Walker and J. N. Shadid, *Inexact Newton Dogleg
   Methods*, SIAM Journal on Numerical Analysis 46(4), 2112–2132 (2008).
   [doi:10.1137/050632166](https://doi.org/10.1137/050632166)

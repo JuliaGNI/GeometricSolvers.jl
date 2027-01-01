@@ -186,6 +186,9 @@ near `floatmax(real(T))` can cause, also where the stacked `Newton` solve return
 Gauss with 3 stages at `h = floatmax(Float64)` is one such case. A block whose factor fails gives
 `SINGULAR`.
 
+The constructor of [`Newton`](@ref) raises an `ArgumentError` for this method with a
+[`NaturalMonotonicity`](@ref) globalization.
+
 `init` raises an `ArgumentError` for a value iterate (a `Number` or a `StaticArray`), a device
 iterate, a [`DogLeg`](@ref) or [`LevenbergMarquardt`](@ref) globalization, a refinement,
 `regularization > 0`, a `jacobian` other than `nothing`, a factorisation precision `TF` other than

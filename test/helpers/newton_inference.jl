@@ -4,7 +4,8 @@
 # under `--code-coverage=user`, where Julia folds no call to a package method at compile time.
 
 using GeometricSolvers: Backtracking, BroydenUpdate, DogLeg, EisenstatWalkerChoice1, GMRES,
-                        LevenbergMarquardt, Newton, QRFactorization, Refinement
+                        LevenbergMarquardt, NaturalMonotonicity, Newton, QRFactorization,
+                        Refinement
 using LinearAlgebra: I
 
 newton_glob(g) = Newton(; globalization = g)
@@ -28,6 +29,7 @@ function newton_inference_cases()
         ("globalization = LevenbergMarquardt()", newton_glob, LevenbergMarquardt()),
         ("globalization = Backtracking()", newton_glob, Backtracking()),
         ("globalization = DogLeg()", newton_glob, DogLeg()),
+        ("globalization = NaturalMonotonicity()", newton_glob, NaturalMonotonicity()),
         ("globalization = LevenbergMarquardt(; μ₀ = μ)", newton_lm, 1e-3),
         ("QRFactorization(), LevenbergMarquardt(; μ₀ = μ)", newton_lm_qr, 1e-3),
         ("regularization = μ", newton_reg, 0.25),

@@ -54,10 +54,10 @@ not finite ends the step with `NONFINITE`, and the iterate stays.
 
 A `Newton` with `DQGMRES` takes the iterate and the problems of a `Newton` with `GMRES`, and the
 `forcing` and `preconditioner` keywords of `Newton` replace those of the method. It takes no
-`reuse`, no [`Refinement`](@ref), no [`LevenbergMarquardt`](@ref), no [`PseudoTransient`](@ref) and
-no [`DogLeg`](@ref), whose trial loop reads the Arnoldi relation of a `GMRES` solve, and `solve`
-refuses a `ForwardDiff.Dual` in `x₀` or `p`; each refusal raises an `ArgumentError`, and so do
-`maxiter < 1` and `memory < 1`.
+`reuse`, no [`Refinement`](@ref), no [`LevenbergMarquardt`](@ref), no [`PseudoTransient`](@ref),
+no [`NaturalMonotonicity`](@ref) and no [`DogLeg`](@ref), whose trial loop reads the
+Arnoldi relation of a `GMRES` solve, and `solve` refuses a `ForwardDiff.Dual` in `x₀` or `p`; each
+refusal raises an `ArgumentError`, and so do `maxiter < 1` and `memory < 1`.
 """
 struct DQGMRES{F <: AbstractForcingTerm, P} <: LinearMethod{Nothing}
     maxiter::Int32
