@@ -69,8 +69,9 @@ solve steps on, so `∇M` has length `|U|` whatever the length of the state.
 # Evaluation
 
 At a deflated root (`x = rᵢ`) the factor `mᵢ` is `Inf`, so a solve from `x₀ = rᵢ` returns
-`NONFINITE` at `0` iterations, and a trial step onto `rᵢ` has a non-finite merit, which
-`Backtracking` shrinks away from by the step `min(0.1α, √α √αmin)`.
+`NONFINITE` at `0` iterations, and a trial step onto `rᵢ` has a non-finite merit, after which
+[`Backtracking`](@ref) cuts the step to a tenth, and by larger factors where the merit stays
+non-finite.
 A factor that overflows (`‖x - rᵢ‖^{-p} = Inf`, as at `10^{-200}` in `Float64`) does the same.
 Every coordinate of `∇mᵢ` is evaluated unit-scaled, `-(p ((uⱼ/d) ϕ)/d)` with `d = ‖u‖` and
 `ϕ = d^{-p}`, which forms no `ϕ/d²` and so leaves no `NaN` where `uⱼ` is zero: the unscaled

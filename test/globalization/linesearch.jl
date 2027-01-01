@@ -1018,21 +1018,159 @@ end
     end
 end
 
-@testset "Backtracking from floatmax shrinks a non-finite merit in log space" begin
-    # φ is Inf at floatmax; the next trial is the geometric mean of the step and the floor, where
-    # φ is finite: 9e15 in Float32, 2.8e146 in Float64. From there the 0.1α safeguard allows one
-    # decade per backtrack. So Float32 needs 16 more trials, and Float64 needs 147, which the
-    # default cap of 100 does not hold: that search reports a spent cap.
+@testset "Backtracking from floatmax cuts a non-finite merit by 10, 10², 10⁴, …" begin
+    # φ is finite below the square root of floatmax. The cuts of 1, 2, 4, … decades reach 3.4e7
+    # after 5 trials in Float32 and 1.8e53 after 8 in Float64. From there the 0.1α safeguard
+    # allows one decade per backtrack, for 8 and 54 more trials.
     line = Line(α -> (α - 1)^2, α -> 2 * (α - 1))
-    r = search(Backtracking(), line, Float32; α = floatmax(Float32))
-    @test r.code == SUCCESS
-    @test r.evaluations ≤ 1 + 1 + 1 + 16 + 2
-    r = search(Backtracking(), line, Float64; α = floatmax(Float64))
-    @test r.code == LINESEARCH_FAILED
-    @test r.evaluations == 1 + 100
-    r = search(Backtracking(; maxiter = 200), line, Float64; α = floatmax(Float64))
-    @test r.code == SUCCESS
-    @test r.evaluations ≤ 1 + 1 + 1 + 147 + 2
+    for (R, cuts, decades) in ((Float32, 5, 8), (Float64, 8, 54))
+        w = Watched(line, R)
+        r = search(Backtracking(), w, R; α = floatmax(R))
+        @test r.code == SUCCESS
+        @test count(α -> !isfinite(line.f(α)), w.atφ) == cuts
+        @test r.evaluations == evaluated(w) ≤ 1 + cuts + 1 + decades + 2
+    end
+end
+
+# A merit that falls along a line from 1 at α = 0 to 1/2 at the edge, and is `beyond` from there
+# on. Its trials share one residual buffer, which holds the last step.
+struct Edge{R}
+    edge::R
+    beyond::R
+    buffer::Vector{R}
+    trials::Vector{R}
+end
+Edge(edge::R, beyond = NaN) where {R} = Edge{R}(edge, beyond, [R(NaN)], R[])
+GeometricSolvers.φ(l::Edge, α) = α < l.edge ? 1 - α / l.edge / 2 : l.beyond
+GeometricSolvers.φ′(l::Edge, α) = -inv(l.edge) / 2
+GeometricSolvers.anchor_residual(l::Edge) = l.buffer
+GeometricSolvers.shared_trial_residual(::Edge) = true
+function GeometricSolvers.merit_and_residual(l::Edge, α)
+    push!(l.trials, α)
+    l.buffer[1] = α
+    return φ(l, α), l.buffer
+end
+
+@testset "Backtracking approaches the edge of the domain of the merit, $R" for R in (
+    Float32, Float64)
+    @testset "the trials of one search" begin
+        # the cuts from 1 by 10, 10² and 10⁴, then the geometric means of the two ends
+        l = Edge(R(10)^R(-4.5))
+        r = search(Backtracking(), l, R)
+        expected = (1, 1e-1, 1e-3, 1e-7, 1e-5, 1e-4)
+        @test length(l.trials) ≥ 6
+        @test all(isapprox(α, β; rtol = 16eps(R)) for (α, β) in zip(l.trials, expected))
+        @test r.code == SUCCESS
+    end
+    @testset "the evaluations and the step" begin
+        restored = 0
+        for m in (Backtracking(), EXPAND, NONMONOTONE), beyond in (NaN, Inf),
+            e in 0.2:0.1:(R == Float64 ? 9.5 : 4.5), α in (1, 1e4, 1e12)
+            l = Edge(R(10)^R(-e), beyond)
+            r = search(m, l, R; step = φ′(l, zero(R)), α)
+            @test r.code == SUCCESS
+            @test l.edge / 10 * (1 - 100eps(R)) ≤ r.α < l.edge
+            @test r.φ == φ(l, r.α)
+            # log₂ of the decades on the way down and again on the way up, one more where a trial
+            # lands on the edge, and one more where rounding leaves the ends above a factor 10
+            @test r.evaluations ≤ 2 * ceil(Int, log2(log10(α) + e + 1)) + 3
+            # each trial counts once, and the evaluation that restores the residual after a
+            # rejected last trial does not
+            distinct = unique(l.trials)
+            @test r.evaluations == length(distinct)
+            @test length(l.trials) - r.evaluations == (last(distinct) != r.α)
+            @test only(r.residual) == r.α
+            restored += length(l.trials) - r.evaluations
+        end
+        # the loop holds searches whose last trial is rejected
+        @test restored > 100
+    end
+    @testset "the step kinds" begin
+        for step in STEPS
+            l = Edge(R(10)^R(-3.5))
+            r = search(Backtracking(), l, R; step)
+            @test r.code == SUCCESS
+            @test l.edge / 10 * (1 - 100eps(R)) ≤ r.α < l.edge
+        end
+    end
+    @testset "the cap counts the trials of the way back" begin
+        uncapped = Edge(R(10)^R(-4.5))
+        search(Backtracking(), uncapped, R)
+        full = length(unique(uncapped.trials))
+        @test full ≥ 6
+        for maxiter in 1:12
+            l = Edge(R(10)^R(-4.5))
+            r = search(Backtracking(; maxiter), l, R; step = φ′(l, zero(R)))
+            @test r.evaluations == length(unique(l.trials)) == min(maxiter, full)
+            @test (r.code == SUCCESS) == (r.α < l.edge) == (maxiter ≥ 4)
+            @test only(r.residual) == r.α
+        end
+    end
+    @testset "only a better step that passes the test is taken" begin
+        # a merit with its minimum at 1e-7, where the first step is accepted; it rises from there
+        # to the edge, and passes the acceptance test on the way
+        valley = α -> α < R(10)^R(-3.5) ? 1 - (1 - (log10(α) + 7)^2 / 16) / 10 : R(NaN)
+        w = Watched(Line(valley, α -> -R(1e6)), R)
+        r = linesearch(inR(R, Backtracking()), w, -R(1e6), one(R), one(R))
+        @test r.α ≈ 1e-7 rtol = 16eps(R)
+        @test any(α -> valley(r.α) < valley(α) < 1 - R(1e-4) * α * R(1e6), w.atφ)
+        @test r.φ == valley(r.α) && r.code == SUCCESS
+        # the last trial is rejected, and without a shared buffer nothing is evaluated again
+        @test last(w.atφ) != r.α && allunique(w.atφ)
+        # an equal merit is not taken
+        flat = Line(α -> α < R(10)^R(-3.5) ? R(0.5) : R(NaN), α -> -one(R))
+        r = linesearch(inR(R, Backtracking()), flat, -R(1e6), one(R), one(R))
+        @test r.α ≈ 1e-7 rtol = 16eps(R)
+        # and neither is a merit of -Inf, here at the trial 1e-5
+        pit = Line(α -> α < R(5e-6) ? 1 - α * R(1e5) : α < R(5e-5) ? R(-Inf) : R(NaN),
+            α -> -R(1e5))
+        r = search(Backtracking(), pit, R)
+        @test r.code == SUCCESS && 1e-7 < r.α < 5e-6
+        # a merit that is level at 1/2 from about 1e-6 on: 1e-5 and 1e-6 are lower than the first
+        # accepted step 1e-7, and fail the test with c₁ = 0.4
+        level = α -> α < R(5e-4) ? 1 + expm1(-R(1e7) * α) / 2 : R(NaN)
+        c₁, d₀ = R(0.4), -R(5e6)
+        w = Watched(Line(level, α -> d₀ * exp(-R(1e7) * α)), R)
+        r = linesearch(inR(R, Backtracking(; c₁)), w, d₀, one(R), one(R))
+        @test r.α ≈ 1e-7 rtol = 16eps(R)
+        @test r.φ ≤ 1 + c₁ * r.α * d₀
+        @test count(α -> level(α) < r.φ, w.atφ) ≥ 2
+        # against the reference merit 5 the step 1e-6 passes, and 3e-6 and 1e-5 fail
+        r = linesearch(inR(R, Backtracking(; c₁)), w, d₀, one(R), one(R), R(Inf), R(5))
+        @test r.α ≈ 1e-6 rtol = 16eps(R)
+    end
+    @testset "no step with a finite merit" begin
+        w = Watched(Line(α -> R(NaN), α -> -one(R)), R)
+        r = linesearch(inR(R, Backtracking()), w, -one(R), one(R), one(R))
+        @test r.code == LINESEARCH_FAILED
+        @test r.evaluations == length(w.atφ) ≤ 8
+        @test r.α == last(w.atφ) == smallest_step(-one(R), roundoff(one(R)))
+    end
+    @testset "a merit of -Inf is no edge" begin
+        l = Edge(R(10)^R(-2.5), -Inf)
+        r = search(Backtracking(), l, R; step = φ′(l, zero(R)))
+        @test r.code == LINESEARCH_FAILED && r.evaluations == 1
+    end
+end
+
+@testset "a trial with a finite merit is followed by no way back" begin
+    # each merit, its slope, the first step, p and the trials. With p = 0.05 a backtrack shrinks
+    # by more than a factor 10. The last merit is not finite at the first trial, and the trial
+    # before the accepted one is finite.
+    parabola, slope = α -> (α - 1e-3)^2, α -> 2 * (α - 1e-3)
+    for (f, d, α, p, trials) in (
+        (parabola, slope, 1.0, 0.5, [1.0, 1e-1, 1e-2, 1e-3]),
+        (α -> exp(20α) - 30α, α -> 20 * exp(20α) - 30, 1.0, 0.5,
+        [1.0, 0.1, 0.05, 0.021438999252532797]),
+        (α -> 1 - α + 50α^4, α -> -1 + 200α^3, 7.0, 0.5, [7.0, 0.7, 0.35, 0.175]),
+        (parabola, slope, 1.0, 0.05, [1.0, 5e-2, 2.5e-3, 1.25e-4]),
+        (α -> α > 0.5 ? NaN : parabola(α), slope, 1.0, 0.05, [1.0, 1e-1, 5e-3, 2.5e-4]))
+        w = Watched(Line(f, d), Float64)
+        r = search(Backtracking(; p), w, Float64; α)
+        @test r.code == SUCCESS
+        @test length(w.atφ) == length(trials)
+        @test w.atφ ≈ trials rtol = 1e-12
+    end
 end
 
 @testset "a lying φ₀ below every merit gives no success" begin
@@ -1640,9 +1778,16 @@ GeometricSolvers.φ(c::IsbitsCombined, α) = φ(c.lf, α)
 GeometricSolvers.φ′(c::IsbitsCombined, α) = φ′(c.lf, α)
 GeometricSolvers.φφ′(c::IsbitsCombined, α) = (φ(c.lf, α), φ′(c.lf, α))
 
+# An isbits merit that is not finite from the edge on.
+struct IsbitsEdge{R}
+    edge::R
+end
+GeometricSolvers.φ(l::IsbitsEdge, α) = α < l.edge ? 1 - α : oftype(α, NaN)
+GeometricSolvers.φ′(::IsbitsEdge, α) = -one(α)
+
 @testset "the searches are isbits, inferred and allocation-free" begin
     for R in REAL_ELTYPES, m in METHODS,
-        lf in (MoreThuente(R, 1), IsbitsCombined(MoreThuente(R, 1))),
+        lf in (MoreThuente(R, 1), IsbitsCombined(MoreThuente(R, 1)), IsbitsEdge(R(1e-4))),
         step in (STEPS..., -0.5)
         ls, stepr = inR(R, m), inR(R, step)
         φ₀ = φ(lf, zero(R))

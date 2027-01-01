@@ -10,10 +10,17 @@ trial step until the [`sufficient_decrease`](@ref) test
 
 holds, where ``τ`` is the [`roundoff`](@ref) of ``φ(0)``. Each backtrack takes the minimiser of
 the model through ``φ(0)``, ``φ′(0)`` and the last one or two trials, clamped to
-``[0.1 α, p α]``. A trial whose merit is not finite gives no model; the next trial is then the
-smaller of ``0.1 α`` and the geometric mean of ``α`` and the step floor. The search stops at the
-step floor [`smallest_step`](@ref), after two trials at steps below ``\\sqrt{\\mathrm{eps}}``
-whose merit equals ``φ(0)`` bit for bit, or after `maxiter` trials.
+``[0.1 α, p α]``. The search stops at the step floor [`smallest_step`](@ref), after two trials at
+steps below ``\\sqrt{\\mathrm{eps}}`` whose merit equals ``φ(0)`` bit for bit, or after `maxiter`
+trials.
+
+A trial whose merit is not finite, as outside the domain of the residual, gives no model. The
+``k``-th such trial of a search multiplies the step by ``10^{-2^{k-1}}``, that is by ``10^{-1}``,
+``10^{-2}``, ``10^{-4}`` and so on, down to the step floor at most. The step accepted directly
+after such a trial can lie many decades below the edge of the domain. The search then bisects
+between the two steps in ``\\log α`` until they differ by at most a factor 10 or `maxiter` trials
+are spent. It takes a trial of the bisection where its merit is finite, lower than that of the
+best step, and passes the same test, and it returns the best step.
 
 The slope ``φ′(0)`` comes from the step kind: ``-2φ(0)`` for an [`ExactStep`](@ref), one
 evaluation for a [`MeasuredSlope`](@ref), the number itself for a slope passed in. For an
@@ -215,6 +222,32 @@ function lengthen(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, φ_ref::R, �
     return α, φα, Fα, n
 end
 
+# Bisect in log space between the accepted step α, with merit φα and residual Fα, and the step αᵤ
+# of the trial before it, whose merit is not finite, until they differ by at most a factor 10 or
+# the cap on the trials is spent. Return the best step with its merit, residual and evaluation
+# count. A trial is better where its merit is lower and passes the acceptance test; any other trial
+# is the new upper end.
+function approach_edge(ls::Backtracking{R}, lf, step, d₀::R, φ_ref::R, τ_ref::R, α::R,
+        φα::R, Fα, αᵤ::R, trips::Int32, n::Int32) where {R}
+    αₜ = α                                  # the last trial
+    while trips < ls.maxiter && α < R(0.1) * αᵤ
+        trips += Int32(1)
+        αₜ = sqrt(α) * sqrt(αᵤ)
+        φₜ, Fₜ = merit_and_residual(lf, αₜ)
+        n += Int32(1)
+        if isfinite(φₜ) && φₜ < φα && accepts(step, ls, φₜ, φ_ref, d₀, αₜ, τ_ref)
+            α, φα, Fα = αₜ, φₜ, Fₜ
+        else
+            αᵤ = αₜ
+        end
+    end
+    # As in `lengthen`: restore the residual of α in the shared buffer, outside the count n.
+    if shared_trial_residual(lf) && αₜ != α
+        _, Fα = merit_and_residual(lf, α)
+    end
+    return α, φα, Fα, n
+end
+
 reads_reference(::Backtracking) = true
 
 # The step floor and the model read φ₀ and its round-off τ; the acceptance test and the code of
@@ -225,6 +258,7 @@ function search(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, 
     αmin = smallest_step(d₀, τ)
     αₐ, φₐ, Fₐ = α, R(NaN), anchor_residual(lf)    # the last trial, its merit and residual
     αp, φp = R(NaN), R(NaN)
+    cut = R(0.1)           # the factor after the next trial whose merit is not finite
     frozen = 0             # consecutive trials whose merit equals φ₀ bit for bit
     code = LINESEARCH_FAILED
     done = false
@@ -241,6 +275,10 @@ function search(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, 
             if ls.expand && trips == 1 && can_expand(step)
                 αₐ, φₐ, Fₐ, n = lengthen(
                     ls, lf, step, φ₀, d₀, φ_ref, τ_ref, α, φₐ, Fₐ, ceiling, n)
+            elseif αp > α && !isfinite(φp)
+                # the cut from the trial before can end many decades below the edge
+                αₐ, φₐ, Fₐ, n = approach_edge(
+                    ls, lf, step, d₀, φ_ref, τ_ref, α, φₐ, Fₐ, αp, trips, n)
             end
             code = classify(φₐ, φ_ref, τ_ref)
             done = true
@@ -252,10 +290,15 @@ function search(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, 
             code = floor_code(φₐ, φ_ref, τ_ref)
             done = true
         else
-            # a merit that is not finite gives no model: shrink in log space towards the floor,
-            # so that a trial step many decades too long costs log₂ of the decades, not tens
-            αₙ = isfinite(φₐ) ? backtrack_step(φ₀, d₀, α, φₐ, αp, φp, ls.p) :
-                 min(R(0.1) * α, sqrt(α) * sqrt(αmin))
+            # A merit that is not finite gives no model. The cuts by 10, 10², 10⁴, … double their
+            # decades, so that a trial step many decades too long costs log₂ of the decades. The
+            # factor underflows to 0, and the next trial is then the floor.
+            if isfinite(φₐ)
+                αₙ = backtrack_step(φ₀, d₀, α, φₐ, αp, φp, ls.p)
+            else
+                αₙ = cut * α
+                cut *= cut
+            end
             αp, φp, α = α, φₐ, max(αₙ, αmin)
         end
     end

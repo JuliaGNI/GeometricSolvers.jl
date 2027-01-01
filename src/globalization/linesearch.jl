@@ -155,10 +155,11 @@ The result of one [`linesearch`](@ref). It is `isbits` when the residual is.
   `φ_ref` above ``φ(0)`` the change is that from `φ_ref`, so the merit of a `SUCCESS` may be above
   ``φ(0)``, and a non-finite `φ_ref` is `NONFINITE`.
 - `evaluations::Int32`: the evaluations of [`φ`](@ref) and [`φ′`](@ref) together, where a
-  [`φφ′`](@ref) that returns a slope counts as one of each. A search by [`StrongWolfe`](@ref), or
-  by [`Backtracking`](@ref) with `expand = true`, whose trials share one residual buffer evaluates
-  `F` once more at a result step that is not its last trial, to restore `residual`; that
-  evaluation is not counted.
+  [`φφ′`](@ref) that returns a slope counts as one of each. A search by [`StrongWolfe`](@ref) or
+  [`Backtracking`](@ref) whose trials share one residual buffer evaluates `F` once more at a result
+  step that is not its last trial, to restore `residual`; that evaluation is not counted. For
+  [`Backtracking`](@ref) this happens after the longer trials of `expand = true` and after the
+  bisection that follows a trial whose merit is not finite.
 - `residual::Q`: the residual at `α` that gave `φ`; the residual at ``α = 0`` where `φ` is `NaN`;
   `nothing` for a line function with no residual.
 """
