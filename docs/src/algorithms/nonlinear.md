@@ -17,7 +17,7 @@ its globalization. Its keywords are:
 | keyword | default | meaning |
 |:--|:--|:--|
 | `linsolve` | `LUFactorization()` | the [linear solver](@ref linear): a factorisation, [`GMRES`](@ref), [`BiCGStab`](@ref), [`DQGMRES`](@ref) or [`MINRESQLP`](@ref) |
-| `globalization` | `Static()` | the [globalization](@ref globalization): a line search, [`NaturalMonotonicity`](@ref), [`BlockFilter`](@ref), [`DogLeg`](@ref), [`Steihaug`](@ref) or [`LevenbergMarquardt`](@ref) |
+| `globalization` | `Static()` | the [globalization](@ref globalization): a line search, [`NaturalMonotonicity`](@ref), [`BlockFilter`](@ref), [`DogLeg`](@ref), [`Steihaug`](@ref), [`LevenbergMarquardt`](@ref) or [`PseudoTransient`](@ref) |
 | `jacobian` | `nothing` | the Jacobian source: `nothing` (the problem's `J`, else `AutoForwardDiff()`), an ADTypes back end, a callable (`J(x, p)` on a value iterate, `J!(J, x, p)` on an array) except with a matrix-free linear method, or a [`JVPFunction`](@ref) for a matrix-free linear method ([`matrix_free`](@ref)) |
 | `refinement` | `NoRefinement()` | iterative refinement of the direction: [`Refinement`](@ref) or [`GMRESRefinement`](@ref), see [Mixed precision](@ref mixed) |
 | `regularization` | `0` | the diagonal shift ``\mu`` of ``J + \mu I`` |
@@ -72,6 +72,10 @@ blocks of equations have different units or scales, for an array iterate that is
 as the index count of its [`BlockPartition`](@ref) is the length of that iterate. A `Number` or a
 `StaticArray`, and so a [`solve_batch!`](@ref), raises an `ArgumentError`.
 
+[`PseudoTransient`](@ref) takes no reuse, because its shift changes at every step. It also refuses a
+refinement, a [`MINRESQLP`](@ref), a [`KroneckerFactorization`](@ref) and a
+[`LeastSquaresProblem`](@ref).
+
 With `keep_factor = true` as well, the factor and its age survive from one solve of a
 [`NonlinearSolver`](@ref) to the next, as in the steps of an integrator: a solve that ends with
 `SUCCESS` in one step, or with `SUCCESS` after more steps with a last rate ``θ ≤ 10^{-3}``, and
@@ -84,7 +88,8 @@ between two solves, such as with a new step size, passes
 
 ### Regularisation
 
-`regularization = μ` factorises ``J + \mu I`` instead of ``J``. With an
+`regularization = μ` factorises ``J + \mu I`` instead of ``J``, and under a
+[`PseudoTransient`](@ref) with a mass ``M`` it adds ``\mu M`` instead of ``\mu I``. With an
 [`SVDFactorization`](@ref) a singular Jacobian gives the truncated minimum-norm step instead, and
 [`SolverStatus`](@ref) reports the numerical rank in `rank`.
 
@@ -205,7 +210,8 @@ true
 
 - [Globalization](@ref globalization): [`Static`](@ref), [`Backtracking`](@ref),
   [`Bisection`](@ref), [`StrongWolfe`](@ref), [`NaturalMonotonicity`](@ref),
-  [`BlockFilter`](@ref), [`DogLeg`](@ref), [`LevenbergMarquardt`](@ref).
+  [`BlockFilter`](@ref), [`DogLeg`](@ref), [`LevenbergMarquardt`](@ref),
+  [`PseudoTransient`](@ref).
 - [Linear solvers](@ref linear): the factorisations, [`GMRES`](@ref) and the sparse LU.
 - [Composition and preconditioning](@ref composition): [`Additive`](@ref),
   [`Multiplicative`](@ref), [`Repeat`](@ref), [`Switch`](@ref), [`Anderson`](@ref),

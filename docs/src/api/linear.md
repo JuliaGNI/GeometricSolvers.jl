@@ -59,15 +59,16 @@ calls reuse them across Newton steps. [`UMFPACKFactorization`](@ref) builds the 
 package to load: its first `factorize!!` runs UMFPACK's symbolic analysis, and every later one
 reuses it. It raises `ArgumentError` at `init` for any other element type and for a solve with no
 sparse pattern, such as one on a static or scalar iterate, or one whose detected pattern `Newton`
-does not use: under `LevenbergMarquardt`, and under `regularization ≠ 0` where the pattern does
-not hold the whole structural diagonal. These two configurations have a host sparse factor, and
-[`has_sparse_factor`](@ref) names them. A detected pattern is used only where `has_sparse_factor`
-holds and, under a `Newton` `regularization ≠ 0`, only where the pattern holds the whole
-structural diagonal. Everywhere else — `QRFactorization`, `SVDFactorization`, a factor
-precision other than the iterate's, such as `LUFactorization(Float64)` on a `Float32` iterate, an
-`LUFactorization` on a complex iterate, or no `Sparspak` — a detected pattern gives the dense
-factor and a dense Jacobian buffer, as a solve with no pattern does. An explicit
-`jacobian_prototype` outside these configurations and the cuDSS one below raises an error in
+does not use: under `LevenbergMarquardt`, and where the pattern does not hold the shift of the step.
+The shift is the nonzero entries of the mass under `PseudoTransient`, with the identity as the
+default mass, and the whole structural diagonal under `regularization ≠ 0` with any other
+globalization. The Sparspak LU and UMFPACK have a host sparse factor, and
+[`has_sparse_factor`](@ref) names their configurations. A detected pattern is used only where
+`has_sparse_factor` holds and the pattern holds the shift. Everywhere else — `QRFactorization`,
+`SVDFactorization`, a factor precision other than the iterate's, such as `LUFactorization(Float64)`
+on a `Float32` iterate, an `LUFactorization` on a complex iterate, or no `Sparspak` — a detected
+pattern gives the dense factor and a dense Jacobian buffer, as a solve with no pattern does. An
+explicit `jacobian_prototype` outside these configurations and the cuDSS one below raises an error in
 `init_linear` or at the first `factorize!!`.
 When `CUDA` and `CUDSS` are loaded, the `GeometricSolversCUDSSExt` package
 extension builds a cuDSS factor for an `LUFactorization` in the element type of a `CuVector{T}`

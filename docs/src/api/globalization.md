@@ -51,10 +51,13 @@ the factor itself. Three options of `LevenbergMarquardt` are off by default: `up
 of the action, with the acceptance and radius rule of [`DogLeg`](@ref) on the merit ``\|F\|``.
 
 [`PseudoTransient`](@ref) is the pseudo-transient continuation of a [`Newton`](@ref) on a
-[`StationarityProblem`](@ref): each step solves ``(J + I/δ) d = -F`` and is accepted, and the
-pseudo-time step `δ`, which `Newton` keeps in its state, grows as the residual falls. Where
-`E == U`, a small `δ` follows the gradient flow of the action, so the steps leave a saddle that a
-Newton step converges to.
+[`NonlinearProblem`](@ref) or a [`StationarityProblem`](@ref): each step solves
+``(J + (μ + 1/δ) M) d = -F`` with the `mass` ``M`` and is accepted, and the pseudo-time step `δ`,
+which `Newton` keeps in its state, grows as the residual falls. A small `δ` follows the flow
+``M \dot x = -F(x)``, and a zero of a diagonal ``M`` marks an algebraic equation. For a
+`StationarityProblem` with `E == U` and no mass it is the gradient flow of the action, so the steps
+leave a saddle that a Newton step converges to. [`GMRES`](@ref), [`BiCGStab`](@ref) and
+[`DQGMRES`](@ref) take the step without a matrix.
 
 [`NaturalMonotonicity`](@ref) damps the Newton direction by a test in the norm of the simplified
 Newton correction, which a scaling of the equations leaves unchanged where the solve keeps every
