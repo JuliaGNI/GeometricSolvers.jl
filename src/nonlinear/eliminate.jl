@@ -855,7 +855,7 @@ end
     D = dual_type(T, typeof(tag_of(backend, prob, x)), Ny)
     xdual = SVector{N, D}(ntuple(
         i -> seed(zero(D), x[i], ntuple(k -> Y[k] == i, Val(Ny))), Val(N)))
-    return static_jacobian(prob.F(xdual, p)[E_y], Val(Ny), T)
+    return static_jacobian(SVector(prob.F(xdual, p)[E_y]), Val(Ny), T)
 end
 
 @inline function _schur_res_corr_r1(

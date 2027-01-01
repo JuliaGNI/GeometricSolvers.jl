@@ -264,6 +264,28 @@ solve_batch!(X, S, prob, Newton(), p)
 The [documentation](https://JuliaGNI.github.io/GeometricSolvers.jl/dev/) has more examples: problem
 types, factor reuse, mixed precision, composition and preconditioning.
 
+### Visual comparison: Globalization on the Rosenbrock valley
+
+Solving the Rosenbrock stationarity system $\nabla f(x) = 0$ ($a = 1, b = 5$) from
+$x_0 = (-1.2, 1.0)$ highlights how trust-region and line-search globalizations navigate a curved
+valley. `Newton(; globalization = DogLeg())` curves smoothly through the valley and hits machine
+precision in 14 iterations, whereas `Newton(; globalization = Backtracking())` takes smaller
+damped steps along the trough and needs 34 iterations:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://juliagni.github.io/GeometricFigures.jl/animations/solvers/nonlinear_solvers_dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://juliagni.github.io/GeometricFigures.jl/animations/solvers/nonlinear_solvers_light.webp">
+  <img alt="Iterate paths and residual norms for Newton with DogLeg trust-region globalization versus Backtracking line search on the Rosenbrock stationarity system: DogLeg reaches machine precision in 14 iterations compared with 34 for Backtracking." src="https://juliagni.github.io/GeometricFigures.jl/animations/solvers/nonlinear_solvers_light.webp" width="100%">
+</picture>
+
+Reproduce this animation from the repository root (requiring `img2webp` on `PATH`, or pass
+`--keyframes-only` for static PNGs):
+
+```sh
+julia --startup-file=no --project=scripts -e 'using Pkg; Pkg.instantiate()'
+julia --startup-file=no --project=scripts scripts/readme_animations.jl --results-dir results
+```
+
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for git-hook setup and usage.
