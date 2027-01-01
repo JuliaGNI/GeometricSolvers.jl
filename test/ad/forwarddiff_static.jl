@@ -10,12 +10,12 @@ using ADTypes: AutoFiniteDiff, AutoForwardDiff
 using ForwardDiff: ForwardDiff
 using JET: JET, @test_opt
 using KernelAbstractions: KernelAbstractions, @Const, @index, @kernel
-using StaticArrays: MMatrix, MVector, SMatrix, SVector
+using StaticArrays: MMatrix, MVector, SMatrix, SVector, SizedVector
 using Test
 
 using GeometricSolvers
-using GeometricSolvers: JacobianFunction, NonlinearProblem, dual_partial, dual_type,
-                        jacobian!!,
+using GeometricSolvers: JacobianFunction, NonlinearProblem, _inner_jac_yy_r1, dual_partial,
+                        dual_type, jacobian!!,
                         jvp!!, mul!!, prepare_ad, seed, tag_of
 
 include("../helpers/matrix.jl")
@@ -272,11 +272,28 @@ end
     @test min_allocated(jacobian!!, nothing, nothing, prob, x, p) == 0
 
     # a residual that returns an `MVector` costs no more: the entries are read out of line, and the
-    # mutable vector does not travel there
+    # mutable vector does not travel there. Under code coverage the residual's own `MVector` escapes
+    # to the heap, so the check is skipped where a run collects coverage.
     prob_mv = NonlinearProblem((z, q) -> MVector(q .* z))
     @test @inferred(jacobian!!(nothing, AutoForwardDiff(), prob_mv, x, p)) ==
           r1_scaled_jacobian(x, p)
-    @test min_allocated(jacobian!!, nothing, AutoForwardDiff(), prob_mv, x, p) == 0
+    if Base.JLOptions().code_coverage == 0
+        @test min_allocated(jacobian!!, nothing, AutoForwardDiff(), prob_mv, x, p) == 0
+    end
+end
+
+# The entries are read off an `SVector`, so each caller converts a residual of another static vector
+# type: the whole Jacobian, and the block that the elimination of variables reads.
+@testset "the static vector type of the residual does not change the Jacobian, $T" for T in ELTYPES
+    x, p = r1_inputs(T, N_STATIC)
+    perm = r1_shift(T, N_STATIC)
+    J = r1_coupled_jacobian(x, p, perm)
+    Y, E = SVector(3, 1), SVector(2, 3)
+    for V in (SVector, MVector, SizedVector{N_STATIC})
+        prob = NonlinearProblem((z, q) -> V(R1Coupled(perm)(z, q)))
+        @test jacobian!!(nothing, AutoForwardDiff(), prob, x, p) == J
+        @test _inner_jac_yy_r1(AutoForwardDiff(), prob, x, p, Y, E) == J[E, Y]
+    end
 end
 
 # The `Number` iterate — `n = 1` — has a Jacobian that is a `Number` and not a `1 × 1` matrix, so
