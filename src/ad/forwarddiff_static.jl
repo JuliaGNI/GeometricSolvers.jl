@@ -51,13 +51,16 @@ function jacobian!!(::Nothing, backend::AutoForwardDiff, prob, x::StaticVector{N
         p) where {N, T}
     D = dual_type(T, typeof(tag_of(backend, prob, x)), N)
     xdual = SVector{N, D}(ntuple(j -> seed(zero(D), x[j], ntuple(==(j), Val(N))), Val(N)))
-    return static_jacobian(prob.F(xdual, p), Val(N), T)
+    return static_jacobian(SVector(prob.F(xdual, p)), Val(N), T)
 end
 
 # The `M × N` Jacobian of `rdual`, the residual of a dual iterate seeded along `x`: entry `(i, j)`
 # is partial `j` of residual entry `i`, and `M` is a type parameter of `rdual` so that the matrix
-# type is inferred.
-@inline function static_jacobian(rdual::StaticVector{M, D}, ::Val{N}, ::Type{T}) where {
+# type is inferred. It stays out of line: `jacobian_partial` guards every real component of every
+# entry, and with those guards inlined into it a large batched `ComplexF32` kernel does not compile
+# on Metal (issue #317). `rdual` is an `SVector`, because a mutable vector passed out of line is
+# allocated on the heap.
+@noinline function static_jacobian(rdual::SVector{M, D}, ::Val{N}, ::Type{T}) where {
         M, D, N,
         T}
     return SMatrix{M, N, T, M * N}(
