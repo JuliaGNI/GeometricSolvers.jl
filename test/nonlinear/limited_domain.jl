@@ -1,6 +1,8 @@
 using GeometricSolvers
 using Test
 
+include("../helpers/matrix.jl")
+
 # The residual `f` where `inside(x)` holds, and `value * x` elsewhere.
 struct Guarded{F, D, V}
     f::F
@@ -32,8 +34,7 @@ function at_root(x, status)
     status.code == SUCCESS && all(t -> isapprox(t, 1; rtol = 10 * sqrt(eps(typeof(t)))), x)
 end
 
-@testset "Backtracking reaches the root behind the edge of the domain, $T" for T in (
-    Float32, Float64)
+@testset "Backtracking reaches the root behind the edge of the domain, $T" for T in REAL_ELTYPES
     for value in (NaN, Inf)
         # the edge lies between 0.6 and 4e-7 of the first Newton step
         for (f, x₀) in ((logs, 5), (logs, 1000), (inverse, 5.3), (inverse, 137),
@@ -58,7 +59,7 @@ end
     end
 end
 
-@testset "a predicate inside the residual, $T" for T in (Float32, Float64)
+@testset "a predicate inside the residual, $T" for T in REAL_ELTYPES
     # without its predicate this residual is finite outside, and has the root -1 there
     twin(x) = (x .- 1) .* (x .+ 1) ./ 4
     for g in (Backtracking(), StrongWolfe(), DogLeg())

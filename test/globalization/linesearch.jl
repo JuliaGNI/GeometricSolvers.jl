@@ -1051,8 +1051,7 @@ function GeometricSolvers.merit_and_residual(l::Edge, α)
     return φ(l, α), l.buffer
 end
 
-@testset "Backtracking approaches the edge of the domain of the merit, $R" for R in (
-    Float32, Float64)
+@testset "Backtracking approaches the edge of the domain of the merit, $R" for R in REAL_ELTYPES
     @testset "the trials of one search" begin
         # the cuts from 1 by 10, 10² and 10⁴, then the geometric means of the two ends
         l = Edge(R(10)^R(-4.5))
