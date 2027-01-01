@@ -43,6 +43,7 @@ export TF32, FP16, BF16
 export jacobi_eigen
 export Static, Backtracking, Bisection, StrongWolfe, DogLeg, LevenbergMarquardt, Steihaug
 export PseudoTransient
+export NaturalMonotonicity
 export MINRESQLP
 export BiCGStab, DQGMRES
 export GMRES, AbstractForcingTerm, EisenstatWalkerChoice2, EisenstatWalkerChoice1,
@@ -125,6 +126,7 @@ include("globalization/dogleg.jl")
 include("globalization/steihaug.jl")
 include("globalization/levenbergmarquardt.jl")
 include("globalization/pseudotransient.jl")
+include("globalization/naturalmonotonicity.jl")
 include("nonlinear/solver.jl")
 include("nonlinear/refinement.jl")
 include("nonlinear/newton.jl")

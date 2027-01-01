@@ -60,6 +60,7 @@ end
 """
     init_globalization(g, x)
     init_globalization(g, linsolve, x)
+    init_globalization(g, linsolve, x, Fx)
 
 Allocate the workspace named tuple for globalization method `g` at iterate `x` through
 [`buffer(x)`](@ref buffer): `(; xt, Ft)` for [`Static`](@ref), `(; xt, Ft, Jv)` for a
@@ -68,8 +69,11 @@ share the storage of `s` and `Jg` for a square problem, and
 `(; Jδ, xt, Ft, R₀, c₀, R, c, d_diag, w)` for [`LevenbergMarquardt`](@ref), whose stacked slots
 `R₀` to `w` are `nothing` where the step reads the SVD factor and not the stacked solve. In R1
 every slot is `nothing`; in R3 each slot is a preallocated array like `x`. The method with
-`linsolve` is the one `Newton` calls; it takes the linear method of the solve into account, and
-for any `g` but `LevenbergMarquardt` it is the method without it.
+`linsolve` takes the linear method of the solve into account, and for any `g` but
+`LevenbergMarquardt` it is the method without it. The method with the residual `Fx` is the one
+`Newton` calls: it gives the residual-shaped slots the length of `Fx`.
+[`NaturalMonotonicity`](@ref) has this method only, with the workspace `(; xt, Ft, ct)`, where `ct`
+holds the simplified correction of a trial.
 """
 @inline init_globalization(::Static, x) = (; xt = buffer(x), Ft = buffer(x))
 @inline init_globalization(::LineSearch, x) = (;
