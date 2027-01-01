@@ -249,7 +249,7 @@ end
     τ = roundoff(φ_ref)
     for (φ₁, code) in ((φ_ref - 2τ, SUCCESS), (φ_ref - τ / 2, STALLED), (
         φ_ref - τ, STALLED))
-        # a demand of 10⁻¹² φ′(0) = -10⁻¹² is below τ
+        # the demand c₁ φ′(0) = -10⁻²⁰ is below τ in magnitude
         lf = Line(α -> α > 0 ? φ₁ : one(R), α -> -one(R))
         r = referenced(Backtracking(; c₁ = 1e-20), lf, R, φ_ref)
         @test (r.α, r.φ, r.code) === (one(R), φ₁, code)
