@@ -97,10 +97,15 @@ end
 end
 
 @testset "a start outside, and a constant NaN" begin
-    for g in (Backtracking(), StrongWolfe(), DogLeg())
-        x, status = solve(NonlinearProblem(Guarded(logs, positive, NaN)), -5.0, newton(g))
+    for T in REAL_ELTYPES, g in (Backtracking(), StrongWolfe(), DogLeg()),
+        value in (NaN, Inf),
+        x₀ in (T(-5), SVector{3, T}(5, -4, 6), T[5, -4, 6])
+        x, status = solve(
+            NonlinearProblem(Guarded(logs, positive, value)), copy(x₀), newton(g))
         @test status.code == NONFINITE
-        @test x == -5
+        @test x == x₀
+        @test x isa typeof(x₀)
+        @test !isfinite(status.fnorm)
     end
     # the derivative of a constant NaN is zero, which the solve takes for a stationarity point
     x, status = solve(StationarityProblem(constant_action), [5.0, 4.0, 6.0],

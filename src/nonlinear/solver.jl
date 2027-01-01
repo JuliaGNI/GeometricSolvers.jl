@@ -305,8 +305,9 @@ values of `x₀` and the values of `p`, and the type of `p` within the limits th
 solver.options)` solves with parameters `p` of a type other than those of [`init`](@ref).
 
 At the start of each call, `solve!!` evaluates `Fx = residual!!(residual_buffer(state), prob, x₀,
-p)` and `fnorm₀ = rnorm(Fx)`, and calls [`start!!`](@ref) once, which resets the per-solve state
-of the method (the reuse age and the stalled flag under factor reuse, unless a [`Newton`](@ref)
+p)` and its norm `fnorm₀ = rnorm(Fx)`, converted to the real type of `options`, and calls
+[`start!!`](@ref) once, which resets the per-solve state of the method (the reuse age and the
+stalled flag under factor reuse, unless a [`Newton`](@ref)
 with `keep_factor = true` keeps them from the last solve, the radius under [`DogLeg`](@ref), the
 damping parameter under [`LevenbergMarquardt`](@ref), the pseudo-time step under
 [`PseudoTransient`](@ref), the estimate of the nonlinearity under [`NaturalMonotonicity`](@ref),
@@ -403,7 +404,8 @@ function solve!!(
     check_options(eltype(x₀), options)
     x = x₀
     Fx = primal_residual!!(residual_buffer(state), prob, x, p)
-    fnorm₀ = rnorm(Fx)
+    # the residual `NaN * x` of a start outside the domain is in `Float64` for a `Float32` value `x`
+    fnorm₀ = R(rnorm(Fx))
     state = start!!(state, method, prob, x, Fx, p, fnorm₀)
     status₀ = SolverStatus{R}(SUCCESS, Int32(0), fnorm₀, zero(R), Int32(0), false, false)
     if !isfinite(fnorm₀)

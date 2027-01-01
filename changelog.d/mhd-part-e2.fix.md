@@ -6,7 +6,7 @@
   the two ends differ by at most a factor 10. A search whose trials all have a finite merit takes
   the same trials as before. The manual has a section on a residual with a limited domain: the
   residual returns `NaN * x` outside, and an action `NaN` times a sum over its argument.
-- **A line search takes a residual whose trial value has another number type.** For a `Float32`
-  scalar or `SVector` `x`, the residual `NaN * x` of a point outside is a `Float64` value, and
-  `StrongWolfe` threw a `MethodError` after such a trial. The merit of a trial now has the real type
-  of the residual at the start of the step.
+- **A solve takes a residual that is `NaN * x` outside its domain in `Float32` too.** For a
+  `Float32` scalar or `SVector` `x` this is a `Float64` value. `StrongWolfe` threw a `MethodError`
+  after such a trial, and so did a solve from a start outside. The merit of a trial now has the
+  real type of the residual at the start of the step, and a start outside returns `NONFINITE`.
