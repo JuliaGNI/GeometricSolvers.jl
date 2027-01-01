@@ -3,6 +3,7 @@
 using Adapt: Adapt
 using GPUArraysCore: GPUArraysCore
 using KernelAbstractions: @index, @kernel, get_backend, synchronize
+using LinearAlgebra: Diagonal, SymTridiagonal, mul!
 using Metal: Metal
 using StaticArrays: SMatrix, SVector
 using Test
@@ -417,6 +418,35 @@ end
     end
 end
 
+# `BlockFilter` on two coupled fields of 20 points each, whose first step is damped: an R3 solve on an
+# `MtlArray` against the same solve on the host.
+metal_fields!(y, x, K) = (mul!(y, K, atan.(x .- 1)); y)
+metal_fields_jacobian!(J, x, K) = (J .= K ./ (1 .+ (transpose(x) .- 1) .^ 2); J)
+
+@testset "Metal: BlockFilter" begin
+    if Metal.functional() && !on_virtual_gpu()
+        GPUArraysCore.allowscalar(false)
+        n = 20
+        L = Matrix(SymTridiagonal(fill(4.0f0, n), fill(-1.0f0, n - 1)))
+        C = Matrix(Diagonal(fill(0.5f0, n)))
+        K = [L -C; 0.01f0*C 0.01f0*L]
+        x₀ = [fill(4.0f0, n); fill(0.9f0, n)]
+        prob = NonlinearProblem(metal_fields!, metal_fields_jacobian!)
+        m = Newton(; globalization = BlockFilter(BlockPartition(2n, 2; overlap = 0)))
+        tolerances = (; f_abstol = 0, f_reltol = 1.0f-5)
+        x_cpu, status_cpu = solve(prob, x₀, m, K; tolerances...)
+        x, status = solve(prob, Metal.MtlArray(x₀), m, Metal.MtlArray(K); tolerances...)
+        @test x isa Metal.MtlVector{Float32}
+        @test status_cpu.code == status.code == SUCCESS
+        @test maximum(abs, Array(x) .- x_cpu) ≤ 1.0f-3
+        @test maximum(abs, Array(x) .- 1) ≤ 1.0f-3
+    elseif Metal.functional()
+        @test_skip on_virtual_gpu()  # issue #34
+    else
+        @test_skip Metal.functional()
+    end
+end
+
 # `NaturalMonotonicity` on the Rosenbrock system from eight starts, whose first steps are damped:
 # the R2 kernel of `solve_batch!` against the same batch on the host, and an R3 `MtlArray` solve.
 metal_rosen(x, p) = SVector(10 * (x[2] - x[1]^2), 1 - x[1])
@@ -451,6 +481,18 @@ end
         @test x isa Metal.MtlVector{Float32}
         @test status.code == SUCCESS
         @test maximum(abs, Array(x) .- 1) ≤ 1.0f-3
+
+        # rejected and stalled `x₊ == x` branches on `MtlArray` without scalar indexing
+        unmoved! = NonlinearProblem(
+            (y, x, p) -> (y .= one(Float32); y), (J, x, p) -> (J .= p; J))
+        x_stall, st_stall = solve(
+            unmoved!, Metal.MtlArray(ones(Float32, 2)), m,
+            Metal.MtlArray(Float32[4/eps(Float32) 0; 0 4/eps(Float32)]))
+        @test st_stall.code == STALLED && Array(x_stall) == Float32[1, 1]
+        x_fail, st_fail = solve(
+            unmoved!, Metal.MtlArray(ones(Float32, 2)), m,
+            Metal.MtlArray(Float32[1 0; 0 1]))
+        @test st_fail.code == LINESEARCH_FAILED && Array(x_fail) == Float32[1, 1]
     elseif Metal.functional()
         @test_skip on_virtual_gpu()  # issue #34
     else

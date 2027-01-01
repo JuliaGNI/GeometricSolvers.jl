@@ -17,7 +17,7 @@ its globalization. Its keywords are:
 | keyword | default | meaning |
 |:--|:--|:--|
 | `linsolve` | `LUFactorization()` | the [linear solver](@ref linear): a factorisation, [`GMRES`](@ref), [`BiCGStab`](@ref), [`DQGMRES`](@ref) or [`MINRESQLP`](@ref) |
-| `globalization` | `Static()` | the [globalization](@ref globalization): a line search, [`NaturalMonotonicity`](@ref), [`DogLeg`](@ref), [`Steihaug`](@ref) or [`LevenbergMarquardt`](@ref) |
+| `globalization` | `Static()` | the [globalization](@ref globalization): a line search, [`NaturalMonotonicity`](@ref), [`BlockFilter`](@ref), [`DogLeg`](@ref), [`Steihaug`](@ref) or [`LevenbergMarquardt`](@ref) |
 | `jacobian` | `nothing` | the Jacobian source: `nothing` (the problem's `J`, else `AutoForwardDiff()`), an ADTypes back end, a callable (`J(x, p)` on a value iterate, `J!(J, x, p)` on an array) except with a matrix-free linear method, or a [`JVPFunction`](@ref) for a matrix-free linear method ([`matrix_free`](@ref)) |
 | `refinement` | `NoRefinement()` | iterative refinement of the direction: [`Refinement`](@ref) or [`GMRESRefinement`](@ref), see [Mixed precision](@ref mixed) |
 | `regularization` | `0` | the diagonal shift ``\mu`` of ``J + \mu I`` |
@@ -65,6 +65,12 @@ current iterate. It applies from a distant start where the scaling of the equati
 change the steps, with a factorisation of a square Jacobian in at least the element type of the
 iterate. It also refuses a refinement, `regularization > 0`, a matrix-free linear method, a
 [`KroneckerFactorization`](@ref) and a [`LeastSquaresProblem`](@ref).
+
+[`BlockFilter`](@ref) takes no reuse, and it also refuses a matrix-free linear method, a
+[`KroneckerFactorization`](@ref) and a [`LeastSquaresProblem`](@ref). It applies to a system whose
+blocks of equations have different units or scales, for an array iterate that is not static, as long
+as the index count of its [`BlockPartition`](@ref) is the length of that iterate. A `Number` or a
+`StaticArray`, and so a [`solve_batch!`](@ref), raises an `ArgumentError`.
 
 With `keep_factor = true` as well, the factor and its age survive from one solve of a
 [`NonlinearSolver`](@ref) to the next, as in the steps of an integrator: a solve that ends with
@@ -198,8 +204,8 @@ true
 ## Methods on the other pages
 
 - [Globalization](@ref globalization): [`Static`](@ref), [`Backtracking`](@ref),
-  [`Bisection`](@ref), [`StrongWolfe`](@ref), [`NaturalMonotonicity`](@ref), [`DogLeg`](@ref),
-  [`LevenbergMarquardt`](@ref).
+  [`Bisection`](@ref), [`StrongWolfe`](@ref), [`NaturalMonotonicity`](@ref),
+  [`BlockFilter`](@ref), [`DogLeg`](@ref), [`LevenbergMarquardt`](@ref).
 - [Linear solvers](@ref linear): the factorisations, [`GMRES`](@ref) and the sparse LU.
 - [Composition and preconditioning](@ref composition): [`Additive`](@ref),
   [`Multiplicative`](@ref), [`Repeat`](@ref), [`Switch`](@ref), [`Anderson`](@ref),

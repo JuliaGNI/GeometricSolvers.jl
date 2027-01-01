@@ -311,11 +311,11 @@ stalled flag under factor reuse, unless a [`Newton`](@ref)
 with `keep_factor = true` keeps them from the last solve, the radius under [`DogLeg`](@ref), the
 damping parameter under [`LevenbergMarquardt`](@ref), the pseudo-time step under
 [`PseudoTransient`](@ref), the estimate of the nonlinearity under [`NaturalMonotonicity`](@ref),
-and the anchor merit of a line search). Every return goes through
-[`finish!!`](@ref), and `solve!!` returns the triple that `finish!!` returns. The residual test
-reads the [`StoppingNorm`](@ref) of `options`: under [`MaxNorm`](@ref), `solve!!` takes one
-[`rmaxnorm`](@ref) of the residual at the start and after each step that reaches the test, and
-`status.fnorm` stays the 2-norm of the residual.
+the filter and the scales under [`BlockFilter`](@ref), and the anchor merit of a line search).
+Every return goes through [`finish!!`](@ref), and `solve!!` returns the triple that `finish!!`
+returns. The residual test reads the [`StoppingNorm`](@ref) of `options`: under
+[`MaxNorm`](@ref), `solve!!` takes one [`rmaxnorm`](@ref) of the residual at the start and after
+each step that reaches the test, and `status.fnorm` stays the 2-norm of the residual.
 
 When `fnorm₀` is not finite — an entry of `Fx` is not finite, or `‖F‖` is above `floatmax` — it
 returns `NONFINITE` with `0` iterations. When the residual test of [`Options`](@ref) already holds

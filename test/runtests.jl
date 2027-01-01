@@ -46,6 +46,7 @@ const TESTS = [
         "LevenbergMarquardt" => "globalization/levenbergmarquardt.jl",
         "PseudoTransient" => "globalization/pseudotransient.jl",
         "NaturalMonotonicity" => "globalization/naturalmonotonicity.jl",
+        "BlockFilter" => "globalization/blockfilter.jl",
         "Nonlinear problem" => "nonlinear/problem.jl",
         "Stationarity problem" => "nonlinear/stationarity.jl",
         "Reparametrized problem" => "nonlinear/reparametrized.jl",

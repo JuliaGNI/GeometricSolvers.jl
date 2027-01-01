@@ -76,7 +76,8 @@ every slot is `nothing`; in R3 each slot is a preallocated array like `x`. The m
 `LevenbergMarquardt` it is the method without it. The method with the residual `Fx` is the one
 `Newton` calls: it gives the residual-shaped slots the length of `Fx`.
 [`NaturalMonotonicity`](@ref) has this method only, with the workspace `(; xt, Ft, ct)`, where `ct`
-holds the simplified correction of a trial.
+holds the simplified correction of a trial. [`BlockFilter`](@ref) has this method only too, and its
+workspace is a mutable struct that also holds the filter and the scales of the blocks.
 """
 @inline init_globalization(::Static, x) = (; xt = buffer(x), Ft = buffer(x))
 @inline init_globalization(::LineSearch, x) = (;
@@ -86,6 +87,12 @@ holds the simplified correction of a trial.
 # allocates the stacked buffers only for the paths that read them — takes the method; any other
 # globalization has the workspace above.
 @inline init_globalization(g, ::LinearMethod, x) = init_globalization(g, x)
+
+# What a solve tells the workspace `g` of a globalization: `open_workspace!` at its start, and
+# `close_workspace!` at its end. Only a workspace that carries data from step to step, as that of a
+# `BlockFilter` does, has methods of its own.
+@inline open_workspace!(g) = nothing
+@inline close_workspace!(g) = nothing
 
 # The merit that a solver carries in its state for a `Backtracking` with `nonmonotone > 0`: the
 # merit `φ = norm2(F)` of the current residual, the average `C` of the merits of the iterates,

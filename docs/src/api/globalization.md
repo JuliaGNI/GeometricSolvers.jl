@@ -59,10 +59,16 @@ Newton correction, which a scaling of the equations leaves unchanged where the s
 direction. Each trial solves with the factor of the step, and `Newton` keeps the estimate that
 predicts the next damping in its state.
 
+[`BlockFilter`](@ref) backtracks along the Newton direction until the trial improves at least one
+block of the residual against the current iterate, and at least one against each entry of a filter,
+which holds the block norms of earlier iterates. The blocks are the owner sets of a
+[`BlockPartition`](@ref), and `Newton` keeps the filter in its state.
+
 ```@docs
 DogLeg
 LevenbergMarquardt
 Steihaug
 PseudoTransient
 NaturalMonotonicity
+BlockFilter
 ```
