@@ -273,10 +273,10 @@ end
 
     # a residual that returns an `MVector` costs no more: the entries are read out of line, and the
     # mutable vector does not travel there
-    mutable = NonlinearProblem((z, q) -> MVector(q .* z))
-    @test @inferred(jacobian!!(nothing, AutoForwardDiff(), mutable, x, p)) ==
+    prob_mv = NonlinearProblem((z, q) -> MVector(q .* z))
+    @test @inferred(jacobian!!(nothing, AutoForwardDiff(), prob_mv, x, p)) ==
           r1_scaled_jacobian(x, p)
-    @test min_allocated(jacobian!!, nothing, AutoForwardDiff(), mutable, x, p) == 0
+    @test min_allocated(jacobian!!, nothing, AutoForwardDiff(), prob_mv, x, p) == 0
 end
 
 # The `Number` iterate — `n = 1` — has a Jacobian that is a `Number` and not a `1 × 1` matrix, so
