@@ -60,9 +60,9 @@ Newton's method for [`NonlinearProblem`](@ref), [`StationarityProblem`](@ref) an
 matrix-free [`GMRES`](@ref), [`BiCGStab`](@ref), [`DQGMRES`](@ref) and [`MINRESQLP`](@ref), or
 [`KroneckerFactorization`](@ref) for the stage system of an implicit Runge–Kutta method),
 globalization `globalization` ([`Static`](@ref), [`Backtracking`](@ref), [`Bisection`](@ref),
-[`StrongWolfe`](@ref), the affine-invariant damping [`NaturalMonotonicity`](@ref), the trust
-regions [`DogLeg`](@ref) and [`Steihaug`](@ref), the damped
-step [`LevenbergMarquardt`](@ref) or, for a [`StationarityProblem`](@ref), the pseudo-transient
+[`StrongWolfe`](@ref), the affine-invariant damping [`NaturalMonotonicity`](@ref), the filter on
+block norms [`BlockFilter`](@ref), the trust regions [`DogLeg`](@ref) and [`Steihaug`](@ref), the
+damped step [`LevenbergMarquardt`](@ref) or, for a [`StationarityProblem`](@ref), the pseudo-transient
 continuation [`PseudoTransient`](@ref)), Jacobian selector `jacobian`, iterative refinement
 `refinement` ([`NoRefinement`](@ref), [`Refinement`](@ref) or [`GMRESRefinement`](@ref)),
 diagonal regularisation `regularization`, and factor-reuse period `reuse`.
@@ -88,12 +88,16 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
   A line-search step on a state that no `start!!` saw, or that `solve!!` returned, returns
   `NONFINITE` and keeps its iterate, and so does a [`LevenbergMarquardt`](@ref) step, whose
   damping parameter that state holds as `NaN`, a [`PseudoTransient`](@ref) step, whose
-  pseudo-time step it holds as `NaN`, and a [`NaturalMonotonicity`](@ref) step, whose estimate
-  of the nonlinearity it holds as `NaN`. A `NaturalMonotonicity` takes no `reuse`, no
-  refinement, no `regularization > 0`, and no linear method that is matrix-free
-  ([`matrix_free`](@ref)) or a [`KroneckerFactorization`](@ref), and the constructor raises an
-  `ArgumentError`; [`init_state`](@ref) raises one for a factorisation precision below the
-  element type of the iterate and for a [`LeastSquaresProblem`](@ref).
+  pseudo-time step it holds as `NaN`, a [`NaturalMonotonicity`](@ref) step, whose estimate
+  of the nonlinearity it holds as `NaN`, and a [`BlockFilter`](@ref) step, whose filter it holds
+  closed. A `NaturalMonotonicity` takes no `reuse`, no refinement, no `regularization > 0`, and no
+  linear method that is matrix-free ([`matrix_free`](@ref)) or a
+  [`KroneckerFactorization`](@ref), and the constructor raises an `ArgumentError`;
+  [`init_state`](@ref) raises one for a factorisation precision below the element type of the
+  iterate and for a [`LeastSquaresProblem`](@ref). A `BlockFilter` takes no `reuse` and
+  refuses the same linear methods as a `NaturalMonotonicity`, and the constructor raises an
+  `ArgumentError`; `init_state` raises one for a `LeastSquaresProblem`, for an iterate that is a
+  `Number` or a `StaticArray`, and for a partition of another length than the iterate.
 - `jacobian::J`: `nothing` (use `prob.J` when present, or `AutoForwardDiff()` otherwise), an
   `AbstractADType`, or a custom Jacobian callable: `J(x, p)`, which returns the Jacobian, on a
   value iterate (a `Number` or a `StaticArray`), and `J!(J, x, p)`, which writes it into `J`, on
@@ -204,8 +208,8 @@ that takes either of them with any other linear method, or a `preconditioner` wi
 raises an `ArgumentError`. A `Newton` with a matrix-free linear method ([`matrix_free`](@ref))
 forms no factor, so it takes no `reuse`, except a `GMRES` with a preconditioner, where `reuse` is
 the period of its refresh, no [`Refinement`](@ref), no [`LevenbergMarquardt`](@ref), no
-[`PseudoTransient`](@ref) and no [`NaturalMonotonicity`](@ref) globalization, and a
-[`DogLeg`](@ref) needs an unrestarted `GMRES` without a preconditioner and with
+[`PseudoTransient`](@ref), no [`NaturalMonotonicity`](@ref) and no [`BlockFilter`](@ref)
+globalization, and a [`DogLeg`](@ref) needs an unrestarted `GMRES` without a preconditioner and with
 `basis_eltype = Nothing`, or a `MINRESQLP`. A
 [`Steihaug`](@ref) globalization needs a `MINRESQLP`. A [`JVPFunction`](@ref) in `jacobian` needs
 a matrix-free linear method, because a factorising method needs a Jacobian matrix. Each refusal
@@ -281,6 +285,14 @@ struct Newton{L, G, J, RF, R <: Real, K <: Union{Nothing, Int32},
                 throw(ArgumentError("Newton with a NaturalMonotonicity globalization needs a factor of the Jacobian, which GMRES, BiCGStab, DQGMRES and MINRESQLP do not form"))
             linsolve isa KroneckerFactorization &&
                 throw(ArgumentError("Newton with a NaturalMonotonicity globalization takes no KroneckerFactorization"))
+        end
+        if globalization isa BlockFilter
+            reuse === nothing ||
+                throw(ArgumentError("Newton with a BlockFilter globalization takes no reuse"))
+            matrix_free(linsolve) &&
+                throw(ArgumentError("Newton with a BlockFilter globalization needs a factorising linear method, not GMRES, BiCGStab, DQGMRES or MINRESQLP"))
+            linsolve isa KroneckerFactorization &&
+                throw(ArgumentError("Newton with a BlockFilter globalization takes no KroneckerFactorization"))
         end
         if linsolve isa MINRESQLP
             reuse === nothing ||
@@ -1290,6 +1302,7 @@ end
         is_mixed(m, eltype(x)) && throw(ArgumentError(
             "Newton with a NaturalMonotonicity globalization takes no factorisation precision below the element type of the iterate: its estimate divides the error of a solve by the square of the damping"))
     end
+    m.globalization isa BlockFilter && check_block_filter(m.globalization, prob, x)
     m.linsolve isa MINRESQLP && return init_minresqlp_state(m, m.linsolve, prob, x, p)
     matrix_free(m.linsolve) && return init_gmres_state(m, m.linsolve, prob, x, p)
     m.linsolve isa KroneckerFactorization &&
@@ -1424,16 +1437,17 @@ stage of a [`GMRESRefinement`](@ref) forms for each Krylov vector `v`, in the wo
 @inline preconditioned_buffer(refbuf::GMRESIRBuffer) = refbuf.z
 @inline preconditioned_buffer(refbuf) = nothing
 
-# The per-solve reset that every `Newton` method shares: the rule state, the anchor merit of a
-# line search, the promotion flags, the diagnostics and the pairs of a `BroydenUpdate`, which a
-# solve does not take over from the last one. Under `keep_factor = true` the rule state
-# is the one that the last `finish!!` left, so the first step reuses the factor that it kept, and
-# the diagnostics keep the rank of the last fresh factor, which the rate test reads along it. That
-# factor may be one that the last solve dropped, after a solve that kept no factor or after
-# `refactorize = true`: the first step then factorises afresh, and only a solve that ends with no
-# step reports the dropped factor's rank.
+# The per-solve reset that every `Newton` method shares: the workspace of the globalization where it
+# carries data between steps, the rule state, the anchor merit of a line search, the promotion flags,
+# the diagnostics and the pairs of a `BroydenUpdate`, which a solve does not take over from the last
+# one. Under `keep_factor = true` the rule state is the one that the last `finish!!` left, so the
+# first step reuses the factor that it kept, and the diagnostics keep the rank of the last fresh
+# factor, which the rate test reads along it. That factor may be one that the last solve dropped,
+# after a solve that kept no factor or after `refactorize = true`: the first step then factorises
+# afresh, and only a solve that ends with no step reports the dropped factor's rank.
 @inline function newton_start!!(state::NewtonState, m::Newton, x, Fx, fnorm₀)
     R = real(eltype(x))
+    open_workspace!(state.g)
     m.keep_factor || (state = with_rule(state, reset_rule(state.rule, m.globalization)))
     state = with_merit(state, start_merit(m.globalization, Fx), fnorm₀)
     state = with_mixed(state, false, Int32(0))
@@ -1460,11 +1474,13 @@ end
 
 # The state that `solve!!` returns carries the merit and the norm of `init_state` again. A step on
 # it without `start!!` reads nothing that the solve left: a line-search step fails closed with
-# `NONFINITE`, and any other step takes `‖Fx‖` from the residual it is given. `finish!!` copies the
+# `NONFINITE`, and so does a step whose globalization keeps a rule state or a workspace that is closed
+# here; any other step takes `‖Fx‖` from the residual it is given. `finish!!` copies the
 # diagnostics of the last factorisation into the returned `SolverStatus`; this is the close that
 # every `Newton` method shares.
 @inline function newton_finish!!(
         state::NewtonState, m::Newton, x, status::SolverStatus{R}) where {R}
+    close_workspace!(state.g)
     d = state.diag
     st = SolverStatus{R}(
         status.code, Int16(0), status.iterations, status.fnorm, status.stepnorm,

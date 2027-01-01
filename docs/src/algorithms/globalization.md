@@ -5,7 +5,7 @@ CurrentModule = GeometricSolvers
 # [Globalization](@id globalization)
 
 A globalization decides how far a step goes along the direction of the method. The package has
-three kinds:
+four kinds:
 
 - **line searches** ([`Static`](@ref), [`Backtracking`](@ref), [`Bisection`](@ref),
   [`StrongWolfe`](@ref)) search along the direction `d` on the merit
@@ -15,6 +15,9 @@ three kinds:
   too, but tests a trial in the norm of a Newton correction, which a scaling of the equations
   leaves unchanged where the solve keeps every direction. It needs the factor of the Jacobian and
   serves [`Newton`](@ref) only.
+- **the filter on block norms** ([`BlockFilter`](@ref)) shortens the step along `d` too, until
+  it improves at least one block of the residual against the current iterate, and at least one
+  against each earlier iterate that it keeps. It serves [`Newton`](@ref) on an array iterate only.
 - **trust-region and damped steps** ([`DogLeg`](@ref), [`LevenbergMarquardt`](@ref),
   [`PseudoTransient`](@ref) for a `StationarityProblem`) change the direction itself and need the
   Jacobian and its factor. They serve [`Newton`](@ref) only, which keeps the radius, the damping
@@ -345,6 +348,79 @@ of ``J``, the steps can differ by more than round-off.
 factorisation precision below the element type of the iterate, and a
 [`LeastSquaresProblem`](@ref).
 
+## `BlockFilter`
+
+In a coupled system the equations of one field can have other units than those of the next, and the
+norm of the whole residual then shows the field with the largest numbers only.
+[`BlockFilter`](@ref)`(partition; γ = 1e-4, max_entries = 16, maxiter = 12)` is a filter method after
+Gould, Leyffer and Toint (2004). The owner sets of a [`BlockPartition`](@ref) split the residual into
+blocks ``F_i``, and the step compares the norms ``θ_i(x) = \|F_i(x)\|_2`` with those of the current
+iterate and of earlier iterates, the entries ``θ^{(j)}`` of the filter.
+
+With the scale ``s_i``, the largest ``θ_i`` at the iterates from which the solve has taken a step,
+the current one included, a trial passes an entry when at least one block with ``s_i > 0`` satisfies
+
+```math
+\frac{θ_i(x + α d)}{s_i} \le
+    \frac{θ_i^{(j)}}{s_i} - γ\, \Big\|\big(θ_l^{(j)} / s_l\big)_{s_l > 0}\Big\|_2 .
+```
+
+The step tries ``α = 1, 1/2, 1/4, \dots`` along the Newton direction and accepts the first trial whose
+block norms are finite and that passes the current iterate and every entry. Each trial costs one
+evaluation of `F` and one norm per block. The paper combines its filter with a trust region; the
+backtracking, the scales and the margin are the form of this package. The margin is a part of the
+norm of all scaled blocks, so a block that is solved, whose norm is zero or round-off, does not let
+a trial pass while another block is large.
+
+Before the trials, the norms of the current iterate enter the filter. An entry dominates another one
+when it is at most as large in every block, and only entries that no other one dominates stay. Where
+the filter is full, the entry with the largest ``\max_i θ_i^{(j)} / s_i`` leaves it first.
+
+The example couples a field of one equation to a field of two, which has the unit `c`. A factor on
+all equations of a block cancels in the test, and in the Newton direction where
+`regularization = 0` and the solve keeps every direction, which an [`SVDFactorization`](@ref) with a
+cutoff need not do. So the steps here do not depend on `c`, up to round-off:
+
+```jldoctest globalization
+julia> function fields!(y, x, c)
+           y[1] = atan(x[1])
+           y[2] = c * (x[2] + 2x[3] - 3 + atan(x[1])) / 10
+           y[3] = c * (x[2] - x[3])
+           return y
+       end;
+
+julia> fields, partition = NonlinearProblem(fields!), BlockPartition([1:1, 2:3], [1:1, 2:3]);
+
+julia> filtered(c, n) = solve(fields, [10.0, 3.0, -4.0],
+           Newton(; globalization = BlockFilter(partition)), c; max_iterations = n, f_reltol = 1e-12);
+
+julia> x, status = filtered(1e6, 100);
+
+julia> status.code === SUCCESS && isapprox(x, [0, 1, 1]; atol = 1e-5)
+true
+
+julia> all(n -> filtered(1.0, n)[2].stepnorm ≈ filtered(1e6, n)[2].stepnorm, 1:6)
+true
+
+julia> solve(fields, [10.0, 3.0, -4.0], Newton(), 1e6)[2].code === SUCCESS
+false
+```
+
+The stopping tests of [`Options`](@ref) read ``\|F(x)\|`` and not the blocks, so a factor on one block
+can change the step at which a solve ends.
+
+An accepted step may raise the norm of the whole residual, because one block decides it. No global
+convergence is claimed: the steps that solve one block can move another unknown away from its root,
+and the solve can then fail. Where all `maxiter` trials are rejected, the step returns
+`LINESEARCH_FAILED`, or `STALLED` where the last trial point rounds to ``x`` or no block norm changes
+there by more than its round-off. With `regularization > 0` the direction is not the Newton direction,
+and a small step along it need not lower any block.
+
+`BlockFilter` runs on an array iterate, on the host or on a device. It raises an `ArgumentError` for
+`reuse = k`, a matrix-free linear method, a [`KroneckerFactorization`](@ref), a
+[`LeastSquaresProblem`](@ref), a `Number` or `StaticArray` iterate, which includes every
+[`solve_batch!`](@ref), and a partition whose index count is not the length of the iterate.
+
 ## `DogLeg`
 
 [`DogLeg`](@ref)`(; radius = nothing)` is the trust-region globalization on the dogleg curve of
@@ -400,6 +476,10 @@ reuse.
   ``\|F\|`` depend on their scaling, and those of [`NaturalMonotonicity`](@ref) do not, within the
   limits that its section states. It needs a nonsingular Jacobian and one more solve with the
   factor per trial.
+- Where whole blocks of equations have different units, [`BlockFilter`](@ref) tests the blocks one by
+  one, and a factor on a block does not change its steps, within the limits that its section states.
+  It needs a partition of the equations and no further solve, and the whole residual norm may rise at
+  a step.
 - For a least-squares problem, [`LevenbergMarquardt`](@ref) damps the Gauss–Newton step.
 - On a device array, the stacked `LevenbergMarquardt` path is refused with an `ArgumentError`,
   because it indexes scalars: only [`SVDFactorization`](@ref) with `scaling = :none` runs there.
@@ -411,6 +491,9 @@ The repository's GitHub issues list the problems where a globalization is known 
 - P. Deuflhard, *Newton Methods for Nonlinear Problems: Affine Invariance and Adaptive
   Algorithms*, Springer Series in Computational Mathematics, Springer (2011).
   [doi:10.1007/978-3-642-23899-4](https://doi.org/10.1007/978-3-642-23899-4)
+- N. I. M. Gould, S. Leyffer and Ph. L. Toint, *A Multidimensional Filter Algorithm for Nonlinear
+  Equations and Nonlinear Least-Squares*, SIAM Journal on Optimization 15(1), 17–38 (2004).
+  [doi:10.1137/S1052623403422637](https://doi.org/10.1137/S1052623403422637)
 - R. P. Pawlowski, J. P. Simonis, H. F. Walker and J. N. Shadid, *Inexact Newton Dogleg
   Methods*, SIAM Journal on Numerical Analysis 46(4), 2112–2132 (2008).
   [doi:10.1137/050632166](https://doi.org/10.1137/050632166)

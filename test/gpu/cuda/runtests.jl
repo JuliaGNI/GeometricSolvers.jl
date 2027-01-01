@@ -8,7 +8,8 @@ using CUDSS: CUDSS, CudssSolver
 using CUDSS.cuSPARSE: CuSparseMatrixCSR
 using GPUArraysCore: allowscalar
 using JET: JET
-using LinearAlgebra: BLAS, Diagonal, I, LU, cond, lu!, mul!, norm, opnorm, qr, qr!, svd!
+using LinearAlgebra: BLAS, Diagonal, I, LU, SymTridiagonal, cond, lu!, mul!, norm, opnorm,
+                     qr, qr!, svd!
 using Random: Xoshiro
 using SparseArrays: SparseArrays, SparseMatrixCSC, nonzeros, nzrange, rowvals, sparse
 using Test
@@ -875,6 +876,27 @@ if CUDA.functional()
             Newton(; globalization = NaturalMonotonicity()))
         @test all(s -> s.code == SUCCESS, Array(S))
         @test maximum(abs, Array(X)) <= 100 * sqrt(eps(T))
+    end
+
+    # `BlockFilter` takes the norm of each block of the residual on a view with a device index array:
+    # two coupled fields of 20 points each, whose first step is damped, on a `CuArray` iterate with
+    # the LU, QR and SVD of cuSOLVER.
+    @testset "BlockFilter on CUDA: $T" for T in filter(T -> T <: Real, CUDA_BLAS_ELTYPES)
+        n = 20
+        L = Matrix(SymTridiagonal(fill(T(4), n), fill(T(-1), n - 1)))
+        C = Matrix(Diagonal(fill(T(0.5), n)))
+        K = CuArray([L -C; T(0.01)*C T(0.01)*L])
+        prob = NonlinearProblem((y, x, K) -> (mul!(y, K, atan.(x .- 1)); y),
+            (J, x, K) -> (J .= K ./ (1 .+ (transpose(x) .- 1) .^ 2); J))
+        for linsolve in (LUFactorization(), QRFactorization(), SVDFactorization())
+            m = Newton(;
+                linsolve, globalization = BlockFilter(BlockPartition(2n, 2; overlap = 0)))
+            x, st = solve(prob, CuArray([fill(T(4), n); fill(T(0.9), n)]), m, K;
+                f_abstol = 0, f_reltol = 100 * eps(T))
+            @test x isa CuArray{T, 1}
+            @test st.code == SUCCESS
+            @test maximum(abs, Array(x) .- 1) <= 100 * sqrt(eps(T))
+        end
     end
 
     BLAS.set_num_threads(old_blas_threads)
