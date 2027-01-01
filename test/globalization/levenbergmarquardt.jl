@@ -2400,7 +2400,7 @@ end
             R; μ₀ = 1e-2, update = :nielsen, geodesic = true))
             f(x) = -1 + x + 3 * x^2 / 10 - 3 * x^3 / 5
             df(x) = 1 + 3 * x / 5 - 9 * x^2 / 5
-            x, st, info, F, F₊ = lm_step(m, recorded_problem(f, df, R)[1], zero(R))
+            x, st, info, _, F₊ = lm_step(m, recorded_problem(f, df, R)[1], zero(R))
             @test info.failures == 0 && x < 0.8
             v = 1 / big"1.01"
             ρ = (1 - big(F₊)^2) / (1 - (v - 1)^2)
