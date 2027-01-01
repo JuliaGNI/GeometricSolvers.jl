@@ -1,15 +1,17 @@
 using GeometricSolvers
+using StaticArrays
 using Test
 
 include("../helpers/matrix.jl")
 
-# The residual `f` where `inside(x)` holds, and `value * x` elsewhere.
+# The residual `f` where `inside(x)` holds, and `value * x` elsewhere, as the manual writes it: for a
+# `Float64` value and an x in `Float32` the residual outside is in `Float64`.
 struct Guarded{F, D, V}
     f::F
     inside::D
     value::V
 end
-(g::Guarded)(x, p) = g.inside(x) ? g.f(x) : oftype(first(x), g.value) .* x
+(g::Guarded)(x, p) = g.inside(x) ? g.f(x) : g.value * x
 (g::Guarded)(y, x, p) = (y .= g(x, p); y)
 
 positive(x) = all(>(0), x)
@@ -23,7 +25,7 @@ coupled(x) = log.(x) .+ (x .- 1) ./ 10
 
 # The action whose gradient is log.(x). Outside it returns NaN times its argument, and the second
 # form a constant NaN.
-action(x, p) = sum(t -> t > 0 ? t * log(t) - t : oftype(t, NaN) * t, x)
+action(x, p) = sum(t -> t > 0 ? t * log(t) - t : NaN * t, x)
 constant_action(x, p) = sum(t -> t > 0 ? t * log(t) - t : oftype(t, NaN), x)
 
 newton(g; kw...) = Newton(; globalization = g, kw...)
@@ -69,6 +71,15 @@ end
             newton(g); callback = watch)
         @test at_root(x, status)
         @test !isempty(inside) && all(inside)
+    end
+    # a scalar and an SVector, where the residual outside has the number type of `NaN * x`
+    for g in (Backtracking(), StrongWolfe(), DogLeg())
+        for (f, x₀) in ((logs, T(5)), (inverse, T(137)), (inverse_square, T(2.3e3)),
+            (logs, SVector{3, T}(5, 4, 6)), (twin, SVector{3, T}(0.2, 0.1, 0.3)))
+            x, status = solve(NonlinearProblem(Guarded(f, positive, NaN)), x₀, newton(g))
+            @test at_root(x, status)
+            @test x isa typeof(x₀)
+        end
     end
     for g in (Backtracking(), StrongWolfe(), DogLeg(), Steihaug())
         x, status = solve(StationarityProblem(action), T[5, 4, 6],

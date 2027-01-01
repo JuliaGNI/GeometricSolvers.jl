@@ -30,10 +30,13 @@ function LineFunction(prob, x, Fx, d, p, jvpprep)
     return LineFunction(prob, x, Fx, d, p, jvpprep, nothing, nothing, nothing)
 end
 
+# The merit has the real type of the residual at the anchor. The residual of a trial can have another
+# one: `NaN * x`, which a residual returns outside its domain, is a `Float64` value for a `Float32`
+# scalar or `SVector` `x`, and the scalar rules of a search take numbers of one type.
 @inline function merit_and_residual(lf::LineFunction, α)
     xα = update_iterate!!(lf.xt, lf.x, α, lf.d)
     Fα = primal_residual!!(lf.Ft, lf.prob, xα, lf.p)
-    return norm2(Fα), Fα
+    return convert(real(eltype(lf.Fx)), norm2(Fα)), Fα
 end
 
 # A trial keeps the residual of its one evaluation of `F`, and gives no slope.

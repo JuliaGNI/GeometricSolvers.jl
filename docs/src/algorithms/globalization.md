@@ -459,10 +459,13 @@ julia> status.code === SUCCESS, all(>(0), x)
 
 [`Steihaug`](@ref) takes an action in the same form.
 
-Two limits remain. A predicate sees only the points at which it is tested: one that tests the
-Jacobian determinant of a map at the quadrature points says nothing about the map between them. And
-the status does not tell a point outside from an overflow, because the merit is not finite in both
-cases; a residual that must tell them apart records it itself.
+Three limits remain. A predicate sees only the points at which it is tested: one that tests the
+Jacobian determinant of a map at the quadrature points says nothing about the map between them. The
+status does not tell a point outside from an overflow, because the merit is not finite in both
+cases; a residual that must tell them apart records it itself. And [`Backtracking`](@ref) does not
+reach an edge below its step floor, which for an exact Newton step is `2eps` of the full step:
+every trial then lies outside, and the solve ends with `LINESEARCH_FAILED` at the point where that
+step starts.
 
 ## How to choose
 

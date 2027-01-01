@@ -1063,6 +1063,10 @@ end
     end
     @testset "the evaluations and the step" begin
         restored = 0
+        # the searches that end with the two ends a factor 10 apart up to rounding, and the trials
+        # taken from such ends
+        stopped, continued = 0, 0
+        δ = 100eps(R)
         for m in (Backtracking(), EXPAND, NONMONOTONE), beyond in (NaN, Inf),
             e in 0.2:0.1:(R == Float64 ? 9.5 : 4.5), α in (1, 1e4, 1e12)
             l = Edge(R(10)^R(-e), beyond)
@@ -1080,9 +1084,25 @@ end
             @test length(l.trials) - r.evaluations == (last(distinct) != r.α)
             @test only(r.residual) == r.α
             restored += length(l.trials) - r.evaluations
+            # the ends of the bisection before each of its trials: each trial below the edge has a
+            # lower merit than the lower end, and replaces it
+            k = findfirst(<(l.edge), distinct)
+            lo, hi = distinct[k], distinct[k - 1]
+            ratios = R[]
+            for αₜ in distinct[(k + 1):end]
+                push!(ratios, hi / lo)
+                αₜ < l.edge ? (lo = αₜ) : (hi = αₜ)
+            end
+            @test all(>(10 * (1 - δ)), ratios)
+            continued += count(<(10 * (1 + δ)), ratios)
+            stopped += isapprox(hi, 10lo; rtol = δ)
         end
         # the loop holds searches whose last trial is rejected
         @test restored > 100
+        # where the ends are a factor 10 apart up to rounding, the rounding decides about one more
+        # trial: it is taken in fewer than one of ten such cases
+        @test stopped > 100
+        @test continued < stopped / 5
     end
     @testset "the step kinds" begin
         for step in STEPS
