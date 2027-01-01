@@ -35,9 +35,10 @@ accepted step with ``α < 1`` sets `shortened` in its [`StepInfo`](@ref), and co
 
 For a nonsingular matrix ``D``, the equations ``D F(x) = 0`` have the directions ``d`` and the
 corrections ``\\bar d`` of ``F(x) = 0``, so they have the same steps, up to the round-off of the
-solve with the factor. That round-off grows with the condition of ``D J``: a
-[`QRFactorization`](@ref) loses accuracy under a badly scaled ``D``, and an
-[`SVDFactorization`](@ref) drops a direction below its cutoff. The invariance is tested with
+solve with the factor and where that solve keeps every direction. The round-off grows with the
+condition of ``D J``, so a [`QRFactorization`](@ref) loses accuracy under a badly scaled ``D``. An
+[`SVDFactorization`](@ref) drops each direction below its cutoff: where it drops one of ``D J`` or
+of ``J``, the steps can differ by more than round-off. The invariance is tested with
 [`LUFactorization`](@ref) only. The stopping tests of [`Options`](@ref) read ``\\|F(x)\\|``, so they
 are not invariant.
 

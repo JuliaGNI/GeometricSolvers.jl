@@ -55,8 +55,9 @@ pseudo-time step `δ`, which `Newton` keeps in its state, grows as the residual 
 Newton step converges to.
 
 [`NaturalMonotonicity`](@ref) damps the Newton direction by a test in the norm of the simplified
-Newton correction, which a scaling of the equations leaves unchanged. Each trial solves with the
-factor of the step, and `Newton` keeps the estimate that predicts the next damping in its state.
+Newton correction, which a scaling of the equations leaves unchanged where the solve keeps every
+direction. Each trial solves with the factor of the step, and `Newton` keeps the estimate that
+predicts the next damping in its state.
 
 ```@docs
 DogLeg

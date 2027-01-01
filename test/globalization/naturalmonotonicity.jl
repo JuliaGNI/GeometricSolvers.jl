@@ -594,15 +594,31 @@ end
 end
 
 @testset "a batch, $R" for R in REAL_ELTYPES
-    x₀s = [SVector{2, R}(-1.2, 1), SVector{2, R}(2, 2), SVector{2, R}(0.5, -1),
+    rosen₀ = [SVector{2, R}(-1.2, 1), SVector{2, R}(2, 2), SVector{2, R}(0.5, -1),
         SVector{2, R}(-3, 4)]
-    xs, status = copy(x₀s), Vector{SolverStatus{R}}(undef, 4)
-    solve_batch!(xs, status, ROSEN, natural())
-    for k in 1:4
-        x, st = solve(ROSEN, x₀s[k], natural())
-        @test status[k].code == st.code == SUCCESS
-        @test status[k].iterations == st.iterations
-        @test isapprox(xs[k], x; rtol = 8 * eps(R))
+    spd₀ = [SVector{2, R}(3, -2), SVector{2, R}(4, 3), SVector{2, R}(-2, 5),
+        SVector{2, R}(0.5, -1)]
+    rosen = (ROSEN, NonlinearProblem((x, p) -> rosen_f(x)))
+    spd = (NonlinearProblem(spd_f, spd_j), NonlinearProblem(spd_f))
+    # the `LDLT` and Cholesky factorisations need the symmetric positive definite Jacobian
+    for (linsolve, probs, x₀s, p) in (
+            (LUFactorization(), rosen, rosen₀, nothing),
+            (QRFactorization(), rosen, rosen₀, nothing),
+            (SVDFactorization(), rosen, rosen₀, nothing),
+            (LDLTFactorization(), spd, spd₀, static_data(spd_data(R))),
+            (CholeskyFactorization(), spd, spd₀, static_data(spd_data(R)))),
+        prob in probs # with an analytic and an AD Jacobian
+
+        m = natural(; linsolve)
+        xs, status = copy(x₀s), Vector{SolverStatus{R}}(undef, 4)
+        solve_batch!(xs, status, prob, m, p)
+        for k in 1:4
+            x, st = solve(prob, x₀s[k], m, p)
+            @test status[k].code == st.code == SUCCESS
+            @test status[k].iterations == st.iterations
+            @test isapprox(xs[k], x; rtol = 8 * eps(R))
+            @test norm(xs[k] .- 1) ≤ 100 * sqrt(eps(R))
+        end
     end
 end
 

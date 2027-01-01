@@ -13,7 +13,8 @@ three kinds:
   and, through a line function of the caller, any smooth objective.
 - **damping by natural monotonicity** ([`NaturalMonotonicity`](@ref)) shortens the step along `d`
   too, but tests a trial in the norm of a Newton correction, which a scaling of the equations
-  leaves unchanged. It needs the factor of the Jacobian and serves [`Newton`](@ref) only.
+  leaves unchanged where the solve keeps every direction. It needs the factor of the Jacobian and
+  serves [`Newton`](@ref) only.
 - **trust-region and damped steps** ([`DogLeg`](@ref), [`LevenbergMarquardt`](@ref),
   [`PseudoTransient`](@ref) for a `StationarityProblem`) change the direction itself and need the
   Jacobian and its factor. They serve [`Newton`](@ref) only, which keeps the radius, the damping
@@ -277,8 +278,8 @@ Deuflhard (2011), which measures a trial in the norm of the simplified Newton co
 \bar d(\alpha) = -J(x)^{-1} F(x + \alpha d), \qquad d = -J(x)^{-1} F(x).
 ```
 
-``D`` cancels in both, so the steps do not depend on it, up to the round-off of the solves. A trial is
-accepted when
+``D`` cancels in both, so the steps do not depend on it, up to the round-off of the solves and where
+each solve keeps every direction. A trial is accepted when
 
 ```math
 \theta(\alpha) = \frac{\|\bar d(\alpha)\|_2}{\|d\|_2} \le 1 - (1 - \theta_{\max})\, \alpha,
@@ -331,10 +332,11 @@ julia> first_step(Backtracking(), D₁) ≈ first_step(Backtracking(), D₂)
 false
 ```
 
-The invariance has two limits. The stopping tests of [`Options`](@ref) read ``\|F(x)\|``, so a
-scaling can change the step at which a solve ends. And the round-off of a solve grows with the
-condition of ``D J``: a [`QRFactorization`](@ref) loses accuracy under a badly scaled ``D``, and an
-[`SVDFactorization`](@ref) drops a direction below its cutoff.
+The invariance has three limits. The stopping tests of [`Options`](@ref) read ``\|F(x)\|``, so a
+scaling can change the step at which a solve ends. The round-off of a solve grows with the
+condition of ``D J``, so a [`QRFactorization`](@ref) loses accuracy under a badly scaled ``D``. And
+an [`SVDFactorization`](@ref) drops each direction below its cutoff: where it drops one of ``D J`` or
+of ``J``, the steps can differ by more than round-off.
 
 `NaturalMonotonicity` needs the factor of the Jacobian at the current iterate. It raises an
 `ArgumentError` for `reuse = k`, a [`Refinement`](@ref) or a [`GMRESRefinement`](@ref),
@@ -394,8 +396,9 @@ reuse.
   valley. [`DogLeg`](@ref) and [`LevenbergMarquardt`](@ref) change the direction and continue where
   the Jacobian is singular or ill-conditioned.
 - Where the equations have different units or magnitudes, the steps of a method that tests
-  ``\|F\|`` depend on their scaling, and those of [`NaturalMonotonicity`](@ref) do not. It needs a
-  nonsingular Jacobian and one more solve with the factor per trial.
+  ``\|F\|`` depend on their scaling, and those of [`NaturalMonotonicity`](@ref) do not, within the
+  limits that its section states. It needs a nonsingular Jacobian and one more solve with the
+  factor per trial.
 - For a least-squares problem, [`LevenbergMarquardt`](@ref) damps the Gauss–Newton step.
 - On a device array, the stacked `LevenbergMarquardt` path is refused with an `ArgumentError`,
   because it indexes scalars: only [`SVDFactorization`](@ref) with `scaling = :none` runs there.
