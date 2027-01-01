@@ -662,18 +662,25 @@ end
 
 # The pattern of the factors of a Newton solve: the `factor_pattern` of `m.linsolve`, whose factor
 # element type decides it also for the factor in the working precision that a mixed-precision
-# solve promotes to, so that both factors and the Jacobian buffer share one layout. `regularize!!`
-# writes `μ` onto the diagonal of `J`, so under `μ ≠ 0` a detected pattern without the whole
-# structural diagonal gives the dense factor, or the `ArgumentError` of a method that has no dense
-# factor. A `LevenbergMarquardt` step reads no sparse factor (see `check_lm_iterate`), so a
-# detected pattern gives it the dense factor and Jacobian buffer, or that `ArgumentError`.
+# solve promotes to, so that both factors and the Jacobian buffer share one layout. A detected
+# pattern that lacks a position of the step's shift gives the dense factor, or the `ArgumentError`
+# of a method that has no dense factor. A `LevenbergMarquardt` step reads no sparse factor (see
+# `check_lm_iterate`), so a detected pattern gives it the dense factor and Jacobian buffer, or that
+# `ArgumentError`.
 @inline function newton_pattern(m::Newton, prob, x, jacprep)
     P = factor_pattern(m.linsolve, prob, x, jacprep)
     m.globalization isa LevenbergMarquardt && jacobian_prototype(prob) === nothing &&
         return nothing
-    iszero(m.regularization) || jacobian_prototype(prob) !== nothing ||
-        has_structural_diagonal(P) || return nothing
+    jacobian_prototype(prob) !== nothing || holds_shift(m, P) || return nothing
     return P
+end
+
+# Whether the pattern `P` holds every position that the shift of a step adds to: the nonzero
+# entries of the mass of a `PseudoTransient`, whose shift is never zero and whose mass `μ`
+# multiplies too, and the diagonal for the `μ I` of any other step where `μ ≠ 0`.
+@inline function holds_shift(m::Newton, P)
+    m.globalization isa PseudoTransient && return holds_mass(P, m.globalization.mass)
+    return iszero(m.regularization) || has_structural_diagonal(P)
 end
 
 # The factor of `ls` for a Newton solve with `m`: `m.linsolve`, or its promotion to the working
@@ -1264,15 +1271,13 @@ end
         "a LeastSquaresProblem with more residuals than unknowns (m = $m_rows, n = $(length(x))) takes no factor in a lower precision than the element type $T of the iterate; a factor in $F moves the Gauss–Newton fixed point off the least-squares point"))
 end
 
-# A `PseudoTransient` step takes only the problem that a `StationarityProblem` solve hands to its
-# method, the `_ReducedStationarityProblem`. Where `E == U` its `F` is the gradient of the action
-# in the unknowns, and the shift follows the gradient flow of that action; for other index sets
-# `F` is no gradient, and the shifted steps still aim at a root of `F`. Every other problem is
-# refused, the problems that a combinator builds included. `stationarity.jl` defines that type
-# after this file, so the test is an `isa` in the body and not a method signature.
+# A `PseudoTransient` step takes a `NonlinearProblem` and the `_ReducedStationarityProblem` that a
+# `StationarityProblem` solve hands to its method. Every other problem is refused, the problems
+# that a combinator builds included. `stationarity.jl` defines the second type after this file, so
+# the test is an `isa` in the body and not a method signature.
 @inline function check_pseudotransient_problem(prob::AbstractNonlinearProblem)
-    prob isa _ReducedStationarityProblem || throw(ArgumentError(
-        "PseudoTransient solves a StationarityProblem: its shifted step follows the gradient flow of the action S where E == U, and the residual of a problem of another type is no gradient; use another globalization"))
+    prob isa Union{NonlinearProblem, _ReducedStationarityProblem} || throw(ArgumentError(
+        "PseudoTransient solves a NonlinearProblem or a StationarityProblem, and no LeastSquaresProblem and no problem that a combinator builds; use another globalization"))
     return nothing
 end
 
@@ -1295,7 +1300,11 @@ end
 @inline least_squares_steps(prob) = prob isa LeastSquaresProblem
 
 @inline function newton_init_state(m::Newton, prob::AbstractNonlinearProblem, x, p)
-    m.globalization isa PseudoTransient && check_pseudotransient_problem(prob)
+    if m.globalization isa PseudoTransient
+        check_pseudotransient_problem(prob)
+        mass = m.globalization.mass
+        mass === nothing || check_mass(mass, m.linsolve, x)
+    end
     if m.globalization isa NaturalMonotonicity
         least_squares_steps(prob) && throw(ArgumentError(
             "Newton with a NaturalMonotonicity globalization takes no LeastSquaresProblem: its test needs a square Jacobian"))
@@ -1360,6 +1369,7 @@ end
             init_pairs(m.update, m.reuse, x))
     else
         fac = init_newton_factor(m, m.linsolve, prob, x, p, jacprep)
+        m.globalization isa PseudoTransient && check_mass_pattern(m.globalization, prob)
         fac_T = mixed && !(m.globalization isa LevenbergMarquardt) ?
                 init_newton_factor(
             m, promote_linsolve(m.linsolve, eltype(x)), prob, x, p, jacprep) :
@@ -2329,9 +2339,9 @@ end
     end
 end
 
-# The `PseudoTransient` step: one Jacobian, one factorisation of `J + (μ + 1/δ) I`, with `μ` the
-# regularisation of `m`, and the full step along its direction, which is accepted. `δ` then follows
-# the switched evolution relaxation. The constructor refuses reuse, refinement and a method with
+# The `PseudoTransient` step: one Jacobian, one factorisation of `J + (μ + 1/δ) M`, with `μ` the
+# regularisation of `m` and `M` the mass, and the full step along its direction, which is accepted.
+# `δ` then follows the switched evolution relaxation. The constructor refuses reuse, refinement and a method with
 # no factor, so the step reads none of them, and a mixed-precision factor solves in its own
 # precision with no promotion.
 @inline function newton_step!!(
@@ -2351,9 +2361,11 @@ end
         info = StepInfo{R}(SUCCESS, zero(R), zero(R), Int32(0), false, false)
         return x, Fx, state, info
     end
+    mass = m.globalization.mass
+    c = m.regularization + shift
     Jmat = jacobian!!(state.J, state.jacprep, prob, x, p)
     gr, jnorm = grad_ratio_and_norm(state.d, Jmat, Fx, fnorm)
-    Jreg = regularize!!(Jmat, m.regularization + shift)
+    Jreg = mass === nothing ? regularize!!(Jmat, c) : shift_mass!!(Jmat, c, mass)
     fac = factorize!!(state.fac, m.linsolve, Jreg)
     rk, nn = factor_diagnostics(state.d, fac, Fx, fnorm)
     state_d = with_diag(state, NewtonDiagnostics{R}(rk, nn, gr, jnorm))

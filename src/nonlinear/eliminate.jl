@@ -4194,8 +4194,10 @@ end
 # form. The product is the batch's own difference, which no AD back end but the default selects,
 # in the precision the difference sets, which no `jvp_eltype` replaces. A `best = true` is refused:
 # the solve leaves the inner solutions, the moments and the statuses of the batch at the last
-# evaluation, which a restored outer iterate would not match.
+# evaluation, which a restored outer iterate would not match. A `PseudoTransient` is refused before
+# the linear method is read, as for every problem that a combinator builds.
 @inline function init_state(m::Newton, prob::BatchEliminated, x::AbstractVector, p)
+    m.globalization isa PseudoTransient && check_pseudotransient_problem(prob)
     m.best === Val(false) || throw(ArgumentError(
         "a BatchEliminated problem takes no outer Newton with best = true: the solve leaves the " *
         "inner solutions and the moments of the batch at the last evaluation"))
