@@ -34,7 +34,7 @@ using Test
 using GeometricSolvers
 using GeometricSolvers: LMSvd, LinearMethod, dense_factor, factorize!!, finish!!,
                         init_globalization, init_state, lm_acceleration,
-                        lm_damping_diagonal,
+                        lm_accepted_damping, lm_damping_diagonal,
                         lm_norm_diff_rel, lm_pred_rel, lm_qr_prepare, lm_svd_coord,
                         lm_trial_factor, norm2, rdot, rnorm, start!!, step!!
 
@@ -2318,6 +2318,22 @@ end
             @test info.code == SUCCESS
             @test st.rule.μ === 4 * eps(R)
         end
+        # combining the gain factor and residual-ratio power before multiplying `μ` avoids
+        # intermediate overflow (and `Inf * 0 = NaN`) when `μ` is near `floatmax(R)`
+        for δ in (one(R), R(2))
+            lm_hi = LevenbergMarquardt(
+                R; μ₀ = one(R), μ_max = floatmax(R), update = :nielsen, residual_power = δ)
+            μ_low = 4 * eps(R)
+            ρ_lo = R(0.1)
+            r_ratio = R(0.25)
+            expected = R(big(floatmax(R)) * nielsen_factor(big(ρ_lo)) * big(r_ratio)^big(δ))
+            μ_next = lm_accepted_damping(lm_hi, floatmax(R), ρ_lo, r_ratio, one(R), μ_low)
+            @test isfinite(μ_next)
+            @test μ_next < floatmax(R)
+            @test isapprox(μ_next, expected; rtol = 8 * eps(R))
+            @test lm_accepted_damping(
+                lm_hi, floatmax(R), ρ_lo, zero(R), one(R), μ_low) === μ_low
+        end
         # a rejected trial raises `μ` as without the option
         for kw in ((;), (; update = :nielsen))
             lm = LevenbergMarquardt(R; μ₀ = 1, ρ_accept = 0.99, residual_power = 2, kw...)
@@ -2565,6 +2581,37 @@ end
             @test info.code == SUCCESS
             @test all(x -> all(isfinite, x), points)
             @test iseven(length(points)) && length(points) < 2 * (info.failures + 1)
+        end
+        # on an array iterate, an overflowing damping diagonal fails the trial cleanly with no
+        # trial or geodesic evaluation and zeroes the step buffer
+        s_ov = ldexp(one(R), exponent(floatmax(R)) ÷ 2 + 4)
+        μ_ov = floatmax(R) / 4
+        for geodesic in (false, true)
+            lm_ov = LevenbergMarquardt(R; μ₀ = μ_ov, μ_max = floatmax(R),
+                scaling = :diagonal, geodesic)
+            ls_ov = QRFactorization()
+            J_ov = R[s_ov 0; 0 1]
+            F_ov = R[-s_ov, -1]
+            g_ov = init_globalization(lm_ov, ls_ov, ones(R, 2), F_ov)
+            δ_ov = ones(R, 2)
+            p_ov = lm_qr_prepare(ls_ov, δ_ov, g_ov, copy(J_ov), F_ov, Val(:diagonal))
+            δ_out, ok_ov, R_out = lm_trial_factor(p_ov, μ_ov)
+            @test !ok_ov
+            @test δ_out === δ_ov && all(iszero, δ_out)
+            @test R_out === p_ov.R
+
+            evals = Ref(0)
+            prob_ov = NonlinearProblem(
+                (F, x, _) -> (
+                    evals[] += 1; F[1] = s_ov * (x[1] - 1); F[2] = x[2] - 1; nothing),
+                (J, _, _) -> (J .= J_ov; nothing))
+            m_ov = Newton(; linsolve = ls_ov, globalization = lm_ov)
+            solver_ov = init(prob_ov, zeros(R, 2), m_ov)
+            x_ov, _, st_ov, info_ov = lm_reset_step!(solver_ov, prob_ov, zeros(R, 2))
+            @test info_ov.code == STALLED
+            @test evals[] == 1
+            @test all(iszero, x_ov)
+            @test isfinite(st_ov.rule.μ)
         end
 
         # the codes of the step are those without the options

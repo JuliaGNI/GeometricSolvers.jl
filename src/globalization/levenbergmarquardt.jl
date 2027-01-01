@@ -310,11 +310,11 @@ end
 @inline lm_increase(::Val{:multiplicative}, lm, ν::R) where {R} = R(lm.μ_increase)
 @inline lm_increase(::Val{:nielsen}, lm, ν) = ν
 
-# `μ` times the power `δ` of the reduction of the residual norm in an accepted step. The quotient
-# comes before the power, so that neither norm overflows or underflows in one.
-@inline lm_residual_power(::Nothing, μ, fnorm₊, fnorm) = μ
-@inline function lm_residual_power(δ::Real, μ::R, fnorm₊::R, fnorm::R) where {R}
-    return μ * (fnorm₊ / fnorm)^R(δ)
+# The damping factor `g` times the power `δ` of the reduction of the residual norm in an accepted
+# step. The quotient comes before the power, so that neither norm overflows or underflows in one.
+@inline lm_residual_power(::Nothing, g, fnorm₊, fnorm) = g
+@inline function lm_residual_power(δ::Real, g::R, fnorm₊::R, fnorm::R) where {R}
+    return g * (fnorm₊ / fnorm)^R(δ)
 end
 
 # The damping after a step that is accepted at `μ` with the gain ratio `ρ`, at least the lower bound
@@ -323,8 +323,8 @@ end
 # a step that starts above `μ_max`, as the one after a stalled step does, can leave `μ` above it.
 @inline function lm_accepted_damping(
         lm::LevenbergMarquardt, μ::R, ρ::R, fnorm₊::R, fnorm::R, μ_low::R) where {R}
-    μ₊ = lm_residual_power(
-        lm.residual_power, μ * lm_decrease(lm.update, lm, ρ), fnorm₊, fnorm)
+    μ₊ = μ * lm_residual_power(
+        lm.residual_power, lm_decrease(lm.update, lm, ρ), fnorm₊, fnorm)
     if lm.update === Val(:multiplicative) && lm.residual_power === nothing
         return max(μ₊, μ_low)
     end
