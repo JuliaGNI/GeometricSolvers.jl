@@ -54,6 +54,18 @@ through ``\varphi(0)``, ``\varphi'(0)`` and the merit of the best step, by a fac
 10 per trial and for at most three trials, and returns the best step. This serves a direction that
 is too short, such as an unscaled gradient. An inexact step is not lengthened.
 
+A trial whose merit is not finite gives no model to interpolate. The ``k``-th such trial of a
+search multiplies ``\alpha`` by ``10^{-2^{k-1}}``, so after ``k`` of them the step is ``2^k - 1``
+decades shorter, but not below the step floor. From a first trial ``D`` decades above the largest
+step with a finite merit, ``\lceil \log_2(D + 1) \rceil`` cuts therefore reach a finite merit. The
+last cut spans up to ``2^{k-1}`` decades, so the accepted step can lie far below the longest step
+that the merit allows. Where the trial directly before the accepted one is not finite, the search
+bisects the interval between the two in ``\log \alpha``. Each trial halves the decades between the
+ends, and the bisection stops where they differ by at most a factor 10, after about ``k - 1``
+trials, or after `maxiter` trials of the search. A trial of the bisection replaces the best step
+where its merit is finite and lower and passes the acceptance test; otherwise it is the new upper
+end.
+
 ```jldoctest globalization
 julia> x, status = solve(prob, 3.0, Newton(; globalization = Backtracking()));
 
@@ -303,6 +315,71 @@ true
 `scaling = :diagonal` scales the damping by the column norms of ``J``. The stacked path indexes
 scalars and runs on a host array only. `LevenbergMarquardt` takes no refinement and no factor
 reuse.
+
+## A residual with a limited domain
+
+Some residuals are defined on a part of the space only, such as one with a logarithm, or one on a
+map whose Jacobian determinant must keep its sign. Such a residual holds its own predicate and
+returns `NaN` times its argument outside:
+
+```julia
+residual(x, p) = feasible(x) ? F(x) : NaN * x
+```
+
+An in-place residual writes `y .= NaN .* x`. This is the whole interface, and no globalization has
+an option for a domain: the merit of a point outside is then `NaN`, which fails every comparison of
+an acceptance test. So [`Backtracking`](@ref), [`StrongWolfe`](@ref) and [`DogLeg`](@ref) reject a
+trial outside as they reject one that raises the merit, and shorten the step.
+
+```jldoctest globalization
+julia> guarded = NonlinearProblem((x, p) -> x > 0 ? log(x) : NaN * x);
+
+julia> x, status = solve(guarded, 5.0, Newton(; globalization = Backtracking()));
+
+julia> status.code === SUCCESS && isapprox(x, 1; atol = 1e-7)
+true
+```
+
+The first full Newton step from 5 ends at ``5 - 5 \log 5 \approx -3``, outside the domain.
+
+**The start must lie inside.** A start outside has no merit to compare with, and the solve returns
+`NONFINITE`:
+
+```jldoctest globalization
+julia> solve(guarded, -5.0, Newton(; globalization = Backtracking()))[2].code === NONFINITE
+true
+```
+
+**An action returns `NaN` times a sum over its argument, not a constant `NaN`.** A
+[`StationarityProblem`](@ref) differentiates its action, and the derivative of a constant is zero.
+Outside, the residual of an action with a constant `NaN` is then zero, so a point outside looks like
+a stationarity point, and the solve reports `SUCCESS` there. The product `NaN * x` has the
+derivative `NaN`. The example is the action ``\sum_i (x_i \log x_i - x_i)``, with the stationarity
+point ``x_i = 1``:
+
+```jldoctest globalization
+julia> action(outside) = StationarityProblem(
+           (x, p) -> all(>(0), x) ? sum(t -> t * log(t) - t, x) : outside(x));
+
+julia> method = Newton(; globalization = StrongWolfe(), linsolve = MINRESQLP());
+
+julia> x, status = solve(action(x -> NaN * sum(x)), [5.0, 4.0, 6.0], method);
+
+julia> status.code === SUCCESS && isapprox(x, ones(3); atol = 1e-6)
+true
+
+julia> x, status = solve(action(x -> eltype(x)(NaN)), [5.0, 4.0, 6.0], method);
+
+julia> status.code === SUCCESS, all(>(0), x)
+(true, false)
+```
+
+[`Steihaug`](@ref) takes an action in the same form.
+
+Two limits remain. A predicate sees only the points at which it is tested: one that tests the
+Jacobian determinant of a map at the quadrature points says nothing about the map between them. And
+the status does not tell a point outside from an overflow, because the merit is not finite in both
+cases; a residual that must tell them apart records it itself.
 
 ## How to choose
 
