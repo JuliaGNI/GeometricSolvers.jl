@@ -51,23 +51,24 @@ function jacobian!!(::Nothing, backend::AutoForwardDiff, prob, x::StaticVector{N
         p) where {N, T}
     D = dual_type(T, typeof(tag_of(backend, prob, x)), N)
     xdual = SVector{N, D}(ntuple(j -> seed(zero(D), x[j], ntuple(==(j), Val(N))), Val(N)))
-    return static_jacobian(SVector(prob.F(xdual, p)), Val(N), T)
+    return static_jacobian(prob.F(xdual, p), Val(N), T)
 end
 
 # The `M × N` Jacobian of `rdual`, the residual of a dual iterate seeded along `x`: entry `(i, j)`
 # is partial `j` of residual entry `i`, and `M` is a type parameter of `rdual` so that the matrix
-# type is inferred. `rdual` is an `SVector`, because reading the entries off an `MVector` can
-# allocate it on the heap.
+# type is inferred. `rdual` is converted to an `SVector`, because reading the entries off an
+# `MVector` can allocate it on the heap.
 #
 # A complex Jacobian takes one check of the whole residual, which keeps the guards of
 # `jacobian_partial`, two per entry, off the path of a finite residual: with the guards on that path
 # a large batched `ComplexF32` kernel does not compile on Metal (issue #317). A finite sum has
 # finite terms, where both paths give the same entries, and a sum that overflows takes the guarded
 # path.
-@inline function static_jacobian(rdual::SVector, n::Val, ::Type{T}) where {T}
-    T <: Complex && isfinite(sum(rdual)) &&
-        return static_partials(dual_partial, rdual, n, T)
-    return static_partials(jacobian_partial, rdual, n, T)
+@inline function static_jacobian(rdual::StaticVector, n::Val, ::Type{T}) where {T}
+    sv = SVector(rdual)
+    T <: Complex && isfinite(sum(sv)) &&
+        return static_partials(dual_partial, sv, n, T)
+    return static_partials(jacobian_partial, sv, n, T)
 end
 
 @inline function static_partials(
