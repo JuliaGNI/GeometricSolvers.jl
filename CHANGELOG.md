@@ -7,6 +7,96 @@ This package is pre-1.0, so *every* minor release is potentially breaking in the
 so that a compat-only bump can be told apart from an interface change.
 
 
+## [0.1.13] — 2027-01-02
+
+### New Features
+
+- **`PseudoTransient` solves a `NonlinearProblem`, takes a `mass`, and runs without a Jacobian
+  matrix.** Each step solves `(J + (μ + 1/δ) M) d = -F` with the `mass` `M`, so the steps follow the
+  flow `M ẋ = -F(x)` to a stable steady state. `PseudoTransient(δ₀; mass)` takes a vector, which is
+  the diagonal of `M`, or a matrix, and for a `Number` iterate a number; the default `nothing` is the
+  identity, and gives the same results as before. A zero of the mass vector marks an algebraic
+  equation of a differential-algebraic system. Before, the method took a `StationarityProblem` only,
+  and a factorisation only: `GMRES`, `BiCGStab` and `DQGMRES` now take it too, with the product
+  `J v + (μ + 1/δ) M v`, and for them the mass can be any object with the five-argument `mul!`. The
+  method runs in R1, R2, R3 and R5, and on a device array. `MINRESQLP`, `KroneckerFactorization`, a
+  `LeastSquaresProblem`, `reuse` and a refinement stay refused. The type has the mass as a third
+  field and its type as a second parameter; the constructors with two arguments stay. The references
+  are Kelley and Keyes (1998, doi:10.1137/S0036142996304796) and Coffey, Kelley and Keyes (2003,
+  doi:10.1137/S106482750241044X).
+
+- **Three options of `LevenbergMarquardt`: `update`, `residual_power` and `geodesic`.** They are off by
+  default, and the default method gives the same results as before.
+  `update = :nielsen` moves the damping by the factors of Nielsen (1999, IMM-REP-1999-05), which vary
+  with the gain ratio, instead of `μ_decrease` and `μ_increase`. `residual_power = δ`, `1 ≤ δ ≤ 2`,
+  also multiplies the damping after an accepted step by `(‖F(x₊)‖ / ‖F(x)‖)^δ`, so the convergence to
+  a rank-deficient root is quadratic where `‖F‖` bounds the distance to the set of the roots, until
+  the damping meets its lower bound. An isolated singular root keeps its linear rate.
+  `geodesic = true` adds the geodesic acceleration of Transtrum and Sethna (2012, arXiv:1201.5885) to
+  the step, for one more evaluation of `F` per trial. A correction that fails the ratio test
+  `2‖a‖ ≤ α_geo ‖v‖`, `α_geo = 0.75`, leaves the step without it, which is accepted at a gain ratio
+  above 9/10. The options run on every path of the method, in R1, R2 and R3, and on a device array
+  with an `SVDFactorization`. The type has three new parameters after `R` and `S`; the positional
+  constructors with seven arguments stay.
+
+- **Filter globalization of `Newton` on block norms: `BlockFilter(partition; γ, max_entries, maxiter)`.**
+  The owner sets of a `BlockPartition` split the residual into blocks. A step backtracks along the
+  Newton direction until, for the current iterate and for each entry of a filter of earlier iterates,
+  at least one block norm lies below that of the iterate or entry by a margin, after Gould, Leyffer
+  and Toint (2004, doi:10.1137/S1052623403422637). Each block norm is divided by its largest value at
+  the iterates of the solve. So a factor on a block leaves the accepted steps unchanged, up to
+  round-off, where `regularization = 0` and the linear solve keeps every direction, which an
+  `SVDFactorization` with a cutoff need not do. The stopping tests read `‖F(x)‖`, so such a factor
+  can still change the step at which a solve ends. An accepted step may raise `‖F(x)‖`, and no global
+  convergence is claimed. Each trial costs one evaluation of `F`. It runs on array iterates,
+  on the host and on a device, with every factorisation but `KroneckerFactorization`, each where that
+  factorisation itself runs. It refuses `reuse`, a matrix-free linear method, a `LeastSquaresProblem`,
+  a `Number` or `StaticArray` iterate, and so `solve_batch!`, and a partition of another length than
+  the iterate with an `ArgumentError`.
+
+- **Affine-invariant damping of `Newton`: `NaturalMonotonicity(; λ_min, θ_max, maxiter)`.** The new
+  globalization is the natural monotonicity test of Deuflhard (2011,
+  doi:10.1007/978-3-642-23899-4): it tests a trial step in the norm of the simplified Newton
+  correction instead of the norm of the residual. Where the solves with the factor keep every
+  direction, a nonsingular scaling `D F(x) = 0` of the equations leaves the steps unchanged, up to
+  the round-off of the solves. An `SVDFactorization` whose cutoff drops a direction of `D J` or of
+  `J` can change them by more. The stopping tests read `‖F(x)‖`, so a scaling can still change the
+  step at which a solve ends. Each trial costs one evaluation of `F` and one more solve with the
+  factor of the step. It runs in R1, R2 and R3, on the host and on a device, with every
+  factorisation but `KroneckerFactorization`, each where that factorisation itself runs:
+  `UMFPACKFactorization`, for one, takes only a host `Vector{Float64}` or `Vector{ComplexF64}` with
+  a sparse Jacobian pattern. It refuses `reuse`, a refinement, `regularization > 0`, a matrix-free
+  linear method, a factorisation precision below the element type of the iterate and a
+  `LeastSquaresProblem` with an `ArgumentError`.
+
+- **Non-monotone backtracking: `Backtracking(; nonmonotone = η)`.** With `0 < η < 1` the search
+  tests a step against a weighted average of the merits of the iterates, that of Zhang and Hager
+  (2004, doi:10.1137/S1052623403428208), instead of the merit at the start of the step, so the merit
+  may rise for some steps, as along a curved valley. `Newton`, `QuasiNewton`, `Picard`,
+  `BlockEliminated`, `VariableProjection` and the combinators carry the average in their state. The
+  default `nonmonotone = 0` is the monotone search, with the same results as before. `Backtracking`
+  has a new field `nonmonotone` before `maxiter` and a third type parameter; the positional
+  constructors with `c₁`, `p` and `maxiter` stay.
+- **`linesearch` takes a reference merit as an optional seventh argument `φ_ref`.** `Backtracking`
+  tests a step against `φ_ref` instead of `φ₀`, so a caller with its own iteration can run a
+  non-monotone search. A `φ_ref` below `φ₀` counts as `φ₀`. One that is not finite returns
+  `NONFINITE` with no evaluation, except where `φ₀` is the same value: the search then checks the
+  anchor as without a reference, which evaluates `φ′(0)` once for a `MeasuredSlope`. The other line
+  searches ignore `φ_ref`.
+
+### Bug Fixes
+
+- **Return `NONFINITE` instead of `STALLED` for non-finite `ForwardDiff.Dual` Jacobians and
+  unrecovered non-finite trial residuals under `LevenbergMarquardt()`.** Forward-mode AD Jacobian
+  extraction (`jacobian_partial` in `jacobian!!` for `ChunkedForwardDiff` and `StaticVector` /
+  `Number` iterates) now propagates `NaN` when a residual entry has a non-finite primal value with
+  finite partials or drops its `Dual` wrapper as a plain `Real` / `Complex` non-finite value,
+  preventing a `ForwardDiff.Dual`-only `NaN`/`Inf` residual from producing a finite zero Jacobian
+  while leaving `dual_partial` in `jvp!!` unchanged. In `LevenbergMarquardt()`, hitting `μ_max`
+  after non-finite trial residuals that are not recovered by any finite moved trial now returns
+  `NONFINITE` rather than `STALLED`, while transient non-finite trials that damping recovers still
+  succeed and finite non-decreasing trials still return `STALLED`.
+
 ## [0.1.12] — 2026-12-30
 
 ### New Features
