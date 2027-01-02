@@ -238,10 +238,10 @@ function Options(::Type{T} = Float64;
         kappa, roundoff, rate_test)
 end
 
+const _NonFloatIterate = Union{Integer, Rational, Complex{<:Union{Integer, Rational}}}
+
 # An integer or a rational type has no `eps`, which the default tolerances read.
-function Options(::Type{T};
-        kwargs...) where {T <:
-                          Union{Integer, Rational, Complex{<:Union{Integer, Rational}}}}
+function Options(::Type{T}; kwargs...) where {T <: _NonFloatIterate}
     throw(ArgumentError(
         "a solve takes an iterate of a floating-point type, not $T: convert the start iterate, such as with float(x₀)"))
 end
@@ -250,6 +250,8 @@ end
 # `T`, and an `ArgumentError` otherwise. `R` and `T` are types, so the test is a constant where
 # `solve!!` runs in a kernel.
 @inline function check_options(::Type{T}, ::Options{R}) where {T, R}
+    T <: _NonFloatIterate && throw(ArgumentError(
+        "a solve takes an iterate of a floating-point type, not $T: convert the start iterate, such as with float(x₀)"))
     R === real(T) || throw(ArgumentError(
         "options are Options{$R}, but the iterate has element type $T: pass Options($T; …)"))
     return nothing

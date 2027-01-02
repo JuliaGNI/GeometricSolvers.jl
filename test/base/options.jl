@@ -20,10 +20,12 @@ include("../helpers/matrix.jl")
 end
 
 @testset "an integer or a rational element type is refused: $T" for T in (
-    Int64, Int32, Bool, BigInt, Rational{Int}, Complex{Int})
+    Int64, Int32, Bool, BigInt, Rational{Int}, Complex{Int}, Complex{Rational{Int}})
     @test_throws r"^ArgumentError: a solve takes an iterate of a floating-point type" Options(T)
     @test_throws r"^ArgumentError: a solve takes an iterate of a floating-point type" Options(
         T; f_reltol = 1e-3)
+    @test_throws r"^ArgumentError: a solve takes an iterate of a floating-point type" GeometricSolvers.check_options(
+        T, Options(Float64))
 end
 
 @testset "keywords are converted to R and Int32" begin
