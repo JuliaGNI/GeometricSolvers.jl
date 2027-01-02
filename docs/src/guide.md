@@ -75,6 +75,12 @@ where `Backtracking` does.
 [`DogLeg`](@ref) and [`LevenbergMarquardt`](@ref) change the direction and continue where the
 Jacobian is singular or ill-conditioned; they take no factor reuse (see
 [Globalization](@ref globalization)).
+The options of [`LevenbergMarquardt`](@ref) run wherever its step does, in R1, R2 and R3, and on a
+device array with [`SVDFactorization`](@ref) and `scaling = :none`: `update = :nielsen` moves the
+damping by a function of the gain ratio; `residual_power = δ`, ``1 ≤ δ ≤ 2``, keeps the tail quadratic
+at a rank-deficient root near which ``\|F\|`` bounds the distance to the set of the roots, and not at
+an isolated singular root; and `geodesic = true` corrects the step along a curved valley, for one more
+residual evaluation per trial.
 [`NaturalMonotonicity`](@ref) damps the Newton direction from a distant start, with steps that a
 scaling of the equations does not change where the solve keeps every direction, which an
 [`SVDFactorization`](@ref) with a cutoff need not do. It runs in R1, R2 and R3, on the host and on a
