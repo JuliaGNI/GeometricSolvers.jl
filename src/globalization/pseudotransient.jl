@@ -42,7 +42,8 @@ these.
 - `nothing`: the identity.
 - a number: the mass of a `Number` iterate, and of no other one.
 - a vector `w`: ``M = \\operatorname{diag}(w)``. A zero marks an algebraic equation, whose row of `J`
-  gets no shift, so that the sign of this row of `F` changes no step beyond round-off.
+  gets no shift, so that the sign of this row of `F` does not change the exact solution of the
+  shifted system; an inexact matrix-free solve can still give a different step.
 - an `n × n` matrix, which need not be symmetric. A zero row marks an algebraic equation.
 - any other object `M` with a method `mul!(y, M, v, α, β)`, which writes `α M v + β y` into `y`: for
   a matrix-free linear method only.

@@ -562,7 +562,8 @@ false
 
 The mass is a number for a `Number` iterate, and otherwise a vector, which is the diagonal of ``M``,
 or a matrix. A zero of the vector, or a zero row of the matrix, marks an algebraic equation of a
-differential-algebraic system. Its row of the Jacobian gets no shift, so its sign does not matter.
+differential-algebraic system. Its row of the Jacobian gets no shift, so its sign does not change
+the exact shifted step; an inexact matrix-free solve can still take a different step.
 This system has the differential equation ``\dot x_1 = x_2^2/4 - x_1`` and the algebraic equation
 ``x_2^3 + x_2 = x_1 + 2``, which ``x_0 = (-2, 0)`` satisfies:
 
