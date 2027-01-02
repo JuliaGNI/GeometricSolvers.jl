@@ -49,6 +49,9 @@ The problem has no flag for it.
 | `SVector` (a `StaticVector`) | `F(x, p)` returns an `SVector` | `J(x, p)` returns an `SMatrix` |
 | `AbstractVector` that is not static (`Vector`, `CuArray`, `MtlArray`, …) | `F!(y, x, p)` writes into `y` | `J!(J, x, p)` writes into `J` |
 
+`J!` writes every entry of `J`, also one that is zero: a factorisation overwrites the buffer, so an
+entry that `J!` leaves out does not stay zero. For a sparse prototype these are its stored entries.
+
 A static system:
 
 ```jldoctest getting_started
