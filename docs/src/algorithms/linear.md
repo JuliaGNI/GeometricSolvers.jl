@@ -107,8 +107,12 @@ symbolic ordering and factorisation, and every later step reuses them. The patte
 explicit `jacobian_prototype`, or, when SparseMatrixColorings is loaded, from a sparsity detector
 of an `AutoSparse` back end (see [Automatic differentiation](@ref ad)).
 
-The Jacobian then has to fill a sparse matrix: give the problem an analytic `J!` that writes the
-nonzeros of the prototype, or give `Newton` an `AutoSparse` back end.
+The Jacobian then has to fill a sparse matrix: give the problem an analytic `J!` that writes every
+stored entry of the prototype, or give `Newton` an `AutoSparse` back end. Separate sparse Jacobian
+buffers (such as under [`DogLeg`](@ref), [`LevenbergMarquardt`](@ref), refinement or a JVP) start
+uninitialised and are reused across steps, and a `regularization` and a [`PseudoTransient`](@ref)
+add to the stored entries, so an entry that `J!` leaves out can hold uninitialised or stale values,
+including accumulated shifts.
 
 ```jldoctest linear
 julia> using SparseArrays, Sparspak

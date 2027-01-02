@@ -77,7 +77,13 @@ solver exists for a host `Vector` iterate with a `SparseMatrixCSC{<:Any, Int}` p
 configurations: a real iterate with `Sparspak` loaded and an `LUFactorization` in the iterate's
 element type, and a `Float64` or `ComplexF64` iterate with [`UMFPACKFactorization`](@ref); a
 `QRFactorization`, an `SVDFactorization` and a dense prototype raise `MethodError` when `Newton`
-initialises, and `ArgumentError` with `UMFPACKFactorization`. With `CUDA` and `CUDSS` loaded, a
+initialises, and `ArgumentError` with `UMFPACKFactorization`. An analytic `J` on an
+array iterate writes every entry of a dense Jacobian and every stored entry of a sparse one, also
+one that is zero: the buffer may start uninitialised and is reused across steps, a dense
+factorisation may overwrite it in place, and a `regularization` and a [`PseudoTransient`](@ref) add
+their shift to it, so an entry that `J` does not write holds uninitialised or stale values, and the
+steps are then no Newton steps.
+With `CUDA` and `CUDSS` loaded, a
 `CuVector` iterate with a `CuSparseMatrixCSR` prototype and an `LUFactorization` in its element
 type has the cuDSS factor. On a device iterate with a `SparseMatrixCSC` prototype,
 `Newton(; jacobian = nothing)` with an analytic `J` raises `MethodError` from the factor, or
