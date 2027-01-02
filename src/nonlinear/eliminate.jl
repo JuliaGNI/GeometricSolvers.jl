@@ -2733,6 +2733,16 @@ end
     return Jv
 end
 
+# The slope of a line search: the outer problem holds no function `J`, so the reduced Jacobian is
+# formed here, in the buffer of the preparation, which is not the buffer of Newton's held Jacobian.
+@inline function jvp!!(
+        Jv::AbstractVector, prep::JacobianMatrixJVP, oprob::_R3BlockOuterProb,
+        z::AbstractVector, v::AbstractVector, p)
+    jacobian!!(prep.J, oprob.ws, oprob, z, p)
+    mul!!(Jv, prep.J, v)
+    return Jv
+end
+
 # --- R1 Outer Problem Wrappers for `StaticElimState` ---
 
 struct _R1OuterBlockProb{E <: BlockEliminated, YW, R, YV, ZV, EYV, EZV} <:

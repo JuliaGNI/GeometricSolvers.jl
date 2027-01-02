@@ -192,7 +192,7 @@ rate test also reads no `shortened` step.
 
 A negative or `NaN` tolerance, a negative `min_iterations`, a `max_iterations` below
 `min_iterations`, a `max_stalls` below 1 and a `kappa` outside ``(0, 1)`` in `real(T)` raise an
-`ArgumentError`.
+`ArgumentError`, and so does an integer or a rational `T`.
 
 ```jldoctest
 julia> opt = Options(ComplexF32; f_reltol = 1e-4);
@@ -236,6 +236,14 @@ function Options(::Type{T} = Float64;
     Options{R}(R(f_abstol), R(f_reltol), R(x_abstol), R(x_reltol),
         Int32(min_iterations), Int32(max_iterations), Int32(max_stalls), R(g_tol), norm,
         kappa, roundoff, rate_test)
+end
+
+# An integer or a rational type has no `eps`, which the default tolerances read.
+function Options(::Type{T};
+        kwargs...) where {T <:
+                          Union{Integer, Rational, Complex{<:Union{Integer, Rational}}}}
+    throw(ArgumentError(
+        "a solve takes an iterate of a floating-point type, not $T: convert the start iterate, such as with float(x₀)"))
 end
 
 # `nothing` when `options` is an `Options{real(T)}`, the options of an iterate of element type

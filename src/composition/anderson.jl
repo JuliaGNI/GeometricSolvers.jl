@@ -1100,7 +1100,8 @@ function step_multisecant!!(
     end
     x₊ = x_m - d_acc
     F₊ = primal_residual!!(nothing, prob, x₊, p)
-    fnorm₊ = rnorm(F₊)
+    # A `Float32` residual that is `NaN * x` outside its domain is a `Float64` value there.
+    fnorm₊ = R(rnorm(F₊))
 
     # Post-step residual-growth safeguard against `fnorm_best`.
     if should_restart_growth(fnorm₊, R(a.restart_factor), fnorm_best)

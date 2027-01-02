@@ -7,9 +7,10 @@ using StaticArrays: SVector
 using Test
 
 using GeometricSolvers
-using GeometricSolvers: Backtracking, Bisection, NonlinearProblem, Options, Picard, SUCCESS,
-                        Static, StrongWolfe, ToReal, init_state, rnorm, solve, solve!!,
-                        step!!
+using GeometricSolvers: Backtracking, Bisection, BlockFilter, BlockPartition, DogLeg,
+                        LevenbergMarquardt, NaturalMonotonicity, Newton, NonlinearProblem,
+                        Options, Picard, PseudoTransient, SUCCESS, Static, Steihaug,
+                        StrongWolfe, ToReal, init, init_state, rnorm, solve, solve!!, step!!
 
 include("../helpers/matrix.jl")
 include("../helpers/r1problems.jl")
@@ -46,6 +47,23 @@ end
     for bad_d in (0, 0.0, -1, -0.5, NaN, Inf, -Inf)
         @test_throws ArgumentError Picard(; damping = bad_d)
     end
+    for g in (DogLeg(), Steihaug(), LevenbergMarquardt(), PseudoTransient(1.0),
+        NaturalMonotonicity(), BlockFilter(BlockPartition(2, 2; overlap = 0)))
+        @test_throws r"^ArgumentError: Picard takes a line search" Picard(;
+            globalization = g)
+        @test_throws r"^ArgumentError: Picard takes a line search" Picard(0.5, g)
+    end
+end
+
+@testset "an integer start iterate is refused, $(nameof(typeof(m)))" for m in (
+    Picard(), Newton())
+    message = r"^ArgumentError: a solve takes an iterate of a floating-point type"
+    prob = NonlinearProblem((x, p) -> x .- cos.(x))
+    prob! = NonlinearProblem((F, x, p) -> (F .= x .- cos.(x); F))
+    @test_throws message solve(prob, 1, m)
+    @test_throws message solve(prob, SVector(1, 1), m)
+    @test_throws message solve(prob!, [1, 1], m)
+    @test_throws message init(prob!, [1, 1], m)
 end
 
 @testset "Picard solves contractions and scales direction by -damping * Fx, $T" for T in ELTYPES

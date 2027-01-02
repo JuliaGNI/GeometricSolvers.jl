@@ -11,8 +11,8 @@ using StaticArrays: SMatrix, SVector
 using Test
 
 using GeometricSolvers
-using GeometricSolvers: AbstractNonlinearProblem, AutoForwardDiff, BlockEliminated,
-                        GaussNewton,
+using GeometricSolvers: AbstractNonlinearProblem, AutoForwardDiff, Backtracking, Bisection,
+                        BlockEliminated, BroydenUpdate, StrongWolfe, GaussNewton,
                         LeastSquaresProblem, LevenbergMarquardt, NONFINITE, Newton,
                         NonlinearProblem, NonlinearSolver, Options, QRFactorization,
                         SUCCESS,
@@ -991,6 +991,43 @@ end
             end
         end
     end
+end
+
+# Each method takes the slope of its line search from a product with the reduced Jacobian: a reused
+# or a shifted factor does not give it, and `StrongWolfe` and `Bisection` read it at their trials.
+@testset "The line-search slope of an array BlockEliminated, $T" for T in REAL_ELTYPES
+    opt_t = Options(T; f_abstol = 16 * eps(T), f_reltol = 8 * eps(T))
+    x0 = SVector{4, T}(1 // 5, 2 // 5, 1 // 2, 3 // 5)
+    c = T(1 // 5)
+    elim_v = BlockEliminated(NonlinearProblem(f_elim!), (1, 2))
+    linsolve = QRFactorization()
+    x_ref, st_ref = solve(NonlinearProblem(f_elim), x0, Newton(), c; options = opt_t)
+    @test st_ref.code == SUCCESS
+    @testset "$label" for (label, m) in (
+        "reuse, Backtracking" =>
+        Newton(; linsolve, reuse = 4, globalization = Backtracking()),
+        "reuse, StrongWolfe" =>
+        Newton(; linsolve, reuse = 4, globalization = StrongWolfe()),
+        "reuse, Bisection" => Newton(; linsolve, reuse = 4, globalization = Bisection()),
+        "StrongWolfe" => Newton(; linsolve, globalization = StrongWolfe()),
+        "BroydenUpdate" => Newton(; linsolve, reuse = 3, update = BroydenUpdate(2),
+        globalization = Backtracking()),
+        "regularization" => Newton(; linsolve, regularization = 1e-3,
+        globalization = Backtracking()))
+        x_v, st_v = solve(elim_v, Vector(x0), m, c; options = opt_t)
+        @test st_v.code == SUCCESS
+        @test rnorm(f_elim(SVector{4, T}(x_v), c)) <= 64 * eps(T)
+        @test isapprox(x_v, Vector(x_ref); rtol = 64 * eps(T))
+    end
+
+    # The product is that of the reduced Jacobian at `z`.
+    x = Vector(x0)
+    ws = prepare_ad(AutoForwardDiff(), elim_v, zeros(T, 2), x, c)
+    oprob = GS._make_r3_outer_prob(elim_v, ws)
+    z, v = T[1 // 2, 3 // 5], T[2, -3]
+    S = jacobian!!(zeros(T, 2, 2), ws, oprob, z, c)
+    Jv = jvp!!(zeros(T, 2), GS.JacobianMatrixJVP(zeros(T, 2, 2)), oprob, z, v, c)
+    @test isapprox(Jv, S * v; rtol = 64 * eps(T))
 end
 
 @testset "Holomorphic Complex root equivalence and Schur complement" begin
