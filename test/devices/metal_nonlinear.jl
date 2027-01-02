@@ -539,6 +539,62 @@ end
     end
 end
 
+# `PseudoTransient` with the mass `(1, 0)` on the system of index 1 `(x₁ − x₂²/4, x₂³ + x₂ − x₁ − 2)`:
+# the R2 kernel of `solve_batch!` with a static mass against the same batch on the host, and R3 and
+# R5 `MtlArray` solves with an `MtlArray` mass against the host solves.
+metal_dae(x, p) = SVector(x[1] - x[2]^2 / 4, x[2]^3 + x[2] - x[1] - 2)
+
+function metal_dae!(y, x, p)
+    @views begin
+        y[1:1] .= x[1:1] .- x[2:2] .^ 2 ./ 4
+        y[2:2] .= x[2:2] .^ 3 .+ x[2:2] .- x[1:1] .- 2
+    end
+    return y
+end
+
+@testset "Metal: PseudoTransient with a mass" begin
+    if Metal.functional() && !on_virtual_gpu()
+        GPUArraysCore.allowscalar(false)
+        # `‖F‖ ≤ 1e-5` puts an iterate well within `1e-3` of the root
+        tolerances = (; f_abstol = 1.0f-5, f_reltol = 0, max_iterations = 200)
+        pt(mass; kw...) = Newton(; globalization = PseudoTransient(0.1; mass), kw...)
+        root, status = solve(
+            NonlinearProblem(metal_dae), SVector(-2.0, 0.0), Newton(); f_abstol = 1e-14, f_reltol = 0)
+        @test status.code == SUCCESS
+
+        prob = NonlinearProblem(metal_dae)
+        m = pt(SVector(1.0, 0.0))
+        xs_host = [SVector{2, Float32}(-2 + 0.25k, 0.125k) for k in 0:(B_METAL_NL - 1)]
+        X, S = copy(xs_host), Vector{SolverStatus{Float32}}(undef, B_METAL_NL)
+        solve_batch!(X, S, prob, m; tolerances...)
+        X_dev = Metal.MtlArray(xs_host)
+        S_dev = Metal.MtlArray(Vector{SolverStatus{Float32}}(undef, B_METAL_NL))
+        solve_batch!(X_dev, S_dev, prob, m; tolerances...)
+        @test all(s -> s.code == SUCCESS, S)
+        @test [s.code for s in Array(S_dev)] == [s.code for s in S]
+        for x in (X..., Array(X_dev)...)
+            @test maximum(abs, x - root) ≤ 1.0f-3
+        end
+
+        prob! = NonlinearProblem(metal_dae!)
+        for linsolve in (LUFactorization(), GMRES()),
+            mass in (Float32[1, 0], Float32[1 0; 0 0])
+
+            x_cpu, status_cpu = solve(prob!, Float32[-2, 0], pt(mass; linsolve); tolerances...)
+            x, status = solve(prob!, Metal.MtlArray(Float32[-2, 0]),
+                pt(Metal.MtlArray(mass); linsolve); tolerances...)
+            @test x isa Metal.MtlVector{Float32}
+            @test status_cpu.code == status.code == SUCCESS
+            @test maximum(abs, x_cpu - root) ≤ 1.0f-3
+            @test maximum(abs, Array(x) - root) ≤ 1.0f-3
+        end
+    elseif Metal.functional()
+        @test_skip on_virtual_gpu()  # issue #34
+    else
+        @test_skip Metal.functional()
+    end
+end
+
 # `Newton(; best = true)` and the max-norm stopping test on the device: the R2 kernel of
 # `solve_batch!` holds the record of the best iterate in its `isbits` state, and an R3 `MtlArray`
 # solve takes the max norm through one device reduction.

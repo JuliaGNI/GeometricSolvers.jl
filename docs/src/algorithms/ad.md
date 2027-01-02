@@ -98,9 +98,10 @@ The extension `GeometricSolversSparseADExt` then reads the detected pattern thro
 [`jacobian_pattern`](@ref). With Sparspak loaded, a detected pattern gives the sparse LU (see
 [Sparse direct solves](@ref sparse)) only for an [`LUFactorization`](@ref) whose factor element
 type is that of a real `Vector` iterate; any other method keeps the dense factor (see
-[`has_sparse_factor`](@ref)). A [`LevenbergMarquardt`](@ref) step, and a nonzero
-`regularization` on a detected pattern without the whole diagonal, keep the dense factor too. An
-explicit prototype takes precedence over a detected pattern.
+[`has_sparse_factor`](@ref)). Three other solves keep the dense factor too: a
+[`LevenbergMarquardt`](@ref) step, a [`PseudoTransient`](@ref) step on a detected pattern without
+every position of its mass, and a nonzero `regularization` under any other globalization on one
+without the whole diagonal. An explicit prototype takes precedence over a detected pattern.
 
 ## The parameters
 

@@ -62,8 +62,9 @@ matrix-free [`GMRES`](@ref), [`BiCGStab`](@ref), [`DQGMRES`](@ref) and [`MINRESQ
 globalization `globalization` ([`Static`](@ref), [`Backtracking`](@ref), [`Bisection`](@ref),
 [`StrongWolfe`](@ref), the affine-invariant damping [`NaturalMonotonicity`](@ref), the filter on
 block norms [`BlockFilter`](@ref), the trust regions [`DogLeg`](@ref) and [`Steihaug`](@ref), the
-damped step [`LevenbergMarquardt`](@ref) or, for a [`StationarityProblem`](@ref), the pseudo-transient
-continuation [`PseudoTransient`](@ref)), Jacobian selector `jacobian`, iterative refinement
+damped step [`LevenbergMarquardt`](@ref) or, for a [`NonlinearProblem`](@ref) and a
+[`StationarityProblem`](@ref), the pseudo-transient continuation [`PseudoTransient`](@ref) with its
+mass), Jacobian selector `jacobian`, iterative refinement
 `refinement` ([`NoRefinement`](@ref), [`Refinement`](@ref) or [`GMRESRefinement`](@ref)),
 diagonal regularisation `regularization`, and factor-reuse period `reuse`.
 
@@ -124,7 +125,8 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
   forward-mode Jacobian-vector product, and the refusal raises an `ArgumentError` where the state
   is built.
 - `regularization::R`: non-negative finite diagonal shift ``μ ≥ 0`` added as ``J + μ I`` before
-  factorisation when `μ > 0`. A step with `μ > 0` evaluates its slope with one product of ``J``
+  factorisation when `μ > 0`; under a [`PseudoTransient`](@ref) with a mass ``M`` it is added as
+  ``J + μ M``. A step with `μ > 0` evaluates its slope with one product of ``J``
   under every line search but [`Static`](@ref): a factorising step has the step kind
   [`MeasuredSlope`](@ref), and a matrix-free step evaluates the slope itself and passes the
   number. With `μ = 0` a matrix-free step has the step kind [`InexactStep`](@ref) of the ratio
@@ -208,10 +210,10 @@ that takes either of them with any other linear method, or a `preconditioner` wi
 raises an `ArgumentError`. A `Newton` with a matrix-free linear method ([`matrix_free`](@ref))
 forms no factor, so it takes no `reuse`, except a `GMRES` with a preconditioner, where `reuse` is
 the period of its refresh, no [`Refinement`](@ref), no [`LevenbergMarquardt`](@ref), no
-[`PseudoTransient`](@ref), no [`NaturalMonotonicity`](@ref) and no [`BlockFilter`](@ref)
-globalization, and a [`DogLeg`](@ref) needs an unrestarted `GMRES` without a preconditioner and with
-`basis_eltype = Nothing`, or a `MINRESQLP`. A
-[`Steihaug`](@ref) globalization needs a `MINRESQLP`. A [`JVPFunction`](@ref) in `jacobian` needs
+[`NaturalMonotonicity`](@ref) and no [`BlockFilter`](@ref) globalization, and a [`DogLeg`](@ref)
+needs an unrestarted `GMRES` without a preconditioner and with `basis_eltype = Nothing`, or a
+`MINRESQLP`. A [`PseudoTransient`](@ref) globalization takes no `MINRESQLP`, and a
+[`Steihaug`](@ref) globalization needs one. A [`JVPFunction`](@ref) in `jacobian` needs
 a matrix-free linear method, because a factorising method needs a Jacobian matrix. Each refusal
 is an `ArgumentError`.
 
@@ -271,8 +273,8 @@ struct Newton{L, G, J, RF, R <: Real, K <: Union{Nothing, Int32},
         if globalization isa PseudoTransient
             is_refining(refinement) &&
                 throw(ArgumentError("Newton with a PseudoTransient globalization takes no refinement; use refinement = NoRefinement()"))
-            (matrix_free(linsolve) || linsolve isa KroneckerFactorization) &&
-                throw(ArgumentError("Newton with a PseudoTransient globalization needs a factorising linear method other than KroneckerFactorization: its step factorises the shifted Jacobian J + I/δ"))
+            linsolve isa Union{MINRESQLP, KroneckerFactorization} &&
+                throw(ArgumentError("Newton with a PseudoTransient globalization takes no MINRESQLP and no KroneckerFactorization: use another factorisation, or GMRES, BiCGStab or DQGMRES"))
         end
         if globalization isa NaturalMonotonicity
             reuse === nothing ||
@@ -662,18 +664,25 @@ end
 
 # The pattern of the factors of a Newton solve: the `factor_pattern` of `m.linsolve`, whose factor
 # element type decides it also for the factor in the working precision that a mixed-precision
-# solve promotes to, so that both factors and the Jacobian buffer share one layout. `regularize!!`
-# writes `μ` onto the diagonal of `J`, so under `μ ≠ 0` a detected pattern without the whole
-# structural diagonal gives the dense factor, or the `ArgumentError` of a method that has no dense
-# factor. A `LevenbergMarquardt` step reads no sparse factor (see `check_lm_iterate`), so a
-# detected pattern gives it the dense factor and Jacobian buffer, or that `ArgumentError`.
+# solve promotes to, so that both factors and the Jacobian buffer share one layout. A detected
+# pattern that lacks a position of the step's shift gives the dense factor, or the `ArgumentError`
+# of a method that has no dense factor. A `LevenbergMarquardt` step reads no sparse factor (see
+# `check_lm_iterate`), so a detected pattern gives it the dense factor and Jacobian buffer, or that
+# `ArgumentError`.
 @inline function newton_pattern(m::Newton, prob, x, jacprep)
     P = factor_pattern(m.linsolve, prob, x, jacprep)
     m.globalization isa LevenbergMarquardt && jacobian_prototype(prob) === nothing &&
         return nothing
-    iszero(m.regularization) || jacobian_prototype(prob) !== nothing ||
-        has_structural_diagonal(P) || return nothing
+    jacobian_prototype(prob) !== nothing || holds_shift(m, P) || return nothing
     return P
+end
+
+# Whether the pattern `P` holds every position that the shift of a step adds to: the nonzero
+# entries of the mass of a `PseudoTransient`, whose shift is never zero and whose mass `μ`
+# multiplies too, and the diagonal for the `μ I` of any other step where `μ ≠ 0`.
+@inline function holds_shift(m::Newton, P)
+    m.globalization isa PseudoTransient && return holds_mass(P, m.globalization.mass)
+    return iszero(m.regularization) || has_structural_diagonal(P)
 end
 
 # The factor of `ls` for a Newton solve with `m`: `m.linsolve`, or its promotion to the working
@@ -1264,15 +1273,13 @@ end
         "a LeastSquaresProblem with more residuals than unknowns (m = $m_rows, n = $(length(x))) takes no factor in a lower precision than the element type $T of the iterate; a factor in $F moves the Gauss–Newton fixed point off the least-squares point"))
 end
 
-# A `PseudoTransient` step takes only the problem that a `StationarityProblem` solve hands to its
-# method, the `_ReducedStationarityProblem`. Where `E == U` its `F` is the gradient of the action
-# in the unknowns, and the shift follows the gradient flow of that action; for other index sets
-# `F` is no gradient, and the shifted steps still aim at a root of `F`. Every other problem is
-# refused, the problems that a combinator builds included. `stationarity.jl` defines that type
-# after this file, so the test is an `isa` in the body and not a method signature.
+# A `PseudoTransient` step takes a `NonlinearProblem` and the `_ReducedStationarityProblem` that a
+# `StationarityProblem` solve hands to its method. Every other problem is refused, the problems
+# that a combinator builds included. `stationarity.jl` defines the second type after this file, so
+# the test is an `isa` in the body and not a method signature.
 @inline function check_pseudotransient_problem(prob::AbstractNonlinearProblem)
-    prob isa _ReducedStationarityProblem || throw(ArgumentError(
-        "PseudoTransient solves a StationarityProblem: its shifted step follows the gradient flow of the action S where E == U, and the residual of a problem of another type is no gradient; use another globalization"))
+    prob isa Union{NonlinearProblem, _ReducedStationarityProblem} || throw(ArgumentError(
+        "PseudoTransient solves a NonlinearProblem or a StationarityProblem, and no LeastSquaresProblem and no problem that a combinator builds; use another globalization"))
     return nothing
 end
 
@@ -1295,7 +1302,11 @@ end
 @inline least_squares_steps(prob) = prob isa LeastSquaresProblem
 
 @inline function newton_init_state(m::Newton, prob::AbstractNonlinearProblem, x, p)
-    m.globalization isa PseudoTransient && check_pseudotransient_problem(prob)
+    if m.globalization isa PseudoTransient
+        check_pseudotransient_problem(prob)
+        mass = m.globalization.mass
+        mass === nothing || check_mass(mass, m.linsolve, x)
+    end
     if m.globalization isa NaturalMonotonicity
         least_squares_steps(prob) && throw(ArgumentError(
             "Newton with a NaturalMonotonicity globalization takes no LeastSquaresProblem: its test needs a square Jacobian"))
@@ -1360,6 +1371,7 @@ end
             init_pairs(m.update, m.reuse, x))
     else
         fac = init_newton_factor(m, m.linsolve, prob, x, p, jacprep)
+        m.globalization isa PseudoTransient && check_mass_pattern(m.globalization, prob)
         fac_T = mixed && !(m.globalization isa LevenbergMarquardt) ?
                 init_newton_factor(
             m, promote_linsolve(m.linsolve, eltype(x)), prob, x, p, jacprep) :
@@ -1704,6 +1716,12 @@ end
     T = eltype(x)
     Jv₀ = jvp!!(Jv, r.prep, prob, x, v, p)
     return axpby!!(Jv, one(T), Jv₀, T(r.μ), v)
+end
+
+# The counted product `J v + c M v` of a `PseudoTransient` step from that of `J` in the state.
+@inline function shifted_jvp(j::R5JVP{P, W, TJ}, c, mass) where {P, W, TJ}
+    prep = MassJVP(j.prep, c, mass)
+    return R5JVP{typeof(prep), W, TJ}(prep, j.ws)
 end
 
 # The product that the globalization of a matrix-free step reads, with the counters of the solve:
@@ -2329,11 +2347,11 @@ end
     end
 end
 
-# The `PseudoTransient` step: one Jacobian, one factorisation of `J + (μ + 1/δ) I`, with `μ` the
-# regularisation of `m`, and the full step along its direction, which is accepted. `δ` then follows
-# the switched evolution relaxation. The constructor refuses reuse, refinement and a method with
-# no factor, so the step reads none of them, and a mixed-precision factor solves in its own
-# precision with no promotion.
+# The `PseudoTransient` step: one Jacobian, one factorisation of `J + (μ + 1/δ) M`, with `μ` the
+# regularisation of `m` and `M` the mass, and the full step along its direction, which is accepted.
+# `δ` then follows the switched evolution relaxation. A matrix-free method solves the same system
+# in `pseudotransient_krylov_step!!`. The constructor refuses reuse and refinement, so the step
+# reads neither, and a mixed-precision factor solves in its own precision with no promotion.
 @inline function newton_step!!(
         state::NewtonState, m::Newton{L, G, J, RF, Reg, Nothing},
         prob::AbstractNonlinearProblem, x, Fx, p) where {
@@ -2351,9 +2369,14 @@ end
         info = StepInfo{R}(SUCCESS, zero(R), zero(R), Int32(0), false, false)
         return x, Fx, state, info
     end
+    mass = m.globalization.mass
+    c = m.regularization + shift
+    ws = gmres_workspace(state)
+    ws === nothing ||
+        return pseudotransient_krylov_step!!(state, ws, m, prob, x, Fx, p, fnorm, c)
     Jmat = jacobian!!(state.J, state.jacprep, prob, x, p)
     gr, jnorm = grad_ratio_and_norm(state.d, Jmat, Fx, fnorm)
-    Jreg = regularize!!(Jmat, m.regularization + shift)
+    Jreg = mass === nothing ? regularize!!(Jmat, c) : shift_mass!!(Jmat, c, mass)
     fac = factorize!!(state.fac, m.linsolve, Jreg)
     rk, nn = factor_diagnostics(state.d, fac, Fx, fnorm)
     state_d = with_diag(state, NewtonDiagnostics{R}(rk, nn, gr, jnorm))
@@ -2367,6 +2390,30 @@ end
     δ₊ = pt_next_step(m.globalization, δ, fnorm, info.fnorm)
     state₊ = with_rule(with_merit(state_d, state.merit, info.fnorm), PseudoTimeStep(δ₊))
     info = StepInfo{R}(SUCCESS, info.fnorm, info.stepnorm, Int32(0), false, true)
+    return x₊, F₊, state₊, info
+end
+
+# The same step on a matrix-free method, from `‖F_k‖ = fnorm` with the shift `c = μ + 1/δ`: one
+# inner solve with the product `v ↦ J v + c M v`, which the step builds from the unshifted
+# preparation of the state, and the full step along its direction, also where the solve reached its
+# cap. The Choice 1 forcing term of the next step reads the residual of this shifted system, as it
+# does for `μ > 0` under `Static`.
+@inline function pseudotransient_krylov_step!!(
+        state::NewtonState, ws, m::Newton, prob, x, Fx, p, fnorm::R, c) where {R}
+    shifted = shifted_jvp(state.jvpprep, R(c), m.globalization.mass)
+    ok, _, _, failures, _, _ = gmres_direction!(
+        with_merit(state, state.merit, fnorm), m.linsolve, ws, prob, x, Fx, p,
+        m.linsolve.maxiter, shifted)
+    if !ok
+        info = StepInfo{R}(NONFINITE, fnorm, zero(R), failures, false, false)
+        return x, Fx, state, info
+    end
+    x₊, F₊, _, info = globalize!!(
+        state.g, Static(one(R)), counting_problem(prob, ws), x, Fx, ws.d, p, shifted)
+    info.code == SUCCESS || return x₊, F₊, state, bump_failures(info, failures)
+    δ₊ = pt_next_step(m.globalization, state.rule.δ, fnorm, info.fnorm)
+    state₊ = with_rule(with_merit(state, state.merit, info.fnorm), PseudoTimeStep(δ₊))
+    info = StepInfo{R}(SUCCESS, info.fnorm, info.stepnorm, failures, false, true)
     return x₊, F₊, state₊, info
 end
 
@@ -2485,7 +2532,9 @@ end
     # differentiates and the function it was prepared for share one element type
     prep = TJ === Nothing ? newton_jvp_prep(m, prob, Fx, x, p) :
            newton_jvp_prep(m, prob, ws.wT, ws.xT, p)
-    iszero(m.regularization) || (prep = RegularizedJVP(prep, m.regularization))
+    # the shift of a `PseudoTransient` changes at every step and holds `μ`, so its step adds it
+    iszero(m.regularization) || m.globalization isa PseudoTransient ||
+        (prep = RegularizedJVP(prep, m.regularization))
     return NewtonState(
         nothing, r5_jvp(prep, ws, g), Fx, ws.d, nothing, nothing,
         init_globalization(m.globalization, g, x, Fx), newton_rule(m, x),
@@ -2510,12 +2559,13 @@ end
 @inline init_krylov_workspace(g::DQGMRES, x) = init_dqgmres_workspace(g, x)
 
 # The direction of one R5 step: the forcing term of the step, the refresh of the right
-# preconditioner, and the inner solve, capped at `maxiter` inner iterations. It returns whether the
-# residual, the linear residual and the direction were finite, the linear residual and the forcing
-# term of the solve, the step-rule failures of the inner solve, and `‖F_k‖`.
+# preconditioner, and the inner solve with the product of `jvpprep`, capped at `maxiter` inner
+# iterations. It returns whether the residual, the linear residual and the direction were finite,
+# the linear residual and the forcing term of the solve, the step-rule failures of the inner
+# solve, `‖F_k‖`, and whether the preconditioner was refreshed. The direction is `ws.d`.
 @inline function gmres_direction!(
         state::NewtonState, g::GMRES{F, P, TJ}, ws::GMRESWorkspace,
-        prob, x, Fx, p, maxiter::Int32) where {F, P, TJ}
+        prob, x, Fx, p, maxiter::Int32, jvpprep = state.jvpprep) where {F, P, TJ}
     T = eltype(x)
     R = real(T)
     fnorm = R(residual_norm(Fx, state.merit, state.fnorm))
@@ -2527,7 +2577,7 @@ end
     refreshed = refresh_due(state.rule)
     refreshed && refresh!(g.preconditioner, prob, x, Fx, p)
     map!!(-, ws.bb, Fx)
-    op = R5Operator(state.jvpprep, prob, x, p)
+    op = R5Operator(jvpprep, prob, x, p)
     _, info = gmres_solve!(
         ws, op, g.preconditioner, ws.bb, fnorm, η, maxiter, g.restart; mgs = g.mgs)
     ws.gmres_iterations = info.iterations
@@ -2894,36 +2944,47 @@ const FixedKrylovWorkspace = Union{BiCGStabWorkspace, DQGMRESWorkspace}
 @inline krylov_solve!(ws::DQGMRESWorkspace, op, P, b, bnorm, tol, maxiter) = dqgmres_solve!(
     ws, op, P, b, bnorm, tol, maxiter)
 
-# The step of a `Newton` with `BiCGStab` or `DQGMRES`: the forcing term of the step, the refresh of
-# the right preconditioner, the inner solve, and the globalization of its direction under the
-# step kind of `globalize_krylov!!`, as for `GMRES`. Neither method has a relation that gives
-# the linear residual of a shortened step without a product, so the Choice 1 forcing term of the
-# next step reads the linear residual of the direction. With `μ = 0` it is the residual of the
-# inner solve, as after a restarted `GMRES` solve. With `μ > 0` under a line search it is
-# `‖F + J d‖` of `J`, from the product with which the step measures its slope, where a `GMRES`
-# step, restarted or not, records that of the accepted step. With `μ > 0` under `Static` it is the
-# residual of the inner solve on `J + μ I`.
-@inline function gmres_step!!(state::NewtonState, ws::FixedKrylovWorkspace,
-        m::Newton, g::Union{BiCGStab, DQGMRES}, prob, x, Fx, p)
+# The direction of one step of `BiCGStab` or `DQGMRES`, with the results of the method for `GMRES`:
+# the preconditioner is refreshed at every step.
+@inline function gmres_direction!(
+        state::NewtonState, g::Union{BiCGStab, DQGMRES}, ws::FixedKrylovWorkspace,
+        prob, x, Fx, p, maxiter::Int32, jvpprep = state.jvpprep)
     R = real(eltype(x))
     fnorm = R(residual_norm(Fx, state.merit, state.fnorm))
     # a value that `start!!` sets is `NaN` on a state it did not see, so a step reads no state of
     # an earlier solve
     (isfinite(fnorm) && isfinite(ws.prev_fnorm) && isfinite(ws.last_eta)) ||
-        return x, Fx, state, StepInfo{R}(NONFINITE, fnorm, zero(R), Int32(0), false, false)
+        return false, zero(R), zero(R), Int32(0), fnorm, false
     η = R(compute_forcing(g.forcing, ws.step, fnorm, ws.prev_fnorm, ws.last_eta, ws.linres))
     refresh!(g.preconditioner, prob, x, Fx, p)
     map!!(-, ws.bb, Fx)
-    op = R5Operator(state.jvpprep, prob, x, p)
-    d, inner = krylov_solve!(ws, op, g.preconditioner, ws.bb, fnorm, η, g.maxiter)
+    op = R5Operator(jvpprep, prob, x, p)
+    d, inner = krylov_solve!(ws, op, g.preconditioner, ws.bb, fnorm, η, maxiter)
     record_inner!(ws, inner.iterations, inner.resnorm, η, fnorm)
-    failures = inner.iterations >= g.maxiter && !inner.converged ? Int32(1) : Int32(0)
+    failures = inner.iterations >= maxiter && !inner.converged ? Int32(1) : Int32(0)
     # a non-finite product leaves a residual of `NaN`: the step ends before a globalization reads
     # the direction
-    (isfinite(inner.resnorm) && all(isfinite, d)) ||
+    ok = isfinite(inner.resnorm) && all(isfinite, d)
+    return ok, R(inner.resnorm), η, failures, fnorm, true
+end
+
+# The step of a `Newton` with `BiCGStab` or `DQGMRES`: the direction of `gmres_direction!`, and its
+# globalization under the step kind of `globalize_krylov!!`, as for `GMRES`. Neither method has a
+# relation that gives the linear residual of a shortened step without a product, so the Choice 1
+# forcing term of the next step reads the linear residual of the direction. With `μ = 0` it is the
+# residual of the inner solve, as after a restarted `GMRES` solve. With `μ > 0` under a line search
+# it is `‖F + J d‖` of `J`, from the product with which the step measures its slope, where a
+# `GMRES` step, restarted or not, records that of the accepted step. With `μ > 0` under `Static` it
+# is the residual of the inner solve on `J + μ I`.
+@inline function gmres_step!!(state::NewtonState, ws::FixedKrylovWorkspace,
+        m::Newton, g::Union{BiCGStab, DQGMRES}, prob, x, Fx, p)
+    R = real(eltype(x))
+    ok, resnorm, η, failures, fnorm, _ = gmres_direction!(
+        state, g, ws, prob, x, Fx, p, g.maxiter)
+    ok ||
         return x, Fx, state, StepInfo{R}(NONFINITE, fnorm, zero(R), failures, false, false)
     x₊, F₊, info, merit, measured, ρ, _ = globalize_krylov!!(
-        state, m, counting_problem(prob, ws), x, Fx, d, p, inner.resnorm, fnorm, η)
+        state, m, counting_problem(prob, ws), x, Fx, ws.d, p, resnorm, fnorm, η)
     measured && (ws.linres = ρ)
     info = bump_failures(info, failures)
     return x₊, F₊, with_merit(state, merit, info.fnorm), info

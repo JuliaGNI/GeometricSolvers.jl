@@ -739,6 +739,14 @@ end
     _, st = solve(NonlinearProblem(r5_diagonal!), copy(x₀), m)
     @test st.code == SUCCESS
     @test st.step_failures == 0
+    # and neither does a solve that converges in its last iteration
+    m = Newton(; linsolve = fixed(M; maxiter = 1, forcing = FixedForcing(T(1e-6))))
+    solver = init(NonlinearProblem((F, x, p) -> (F .= 2 .* x .- 3; nothing)), T[4], m)
+    x, st = solve!(solver, T[4])
+    @test x ≈ T[1.5]
+    @test st.code == SUCCESS
+    @test GeometricSolvers.max_inner_iterations(solver) == 1
+    @test st.step_failures == 0
 end
 
 # `start!!` sets the values that a step reads, and `init` leaves them `NaN`, so a step on a state
@@ -1292,8 +1300,7 @@ end
         linsolve = fixed(M), refinement = Refinement())
     @test_throws r"^ArgumentError: Newton with a LevenbergMarquardt globalization needs a Jacobian matrix, which a matrix-free solve does not form$" Newton(;
         linsolve = fixed(M), globalization = LevenbergMarquardt())
-    @test_throws r"^ArgumentError: Newton with a PseudoTransient globalization needs a factorising linear method" Newton(;
-        linsolve = fixed(M), globalization = PseudoTransient(0.1))
+    @test Newton(; linsolve = fixed(M), globalization = PseudoTransient(0.1)) isa Newton
     jvp! = (Jv, x, v, q) -> (Jv .= v; Jv)
     @test Newton(; linsolve = fixed(M), jacobian = JVPFunction(jvp!)) isa Newton
 end
