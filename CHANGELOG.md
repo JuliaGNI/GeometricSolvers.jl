@@ -36,8 +36,8 @@ so that a compat-only bump can be told apart from an interface change.
   the step, for one more evaluation of `F` per trial. A correction that fails the ratio test
   `2‖a‖ ≤ α_geo ‖v‖`, `α_geo = 0.75`, leaves the step without it, which is accepted at a gain ratio
   above 9/10. The options run on every path of the method, in R1, R2 and R3, and on a device array
-  with an `SVDFactorization`. The type has three new parameters after `R` and `S`; the positional
-  constructors with seven arguments stay.
+  with an `SVDFactorization` and `scaling = :none`. The type has three new parameters after `R` and
+  `S`; the positional constructors with seven arguments stay.
 
 - **Filter globalization of `Newton` on block norms: `BlockFilter(partition; γ, max_entries, maxiter)`.**
   The owner sets of a `BlockPartition` split the residual into blocks. A step backtracks along the
@@ -77,6 +77,7 @@ so that a compat-only bump can be told apart from an interface change.
   default `nonmonotone = 0` is the monotone search, with the same results as before. `Backtracking`
   has a new field `nonmonotone` before `maxiter` and a third type parameter; the positional
   constructors with `c₁`, `p` and `maxiter` stay.
+
 - **`linesearch` takes a reference merit as an optional seventh argument `φ_ref`.** `Backtracking`
   tests a step against `φ_ref` instead of `φ₀`, so a caller with its own iteration can run a
   non-monotone search. A `φ_ref` below `φ₀` counts as `φ₀`. One that is not finite returns
@@ -95,7 +96,10 @@ so that a compat-only bump can be told apart from an interface change.
   while leaving `dual_partial` in `jvp!!` unchanged. In `LevenbergMarquardt()`, hitting `μ_max`
   after non-finite trial residuals that are not recovered by any finite moved trial now returns
   `NONFINITE` rather than `STALLED`, while transient non-finite trials that damping recovers still
-  succeed and finite non-decreasing trials still return `STALLED`.
+  succeed and finite non-decreasing trials still return `STALLED`. The same Jacobian change moves
+  the return code of other `Newton` solves on such a residual, with `Static` or a line search: an
+  `LUFactorization` or `QRFactorization` step returns `NONFINITE` instead of `SINGULAR`, and an
+  `SVDFactorization` step returns `SINGULAR` instead of `STALLED`.
 
 ## [0.1.12] — 2026-12-30
 
