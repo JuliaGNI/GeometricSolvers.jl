@@ -1174,7 +1174,7 @@ end
     newton(g) = Newton(; globalization = g)
 
     # A solve that returns `SUCCESS` solves both equations.
-    for T in (Float32, Float64)
+    for T in REAL_ELTYPES
         x0 = SVector{2, T}(1, 2)
         x, st = @inferred solve(elim_s, x0, newton(Bisection()))
         @test x isa SVector{2, T}
