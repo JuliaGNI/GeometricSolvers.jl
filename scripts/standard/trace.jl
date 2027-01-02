@@ -6,9 +6,9 @@
 #
 #     julia --project=test scripts/standard/trace.jl 21 u0 "Newton Backtracking LU" Float32
 #
-# The logging `search` below is the body of `search(::Backtracking, …)` of
-# `src/globalization/backtracking.jl` with one record per trial added; it traces that method
-# while the two bodies agree.
+# The logging `search` below takes the trials of `search(::Backtracking, …)` and `approach_edge` of
+# `src/globalization/backtracking.jl` and adds one record per trial; it traces that method while
+# the two agree. It has no branch for `expand = true`, which no cell of the test set uses.
 
 include(joinpath(@__DIR__, "..", "..", "test", "helpers", "standard_cells.jl"))
 
@@ -21,11 +21,18 @@ const TRIALS = Any[]
     αmin = smallest_step(d₀, τ)
     αₐ, φₐ, Fₐ = α, R(NaN), anchor_residual(lf)
     αp, φp = R(NaN), R(NaN)
+    cut = R(0.1)
     frozen = 0
     code = LINESEARCH_FAILED
     done = false
-    for _ in 1:(ls.maxiter)
-        done && continue
+    accepted = false
+    trips = 0
+    function record(αₜ, φₜ, decision)
+        Main.LOG[] && push!(Main.TRIALS,
+            (; α = αₜ, Δφ = φₜ - φ₀, τ, ulp = eps(φ₀), αmin, decision))
+    end
+    while !done && trips < ls.maxiter
+        trips += 1
         αₐ = α
         φₐ, Fₐ = merit_and_residual(lf, α)
         n += Int32(1)
@@ -33,7 +40,7 @@ const TRIALS = Any[]
         decision = "reject"
         if accepts(step, ls, φₐ, φ_ref, d₀, α, τ_ref)
             code = classify(φₐ, φ_ref, τ_ref)
-            done = true
+            done = accepted = true
             decision = "accept -> $code"
         elseif frozen ≥ 2
             code = STALLED
@@ -44,12 +51,36 @@ const TRIALS = Any[]
             done = true
             decision = "floor -> $code"
         else
-            αₙ = isfinite(φₐ) ? backtrack_step(φ₀, d₀, α, φₐ, αp, φp, ls.p) :
-                 min(R(0.1) * α, sqrt(α) * sqrt(αmin))
+            if isfinite(φₐ)
+                αₙ = backtrack_step(φ₀, d₀, α, φₐ, αp, φp, ls.p)
+            else
+                αₙ = cut * α
+                cut *= cut
+            end
             αp, φp, α = α, φₐ, max(αₙ, αmin)
         end
-        Main.LOG[] && push!(Main.TRIALS,
-            (α = αₐ, Δφ = φₐ - φ₀, τ = τ, ulp = eps(φ₀), αmin = αmin, decision = decision))
+        record(αₐ, φₐ, decision)
+    end
+    # `approach_edge`, after a step accepted directly after a trial whose merit is not finite
+    if accepted && isfinite(φₐ) && αp > α && !isfinite(φp)
+        αₜ = αₐ
+        while trips < ls.maxiter && αₐ < R(0.1) * αp
+            trips += 1
+            αₜ = sqrt(αₐ) * sqrt(αp)
+            φₜ, Fₜ = merit_and_residual(lf, αₜ)
+            n += Int32(1)
+            if isfinite(φₜ) && φₜ < φₐ && accepts(step, ls, φₜ, φ_ref, d₀, αₜ, τ_ref)
+                αₐ, φₐ, Fₐ = αₜ, φₜ, Fₜ
+                code = classify(φₐ, φ_ref, τ_ref)
+                record(αₜ, φₜ, "better -> $code")
+            else
+                αp = αₜ
+                record(αₜ, φₜ, "not better")
+            end
+        end
+        if shared_trial_residual(lf) && αₜ != αₐ
+            _, Fₐ = merit_and_residual(lf, αₐ)
+        end
     end
     LineSearchResult{R, typeof(Fₐ)}(αₐ, φₐ, code, n, Fₐ)
 end
