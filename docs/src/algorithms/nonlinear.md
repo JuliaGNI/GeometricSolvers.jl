@@ -89,7 +89,10 @@ between two solves, such as with a new step size, passes
 ### Regularisation
 
 `regularization = μ` factorises ``J + \mu I`` instead of ``J``, and under a
-[`PseudoTransient`](@ref) with a mass ``M`` it adds ``\mu M`` instead of ``\mu I``. With an
+[`PseudoTransient`](@ref) with a mass ``M`` it adds ``\mu M`` instead of ``\mu I``. A sparse
+`jacobian_prototype` holds every position that the shift adds to, such as the whole diagonal for
+``\mu I``; `init` raises an `ArgumentError` for a `SparseMatrixCSC` or a `CuSparseMatrixCSR` that lacks
+one. With an
 [`SVDFactorization`](@ref) a singular Jacobian gives the truncated minimum-norm step instead, and
 [`SolverStatus`](@ref) reports the numerical rank in `rank`.
 

@@ -126,7 +126,8 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
   is built.
 - `regularization::R`: non-negative finite diagonal shift ``μ ≥ 0`` added as ``J + μ I`` before
   factorisation when `μ > 0`; under a [`PseudoTransient`](@ref) with a mass ``M`` it is added as
-  ``J + μ M``. A step with `μ > 0` evaluates its slope with one product of ``J``
+  ``J + μ M``. With `μ > 0`, a `SparseMatrixCSC` or `CuSparseMatrixCSR` `jacobian_prototype` that
+  lacks a position of the diagonal raises an `ArgumentError` where the state is built. A step with `μ > 0` evaluates its slope with one product of ``J``
   under every line search but [`Static`](@ref): a factorising step has the step kind
   [`MeasuredSlope`](@ref), and a matrix-free step evaluates the slope itself and passes the
   number. With `μ = 0` a matrix-free step has the step kind [`InexactStep`](@ref) of the ratio
@@ -656,7 +657,9 @@ end
     return init_linear(ls, factor_pattern(ls, prob, x, jacprep), x, factor_rows(prob, x))
 end
 
-@inline has_structural_diagonal(::Nothing) = true
+# Whether the sparse pattern `P` holds the whole diagonal. Without a pattern the factor is dense, and
+# a pattern of a type with no method of its own is not checked.
+@inline has_structural_diagonal(P) = true
 @inline function has_structural_diagonal(P::SparseArrays.SparseMatrixCSC)
     rows = SparseArrays.rowvals(P)
     return all(j -> j in view(rows, SparseArrays.nzrange(P, j)), axes(P, 2))
@@ -683,6 +686,16 @@ end
 @inline function holds_shift(m::Newton, P)
     m.globalization isa PseudoTransient && return holds_mass(P, m.globalization.mass)
     return iszero(m.regularization) || has_structural_diagonal(P)
+end
+
+# Refuse the explicit prototype of `prob`, which the factor of a step is built on as it is, where
+# it lacks a position of the shift.
+@inline function check_shift_pattern(m::Newton, prob)
+    holds_shift(m, jacobian_prototype(prob)) && return nothing
+    m.globalization isa PseudoTransient && throw(ArgumentError(
+        "the jacobian_prototype lacks the position of a nonzero entry of the shift of PseudoTransient: add the positions of the mass, or the whole diagonal where mass = nothing, and let an analytic J! write them too"))
+    throw(ArgumentError(
+        "the jacobian_prototype lacks a position of the diagonal, which regularization > 0 shifts: add the whole diagonal, and let an analytic J! write it too"))
 end
 
 # The factor of `ls` for a Newton solve with `m`: `m.linsolve`, or its promotion to the working
@@ -1371,7 +1384,7 @@ end
             init_pairs(m.update, m.reuse, x))
     else
         fac = init_newton_factor(m, m.linsolve, prob, x, p, jacprep)
-        m.globalization isa PseudoTransient && check_mass_pattern(m.globalization, prob)
+        check_shift_pattern(m, prob)
         fac_T = mixed && !(m.globalization isa LevenbergMarquardt) ?
                 init_newton_factor(
             m, promote_linsolve(m.linsolve, eltype(x)), prob, x, p, jacprep) :

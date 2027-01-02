@@ -59,8 +59,9 @@ The state raises an `ArgumentError` for a mass that does not fit the iterate, fo
 real iterate, and for a number, a vector or a matrix with an entry that is not finite in the element
 type of the iterate. It checks neither the sign of an entry nor the values of an operator. Where a
 detected sparse pattern of `J` lacks the position of a nonzero entry of `M`, the factor is the dense
-one; an explicit `SparseMatrixCSC` `jacobian_prototype` that lacks it raises an `ArgumentError`, and
-a prototype of another type is not checked.
+one; an explicit `SparseMatrixCSC` or `CuSparseMatrixCSR` `jacobian_prototype` that lacks it raises
+an `ArgumentError`, and a prototype of another type is not checked. On a `CuVector` iterate a sparse
+mass is a `CuSparseMatrixCSR`.
 
 # Linear methods and problems
 
@@ -218,7 +219,8 @@ end
 # ─── The checks of a mass ────────────────────────────────────────────────────
 
 # Whether `c M` adds only to positions that the sparse pattern `P` holds. Without a pattern the
-# factor is dense and holds every position; a pattern of another type is not checked.
+# factor is dense and holds every position; a pattern of a type with no method of its own is not
+# checked. The CUDSS extension has the methods of a `CuSparseMatrixCSR`.
 @inline holds_mass(P, mass) = true
 @inline holds_mass(P::SparseArrays.SparseMatrixCSC, ::Nothing) = has_structural_diagonal(P)
 @inline holds_mass(P::SparseArrays.SparseMatrixCSC, mass::Diagonal) = holds_mass(P, mass.diag)
@@ -274,11 +276,3 @@ end
 
 @inline fits_iterate(w::AbstractVector, n::Int) = length(w) == n
 @inline fits_iterate(M::AbstractMatrix, n::Int) = size(M) == (n, n)
-
-# Refuse the explicit prototype of `prob`, which the factor of a step is built on as it is, where
-# it lacks a position of the shift.
-@inline function check_mass_pattern(pt::PseudoTransient, prob)
-    holds_mass(jacobian_prototype(prob), pt.mass) || throw(ArgumentError(
-        "the jacobian_prototype lacks the position of a nonzero entry of the shift of PseudoTransient: add the positions of the mass, or the whole diagonal where mass = nothing, and let an analytic J! write them too"))
-    return nothing
-end

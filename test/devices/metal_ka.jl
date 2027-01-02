@@ -17,6 +17,7 @@ include("../helpers/matrix.jl")
 include("../helpers/metal_device.jl")
 include("../helpers/ka_qr.jl")
 include("../helpers/ka_lu.jl")
+include("../helpers/csr.jl")
 
 if Metal.functional() && !on_virtual_gpu()
     allowscalar(false)
@@ -731,6 +732,26 @@ if Metal.functional() && !on_virtual_gpu()
         @test st_sing.rank == Int32(0)
         @test isfinite(st_sing.nullnorm) && st_sing.nullnorm > 0.0f0
         @test st_sing.gradratio == 0.0f0
+    end
+
+    # The kernels of `linear/ka/csr.jl`, which the CUDSS extension calls, on a real GPU.
+    @testset "the shift of a CSR matrix on Metal: $T" for T in METAL_ELTYPES
+        J = T[4 1 0 0; 0 5 2 0; 0 0 6 0; 3 0 7 8]
+        M = T[2 3 0 0; 0 0 5 0; 0 0 1 0; 7 0 0 1//2]
+        w = T[2, 0, 3, 1 // 2]
+        c = 0.75f0
+        for (mass, reference) in ((I, Matrix{T}(I, 4, 4)), (
+            MtlArray(w), Matrix(Diagonal(w))),
+            (MtlArray(M), M), (csr_arrays(MtlArray, M), M))
+            a = csr_arrays(MtlArray, J)
+            @test GeometricSolvers.csr_holds(a.rowptr, a.colval, mass)
+            GeometricSolvers.csr_shift!(a.nzval, a.rowptr, a.colval, c, mass)
+            @test Array(a.nzval) == csr_arrays(Array, J .+ c .* reference).nzval
+            b = csr_arrays(MtlArray, T[4 1 0 0; 0 5 2 0; 0 0 0 1; 3 0 7 8])
+            @test !GeometricSolvers.csr_holds(b.rowptr, b.colval, mass)
+        end
+        D = GeometricSolvers.csr_add!(MtlArray(J), c, csr_arrays(MtlArray, M))
+        @test Array(D) == J .+ c .* M
     end
 
     BLAS.set_num_threads(old_blas_threads)
