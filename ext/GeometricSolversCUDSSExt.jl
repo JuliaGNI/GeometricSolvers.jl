@@ -8,8 +8,7 @@ using CUDA: CUDA, CuMatrix, CuVector
 using CUDSS: CUDSS, CudssMatrix, CudssSolver, cudss, cudss_get
 using CUDSS.cuSPARSE: CuSparseMatrixCSR
 using GeometricSolvers: GeometricSolvers, LUFactorization, SINGULAR, SUCCESS, csr_add!,
-                        csr_holds,
-                        csr_shift!
+                        csr_holds, csr_shift!
 using LinearAlgebra: BlasFloat, Diagonal, I
 
 # The cuDSS factor of a `CuSparseMatrixCSR{T}` Jacobian: `factors` is the device buffer with the

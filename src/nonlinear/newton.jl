@@ -127,11 +127,12 @@ diagonal regularisation `regularization`, and factor-reuse period `reuse`.
 - `regularization::R`: non-negative finite diagonal shift ``μ ≥ 0`` added as ``J + μ I`` before
   factorisation when `μ > 0`; under a [`PseudoTransient`](@ref) with a mass ``M`` it is added as
   ``J + μ M``. With `μ > 0`, a `SparseMatrixCSC` or `CuSparseMatrixCSR` `jacobian_prototype` that
-  lacks a position of the diagonal raises an `ArgumentError` where the state is built. A step with `μ > 0` evaluates its slope with one product of ``J``
-  under every line search but [`Static`](@ref): a factorising step has the step kind
-  [`MeasuredSlope`](@ref), and a matrix-free step evaluates the slope itself and passes the
-  number. With `μ = 0` a matrix-free step has the step kind [`InexactStep`](@ref) of the ratio
-  of the linear residual that its inner solve reports to ``\\|F\\|``, where that ratio is below
+  lacks a position that this shift adds to raises an `ArgumentError` where the state is built. A
+  step with `μ > 0` evaluates its slope with one product of ``J`` under every line search but
+  [`Static`](@ref): a factorising step has the step kind [`MeasuredSlope`](@ref), and a
+  matrix-free step evaluates the slope itself and passes the number. With `μ = 0` a
+  matrix-free step has the step kind [`InexactStep`](@ref) of the ratio of the linear residual
+  that its inner solve reports to ``\\|F\\|``, where that ratio is below
   ``1 - 2ε`` on [`GMRES`](@ref), [`DQGMRES`](@ref) and [`MINRESQLP`](@ref), with ``ε`` the
   machine epsilon of ``R``, and at most the forcing term on [`BiCGStab`](@ref), and else
   `MeasuredSlope`. A
