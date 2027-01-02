@@ -766,15 +766,10 @@ end
     return lm_qr_prepare(linsolve, d, g, J, Fx, scaling)
 end
 
-# One trial at the damping `μ`: the damped step, and whether it is finite.
-@inline function lm_trial(p, μ::Real)
-    δ, ok, _ = lm_trial_factor(p, μ)
-    return δ, ok
-end
-
-# The same trial with the triangular factor `R` of its damped system, `Rᴴ R = Jᴴ J + μ D²`, that the
-# second solve of the geodesic step reads: an `n × n` matrix whose upper triangle counts, the pivot
-# of a scalar iterate, or `nothing` on the SVD path. It is that factor only where the trial is finite.
+# One trial at the damping `μ`: the damped step, whether it is finite, and the triangular factor `R`
+# of its damped system, `Rᴴ R = Jᴴ J + μ D²`, that the second solve of the geodesic step reads: an
+# `n × n` matrix whose upper triangle counts, the pivot of a scalar iterate, or `nothing` on the SVD
+# path. It is that factor only where the trial is finite.
 #
 # For a static vector iterate the stacked solve eliminates the damping rows `√μ d_j e_jᵀ` against a
 # copy of the stored factor by Givens rotations, on `MMatrix` copies local to this call. `false`

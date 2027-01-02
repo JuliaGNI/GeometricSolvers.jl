@@ -4,7 +4,7 @@ using ForwardDiff: ForwardDiff
 using GeometricSolvers
 using GeometricSolvers: DenseQR, DenseSVD, DeviceQR, DeviceSVD, MeasuredSlope, StepInfo,
                         dense_factor, factor_diagnostics, factorize!!, isconverged, ldiv!!,
-                        lm_qr_prepare, lm_svd_step, lm_trial, newton_stepkind,
+                        lm_qr_prepare, lm_svd_step, lm_trial_factor, newton_stepkind,
                         record, returncode
 using GPUArraysCore: allowscalar
 using JET: JET
@@ -551,7 +551,7 @@ end
     # factor, and the SVD step of the rectangular factor
     J_s = SMatrix{m, n, T}(A_h)
     Fx_s = SVector{m, T}(b_h)
-    d_qr_s, ok_qr_s = lm_trial(
+    d_qr_s, ok_qr_s = lm_trial_factor(
         lm_qr_prepare(QRFactorization(), nothing, nothing, J_s, Fx_s, Val(:none)), μ)
     d_svd_s = lm_svd_step(nothing, factorize!!(nothing, SVDFactorization(), J_s), Fx_s, μ)
     @test ok_qr_s
@@ -562,7 +562,7 @@ end
     glob_qr = GeometricSolvers.init_globalization(
         LevenbergMarquardt(), QRFactorization(), zeros(T, n), Fx_lm)
     d_r3_qr = zeros(T, n)
-    _, ok_r3_qr = lm_trial(
+    _, ok_r3_qr = lm_trial_factor(
         lm_qr_prepare(QRFactorization(), d_r3_qr, glob_qr, copy(J_lm), Fx_lm, Val(:none)), μ)
     @test ok_r3_qr
     @test isapprox(d_r3_qr, d_ref; rtol = 32 * sqrt(eps(T)))
@@ -582,13 +582,13 @@ end
     dfloor = iszero(maximum(colnorm)) ? one(T) : sqrt(eps(T)) * maximum(colnorm)
     D2 = Diagonal(collect(max(d, dfloor)^2 for d in colnorm))
     d_ref_diag = -((A_floor' * A_floor + μ * D2) \ (A_floor' * b_h))
-    d_diag_s, ok_diag_s = lm_trial(
+    d_diag_s, ok_diag_s = lm_trial_factor(
         lm_qr_prepare(QRFactorization(), nothing, nothing, SMatrix{m, n, T}(A_floor),
             SVector{m, T}(b_h), Val(:diagonal)), μ)
     glob_diag = GeometricSolvers.init_globalization(
         LevenbergMarquardt(; scaling = :diagonal), QRFactorization(), zeros(T, n), b_h)
     d_diag_ar = zeros(T, n)
-    _, ok_diag_ar = lm_trial(
+    _, ok_diag_ar = lm_trial_factor(
         lm_qr_prepare(QRFactorization(), d_diag_ar, glob_diag, copy(A_floor), copy(b_h),
             Val(:diagonal)), μ)
     @test ok_diag_s && ok_diag_ar

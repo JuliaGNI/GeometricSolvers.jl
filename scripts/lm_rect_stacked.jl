@@ -25,13 +25,13 @@ function relative_errors(rng, ::Type{T}, m, n, scaling) where {T}
     ref = -((transpose(Jd) * Jd + μ * D2) \ (transpose(Jd) * Float64.(F)))
     p1 = G.lm_qr_prepare(QRFactorization(), nothing, nothing, SMatrix{m, n, T}(J),
         SVector{m, T}(F), Val(scaling))
-    δ1, ok1 = G.lm_trial(p1, μ)
+    δ1, ok1 = G.lm_trial_factor(p1, μ)
     ws = G.init_globalization(
         LevenbergMarquardt(; scaling), QRFactorization(), zeros(T, n),
         zeros(T, m))
     δ3 = zeros(T, n)
     p3 = G.lm_qr_prepare(QRFactorization(), δ3, ws, copy(J), copy(F), Val(scaling))
-    _, ok3 = G.lm_trial(p3, μ)
+    _, ok3 = G.lm_trial_factor(p3, μ)
     (ok1 && ok3) || error("a trial failed at $((T, m, n, scaling))")
     e(δ) = norm(Float64.(δ) - ref) / norm(ref) / eps(T)
     return e(δ1), e(δ3)

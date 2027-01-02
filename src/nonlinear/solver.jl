@@ -327,7 +327,7 @@ Inside the loop, each trip calls [`step!!`](@ref) and updates `status` via [`rec
 `SINGULAR` and `NONFINITE` return immediately, and so does `MAXITERS`, the code of a step whose
 inner iteration reached its own cap, such as a [`RAS`](@ref) step whose local solve did not
 converge. A `LINESEARCH_FAILED` step whose `stepnorm` is zero
-(meaning the failed line-search trial did not decrease the merit) stops immediately with
+(meaning that the globalization accepted no trial) stops immediately with
 `LINESEARCH_FAILED`, unless the stationarity test below holds, which a nonzero-residual
 least-squares minimum reaches with every step a line search can try; one that decreased the merit
 keeps its new iterate, increments
