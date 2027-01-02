@@ -97,7 +97,9 @@ GMRES returned. Where the inner solve takes `J + μ I` with `regularization = μ
 search other than [`Static`](@ref), the linear residual is that of ``J`` itself, from the product
 ``J d`` with which the step measures the slope that it passes to the search, and `s_{k-1}` is the
 step that the search accepted on `GMRES` and `MINRESQLP`, after a restart too, and the direction
-on `BiCGStab` and `DQGMRES`:
+on `BiCGStab` and `DQGMRES`. Under `Static`, `DogLeg` or [`Steihaug`](@ref) with `μ > 0`, and under
+[`PseudoTransient`](@ref), the linear residual is that of the shifted system that the inner solve
+takes. The tolerance of step `k` is
 
 ```math
 \\eta_k^{\\mathrm{raw}} =
@@ -174,8 +176,10 @@ last step: the step that a line search accepted on an unrestarted inner solve, a
 GMRES returned after a restarted one or a [`DogLeg`](@ref) step. Where the inner solve takes
 `J + μ I` with `μ > 0` under a line search other than [`Static`](@ref), its linear residual is
 that of ``J``, and it is the step that the search accepted on `GMRES` and `MINRESQLP`, after a
-restart too, and the direction on `BiCGStab` and `DQGMRES`. Only
-[`EisenstatWalkerChoice1`](@ref) reads it. A zero, non-finite or `NaN`
+restart too, and the direction on `BiCGStab` and `DQGMRES`. Under `Static`, `DogLeg` or
+[`Steihaug`](@ref) with `μ > 0`, and under [`PseudoTransient`](@ref), the linear residual is that of
+the shifted system that the inner solve takes. Only [`EisenstatWalkerChoice1`](@ref) reads
+`linres_prev`. A zero, non-finite or `NaN`
 `fnorm_prev` gives ``\\eta_{\\max}``: the ratio of the rule is then undefined, and a residual that
 vanished ends the solve before the next step reads its tolerance, so the value is a guard and
 never a step's choice. A non-finite ratio, which a non-finite residual gives, gives ``\\eta_{\\max}``

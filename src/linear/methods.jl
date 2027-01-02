@@ -187,7 +187,7 @@ Gauss with 3 stages at `h = floatmax(Float64)` is one such case. A block whose f
 `SINGULAR`.
 
 The constructor of [`Newton`](@ref) raises an `ArgumentError` for this method with a
-[`NaturalMonotonicity`](@ref) or [`BlockFilter`](@ref) globalization.
+[`PseudoTransient`](@ref), [`NaturalMonotonicity`](@ref) or [`BlockFilter`](@ref) globalization.
 
 `init` raises an `ArgumentError` for a value iterate (a `Number` or a `StaticArray`), a device
 iterate, a [`DogLeg`](@ref) or [`LevenbergMarquardt`](@ref) globalization, a refinement,
@@ -244,9 +244,10 @@ Jacobian pattern is a `SparseMatrixCSC{<:Any, Int}` `jacobian_prototype`, or the
 sparsity detector of an `AutoSparse` back end finds. `init` raises `ArgumentError` for another
 element type, such as `Float32` or `ComplexF32`, for another iterate, such as a static or scalar
 one, and for a solve with no sparse pattern. A detected pattern that `Newton` does not use counts
-as none: under `LevenbergMarquardt`, and under `regularization ≠ 0` where the pattern does not
-hold the whole structural diagonal. The first factorisation runs the symbolic analysis, and every
-later factorisation of the same factor reuses it (see [`UMFPACKLU`](@ref)). UMFPACK is
+as none: under `LevenbergMarquardt`, under `PseudoTransient` where the pattern lacks the position of
+a nonzero entry of the mass, and under any other globalization with `regularization ≠ 0` where it
+does not hold the whole structural diagonal. The first factorisation runs the symbolic analysis,
+and every later factorisation of the same factor reuses it (see [`UMFPACKLU`](@ref)). UMFPACK is
 distributed under the GPL with `SparseArrays`.
 """
 struct UMFPACKFactorization <: LinearMethod{Nothing} end

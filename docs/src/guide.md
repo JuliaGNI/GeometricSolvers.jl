@@ -75,6 +75,10 @@ where `Backtracking` does.
 [`DogLeg`](@ref) and [`LevenbergMarquardt`](@ref) change the direction and continue where the
 Jacobian is singular or ill-conditioned; they take no factor reuse (see
 [Globalization](@ref globalization)).
+[`PseudoTransient`](@ref) follows the flow ``M \dot x = -F(x)`` to a stable steady state, for a
+[`NonlinearProblem`](@ref) and a [`StationarityProblem`](@ref), in R1, R2, R3 and R5. Its `mass`
+``M``, the identity by default, has a zero for each algebraic equation; it is a number or static in R1
+and R2, and an array in the memory of the iterate in R3 and R5.
 The options of [`LevenbergMarquardt`](@ref) run wherever its step does, in R1, R2 and R3, and on a
 device array with [`SVDFactorization`](@ref) and `scaling = :none`: `update = :nielsen` moves the
 damping by a function of the gain ratio; `residual_power = δ`, ``1 ≤ δ ≤ 2``, keeps the tail quadratic
@@ -211,6 +215,7 @@ true
 | [`Newton`](@ref) with `reuse = k` and `GMRES(; preconditioner = P)` | a preconditioner whose refresh dominates the cost of a step; it is kept for up to `k` consecutive steps, and refreshed early at the step after a `STALLED` step or a capped inner solve |
 | [`Static`](@ref), [`Backtracking`](@ref), [`Bisection`](@ref), [`StrongWolfe`](@ref) | as in R1 |
 | [`DogLeg`](@ref) | as in R1; it runs on the Arnoldi relation of one unrestarted cycle without a preconditioner |
+| [`PseudoTransient`](@ref) | `linsolve = GMRES()`, `BiCGStab()` or `DQGMRES()`; one product with the `mass` beside each Jacobian–vector product, where the mass can be any object with the five-argument `mul!`; a preconditioner does not see the shift |
 | [`Steihaug`](@ref) | `linsolve = MINRESQLP()`; truncated conjugate gradients that minimise the model of the action `S`, with trials accepted by the ratio of `DogLeg` on ``\|F\|``; a solve does not converge to a root where the Hessian of `S` is indefinite, also from a start close to it, and ends with `LINESEARCH_FAILED`; `DogLeg` does not have this limit |
 
 **Conditions of the regime.** R5 applies to a large system whose Jacobian no array can hold. A

@@ -5,7 +5,7 @@ CurrentModule = GeometricSolvers
 # [Globalization](@id globalization)
 
 A globalization decides how far a step goes along the direction of the method. The package has
-four kinds:
+five kinds:
 
 - **line searches** ([`Static`](@ref), [`Backtracking`](@ref), [`Bisection`](@ref),
   [`StrongWolfe`](@ref)) search along the direction `d` on the merit
@@ -18,10 +18,12 @@ four kinds:
 - **the filter on block norms** ([`BlockFilter`](@ref)) shortens the step along `d` too, until
   it improves at least one block of the residual against the current iterate, and at least one
   against each earlier iterate that it keeps. It serves [`Newton`](@ref) on an array iterate only.
-- **trust-region and damped steps** ([`DogLeg`](@ref), [`LevenbergMarquardt`](@ref),
-  [`PseudoTransient`](@ref) for a `StationarityProblem`) change the direction itself and need the
-  Jacobian and its factor. They serve [`Newton`](@ref) only, which keeps the radius, the damping
-  parameter or the pseudo-time step in its state.
+- **trust-region and damped steps** ([`DogLeg`](@ref), [`LevenbergMarquardt`](@ref)) change the
+  direction itself. They serve [`Newton`](@ref) only, which keeps the radius or the damping
+  parameter in its state.
+- **pseudo-transient continuation** ([`PseudoTransient`](@ref)) changes the direction too: it adds
+  a multiple of a mass to the Jacobian, so that the steps follow a flow to its steady state. It
+  tests no trial, and serves [`Newton`](@ref) only, which keeps the pseudo-time step in its state.
 
 A line search is scalar code: [`linesearch`](@ref) sees the line only through ``\varphi`` and its
 derivative ``\varphi'``, or [`φφ′`](@ref GeometricSolvers.φφ′), which gives both. It allocates
@@ -527,6 +529,68 @@ julia> geodesic.code === SUCCESS && 2 * geodesic.iterations < plain.iterations
 true
 ```
 
+## `PseudoTransient`
+
+[`PseudoTransient`](@ref)`(δ₀; δ_max = 1e12, mass = nothing)` is the pseudo-transient continuation
+of Kelley and Keyes (1998) and of Coffey, Kelley and Keyes (2003). Each step solves
+
+```math
+\left(J(x_k) + \left(\mu + \frac{1}{\delta_k}\right) M\right) d_k = -F(x_k), \qquad x_{k+1} = x_k + d_k,
+```
+
+with the `mass` ``M``, the identity by default, and the `regularization` ``\mu`` of the
+[`Newton`](@ref). The pseudo-time step grows as the residual falls,
+``\delta_{k+1} = \min(\delta_k \|F(x_k)\| / \|F(x_{k+1})\|, \delta_{\max})``. At a small ``\delta``
+the steps follow the flow ``M \dot x = -F(x)``, and at a large one they are Newton steps. Every step
+is accepted, so a step evaluates the residual once.
+
+The sign of ``F`` therefore matters: ``F`` and ``-F`` have the same roots, and the method serves a
+root that is a stable steady state of the flow. From ``x_0 = 3`` the flow ``\dot x = -\arctan(x)``
+ends at the root ``0``, and ``\dot x = \arctan(x)`` leaves it:
+
+```jldoctest globalization
+julia> continued = Newton(; globalization = PseudoTransient(1.0));
+
+julia> x, status = solve(prob, 3.0, continued);
+
+julia> status.code === SUCCESS && abs(x) < 1e-6
+true
+
+julia> solve(NonlinearProblem((x, p) -> -atan(x)), 3.0, continued)[2].code === SUCCESS
+false
+```
+
+The mass is a number for a `Number` iterate, and otherwise a vector, which is the diagonal of ``M``,
+or a matrix. A zero of the vector, or a zero row of the matrix, marks an algebraic equation of a
+differential-algebraic system. Its row of the Jacobian gets no shift, so its sign does not change
+the exact shifted step; an inexact matrix-free solve can still take a different step.
+This system has the differential equation ``\dot x_1 = x_2^2/4 - x_1`` and the algebraic equation
+``x_2^3 + x_2 = x_1 + 2``, which ``x_0 = (-2, 0)`` satisfies:
+
+```jldoctest globalization
+julia> dae(s) = NonlinearProblem((F, x, p) -> (F .= (x[1] - x[2]^2 / 4,
+           s * (x[2]^3 + x[2] - x[1] - 2)); nothing));
+
+julia> transient(mass) = Newton(; globalization = PseudoTransient(0.1; mass));
+
+julia> ends(s, mass) = solve(dae(s), [-2.0, 0.0], transient(mass); max_iterations = 200)[2].code;
+
+julia> ends(1, [1.0, 0.0]) === ends(-1, [1.0, 0.0]) === SUCCESS
+true
+
+julia> ends(-1, nothing) === SUCCESS
+false
+```
+
+The theory of Coffey, Kelley and Keyes assumes a semi-explicit system of index 1, a start that
+satisfies the algebraic equations, a stable steady state and a small ``\delta_0``. The method checks
+none of these.
+
+With [`GMRES`](@ref), [`BiCGStab`](@ref) or [`DQGMRES`](@ref) a step takes the product
+``v \mapsto J v + (\mu + 1/\delta_k) M v`` and forms no matrix, and the mass can be any object with
+the five-argument `mul!`. The preconditioner does not see the shift: one that approximates the
+inverse of ``J`` does not approximate that of the shifted matrix at a small ``\delta``.
+
 ## How to choose
 
 - Close to the solution, as in the stages of an implicit integrator, [`Static`](@ref) costs
@@ -544,6 +608,10 @@ true
   one, and a factor on a block does not change its steps, within the limits that its section states.
   It needs a partition of the equations and no further solve, and the whole residual norm may rise at
   a step.
+- Where the root is the stable steady state of a differential equation or of a differential-algebraic
+  system, [`PseudoTransient`](@ref) follows its flow from a distant start. It needs the residual
+  with the sign of that flow and, for algebraic equations, a mass with zeros. It also runs without a
+  Jacobian matrix.
 - For a least-squares problem, [`LevenbergMarquardt`](@ref) damps the Gauss–Newton step. Its
   option `geodesic = true` serves a path along a curved valley, for one more evaluation of ``F`` per
   trial, and `residual_power` a tail at a rank-deficient root near which ``\|F\|`` bounds the distance
@@ -555,6 +623,9 @@ The repository's GitHub issues list the problems where a globalization is known 
 
 ## References
 
+- T. S. Coffey, C. T. Kelley and D. E. Keyes, *Pseudotransient Continuation and
+  Differential-Algebraic Equations*, SIAM Journal on Scientific Computing 25(2), 553–569 (2003).
+  [doi:10.1137/S106482750241044X](https://doi.org/10.1137/S106482750241044X)
 - P. Deuflhard, *Newton Methods for Nonlinear Problems: Affine Invariance and Adaptive
   Algorithms*, Springer Series in Computational Mathematics, Springer (2011).
   [doi:10.1007/978-3-642-23899-4](https://doi.org/10.1007/978-3-642-23899-4)
@@ -564,6 +635,9 @@ The repository's GitHub issues list the problems where a globalization is known 
 - N. I. M. Gould, S. Leyffer and Ph. L. Toint, *A Multidimensional Filter Algorithm for Nonlinear
   Equations and Nonlinear Least-Squares*, SIAM Journal on Optimization 15(1), 17–38 (2004).
   [doi:10.1137/S1052623403422637](https://doi.org/10.1137/S1052623403422637)
+- C. T. Kelley and D. E. Keyes, *Convergence Analysis of Pseudo-Transient Continuation*, SIAM
+  Journal on Numerical Analysis 35(2), 508–523 (1998).
+  [doi:10.1137/S0036142996304796](https://doi.org/10.1137/S0036142996304796)
 - H. B. Nielsen, *Damping Parameter in Marquardt's Method*, Technical Report IMM-REP-1999-05,
   Technical University of Denmark (1999).
 - R. P. Pawlowski, J. P. Simonis, H. F. Walker and J. N. Shadid, *Inexact Newton Dogleg

@@ -14,8 +14,8 @@ using ForwardDiff: ForwardDiff
 using GPUArraysCore: AbstractGPUArray
 using KernelAbstractions: CPU, KernelAbstractions, @Const, @index, @kernel, allocate,
                           get_backend, synchronize
-using LinearAlgebra: BLAS, BlasFloat, BlasInt, LAPACK, LU, QR, RowMaximum, diagind, givens,
-                     ldiv!, lu!, mul!, qr!
+using LinearAlgebra: BLAS, BlasFloat, BlasInt, Diagonal, LAPACK, LU, QR, RowMaximum,
+                     diagind, givens, ldiv!, lu!, mul!, qr!
 using LinearAlgebra: cond, eigen
 using SparseArrays: SparseArrays
 using StaticArrays: MMatrix, MVector, SMatrix, SizedMatrix, SizedVector, StaticArray,
