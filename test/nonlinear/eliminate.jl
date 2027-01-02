@@ -1163,6 +1163,73 @@ end
           jvp!!(nothing, AutoForwardDiff(), elim_nl, x0, v_full[SVector(3, 4)], 0.2)
 end
 
+@testset "A step that lowers the outer residual far solves the inner equation again" begin
+    # `F_y = x₁ + x₁³/4 - x₂²` and `F_z = x₂³ + x₁ - 2`. An exact line search lands near `F_z = 0`
+    # in one step, where the elimination with the tolerance `½‖F_z‖²` of the step before leaves
+    # `F_y` of order one.
+    far(x, p) = SVector(x[1] + x[1]^3 / 4 - x[2]^2, x[2]^3 + x[1] - 2)
+    far!(F, x, p) = (F[1] = x[1] + x[1]^3 / 4 - x[2]^2; F[2] = x[2]^3 + x[1] - 2; F)
+    elim_s = BlockEliminated(NonlinearProblem(far), (1,))
+    elim_v = BlockEliminated(NonlinearProblem(far!), [1])
+    newton(g) = Newton(; globalization = g)
+
+    # A solve that returns `SUCCESS` solves both equations.
+    for T in REAL_ELTYPES
+        x0 = SVector{2, T}(1, 2)
+        x, st = @inferred solve(elim_s, x0, newton(Bisection()))
+        @test x isa SVector{2, T}
+        @test st.code == SUCCESS
+        @test st.step_failures == 0
+        @test norm(far(x, nothing)) <= sqrt(eps(T)) * norm(far(x0, nothing))
+    end
+    rng = Xoshiro(1)
+    for _ in 1:200
+        x0 = SVector(4randn(rng), 4randn(rng))
+        for (elim, x₀, gs) in (
+            (elim_s, x0, (Static(), Backtracking(), StrongWolfe(), Bisection(), DogLeg())),
+            (elim_v, Vector(x0), (Static(), Backtracking(), DogLeg())))
+            for g in gs
+                x, st = solve(elim, x₀, newton(g))
+                st.code == SUCCESS || continue
+                F_y, F_z = far(x, nothing)
+                @test abs(F_y) <= max(2 * abs(F_z), 1e-12)
+            end
+        end
+    end
+
+    # After each step, `|F_y|` is at most `|F_z|` or the tolerance that `F_z` sets.
+    function inner_solved(elim, x, g, nsteps)
+        m = newton(g)
+        st = init_state(m, elim, x, nothing)
+        Fx = residual!!(x isa SVector ? nothing : zeros(1), elim, x, nothing)
+        st = start!!(st, m, elim, x, Fx, nothing, rnorm(Fx))
+        for _ in 1:nsteps
+            x, Fx, st, info = step!!(st, m, elim, x, Fx, nothing)
+            info.code == NONFINITE && break
+            F_y, F_z = abs.(far(x, nothing))
+            F_y <= max(1.5 * F_z, F_z^2, 1e-12) || return false
+        end
+        return true
+    end
+    @test inner_solved(elim_s, SVector(-0.28233255581559163, 2.125907015132785), Bisection(), 5)
+    @test inner_solved(elim_s, SVector(0.9753946940954094, 0.08098373557276742), StrongWolfe(), 5)
+    @test inner_solved(elim_s, SVector(1.9227656581799188, -0.01023272221723039), Backtracking(), 5)
+    # At step 5, the elimination alone leaves `F_y = 1.8e-4` at `F_z = -9.0e-5`.
+    @test inner_solved(elim_v, [4.502641641827255, -5.327495658747978], Backtracking(), 8)
+
+    # `F_y = x₁² + 1e-3` has no root. The elimination at the start fails. The one outer step meets
+    # its tolerance `½`, and the second elimination of that step fails: two step failures.
+    flat(x, p) = SVector(x[1]^2 + 1e-3, x[2] - 2)
+    flat!(F, x, p) = (F[1] = x[1]^2 + 1e-3; F[2] = x[2] - 2; F)
+    for (elim, x0) in (
+        (BlockEliminated(NonlinearProblem(flat), (1,)), SVector(0.5, 3.0)),
+        (BlockEliminated(NonlinearProblem(flat!), [1]), [0.5, 3.0]))
+        _, st = solve(elim, x0, Newton())
+        @test st.iterations == 1
+        @test st.step_failures == 2
+    end
+end
+
 @testset "An inner step that does not lower the inner residual ends the inner iteration" begin
     # The inner equation `y² + 1 = 0` has no root, and its residual has the floor 1 at `y = 0`.
     # From `y = 0.3` the full Newton step `(y² + 1) / 2y` overshoots: step 1 is taken at

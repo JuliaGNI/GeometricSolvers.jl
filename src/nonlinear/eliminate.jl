@@ -23,10 +23,13 @@ the previous inner solution `y_warm` when `linear_inner = false`, with the adapt
 `inner_options` (unbounded when they are `nothing`) and ``\\|F_{E_y}^0\\|_2`` is the inner residual
 at the warm start. The cap stands alone before the first outer residual exists, so the tolerance is
 ``\\max(10\\,\\varepsilon\\max(1, \\|F_{E_y}^0\\|_2), c)`` with `inner_options` and the floor alone
-without them. The inner iteration is Newton's method with step halving (at most 8 halvings per
-step) and at most `max_iterations` steps of `inner_options` (50 without them). A step that the
-halvings do not bring below the inner residual it starts from is not taken and ends the iteration,
-with the iterate it starts from kept. A rank-deficient ``J_{yy}`` first projects
+without them. No stopping test reads the inner residual. An outer step whose inner residual is above
+the new ``\\|F_{E_z}\\|_2``, and above the tolerance that it sets, therefore eliminates again at the
+same `z` with that tolerance, until one of the two bounds holds or an elimination fails or does not
+lower the inner residual. The inner iteration is Newton's method with step halving
+(at most 8 halvings per step) and at most `max_iterations` steps of `inner_options` (50 without
+them). A step that the halvings do not bring below the inner residual it starts from is not taken
+and ends the iteration, with the iterate it starts from kept. A rank-deficient ``J_{yy}`` first projects
 ``y \\leftarrow J_{yy}^+ J_{yy} y`` onto its row space, and the step then starts from the projected
 iterate and its residual. `inner_method` supplies only the
 linear solver of these steps and of the Schur complement
@@ -44,7 +47,9 @@ S(z) = J_{zz}(y^*(z), z) - J_{zy}(y^*(z), z)\\, J_{yy}(y^*(z), z)^+\\, J_{yz}(y^
 ```
 
 At return, ``x^*[Y] = y^*(z^*)`` and ``x^*[Z] = z^*``. Any inner solver failure or rank-deficient
-inner Jacobian (`fac_yy.rank < |Y|` under SVD) increments `status.step_failures`. The linear solve
+inner Jacobian (`fac_yy.rank < |Y|` under SVD) increments `status.step_failures`, and the solve goes
+on, so it can return `SUCCESS` where ``F_{E_y} = 0`` does not hold. A repeated elimination at the
+same `z` counts only where it leaves ``\\|F_{E_y}\\|_2`` above ``\\sqrt{\\varepsilon}``. The linear solve
 of `linear_inner = true` solves the inner equations only when they are affine in `y`: an inner
 residual ``\\|F_{E_y}(y^*(z), z)\\|_2`` above ``\\sqrt{\\varepsilon}\\max(1, \\|F_{E_y}(0, z)\\|_2)``
 also counts as an inner failure, and the solve goes on.
@@ -858,6 +863,8 @@ end
     return static_jacobian(prob.F(xdual, p)[E_y], Val(Ny), T)
 end
 
+# One Newton correction of `y` where its inner residual is above the floor. The last value is the
+# norm of the inner residual at the full iterate it returns.
 @inline function _schur_res_corr_r1(
         backend, ls_y, prob_in,
         y::SVector{Ny, T}, z::SVector{Nz, T}, x::SVector{N, T}, p,
@@ -865,17 +872,17 @@ end
         Y::SVector{Ny, Int}, Z::SVector{Nz, Int},
         E_y::SVector{Ny, Int}, E_z::SVector{Nz, Int},
         fnorm_y::R, τ_floor::R) where {N, Ny, Nz, T, R <: Real}
-    (fnorm_y <= τ_floor || !isfinite(fnorm_y)) && return y, Fz, x, false
+    (fnorm_y <= τ_floor || !isfinite(fnorm_y)) && return y, Fz, x, false, fnorm_y
     J_yy = _inner_jac_yy_r1(backend, prob_in, x, p, Y, E_y)
     fac_yy = factorize!!(nothing, ls_y, J_yy)
     fail_c = returncode(fac_yy) != SUCCESS || _is_rank_deficient(fac_yy, Ny)
     y_base = fail_c ? ldiv!!(nothing, fac_yy, J_yy * y) : y
     wy = ldiv!!(nothing, fac_yy, Fy)
-    all(isfinite, wy) || return y_base, Fz, x, true
+    all(isfinite, wy) || return y_base, Fz, x, true, fnorm_y
     y_corr = y_base - wy
     x_corr = _scatter_yz_r1(y_corr, z, Y, Z, Val(N))
     F_corr = _inner_res_r1(prob_in, x_corr, p)
-    return y_corr, F_corr[E_z], x_corr, fail_c
+    return y_corr, F_corr[E_z], x_corr, fail_c, R(rnorm(F_corr[E_y]))
 end
 
 # `linear_inner = true` takes one linear solve from `y = 0`, which solves the inner block only when
@@ -976,6 +983,8 @@ end
     return ldexp2(prod(first, parts), e + sum(last, parts))
 end
 
+# The elimination of `y` at `z`: the inner solution, the outer residual, the full iterate, whether an
+# inner solve failed, the inner iterations, and the norm of the inner residual at the full iterate.
 @inline function _eliminate_r1(
         elim::BlockEliminated{P, YI, ZI, EY, EZ, M, true, IO}, _inner_state,
         ::SVector{Ny, T}, z::SVector{Nz, T}, p, ::R,
@@ -997,10 +1006,11 @@ end
     x_star = _scatter_yz_r1(y_star, z, Y, Z, Val(N))
     F_star = _inner_res_r1(getfield(elim, :prob), x_star, p)
     Fz = F_star[E_z]
-    inner_miss = !(R(rnorm(F_star[E_y])) <= _linear_inner_floor(R, R(rnorm(Fy0))))
+    fnorm_y = R(rnorm(F_star[E_y]))
+    inner_miss = !(fnorm_y <= _linear_inner_floor(R, R(rnorm(Fy0))))
     failed = (returncode(fac_yy) != SUCCESS) || _is_rank_deficient(fac_yy, Ny) ||
              !all(isfinite, y_star) || inner_miss
-    return y_star, Fz, x_star, failed, 1
+    return y_star, Fz, x_star, failed, 1, fnorm_y
 end
 
 @inline function _eliminate_r1(
@@ -1035,12 +1045,12 @@ end
             end
         end
         if fnorm_y0 > τ_floor && isfinite(fnorm_y0)
-            y_c, Fz_c, x_c, fail_c = _schur_res_corr_r1(
+            y_c, Fz_c, x_c, fail_c, fnorm_c = _schur_res_corr_r1(
                 backend, ls_y, prob_in, y, z, x, p, Fy, F_full[E_z],
                 Y, Z, E_y, E_z, fnorm_y0, τ_floor)
-            return y_c, Fz_c, x_c, (fail_0 | fail_c), 0
+            return y_c, Fz_c, x_c, (fail_0 | fail_c), 0, fnorm_c
         end
-        return y, F_full[E_z], x, fail_0, 0
+        return y, F_full[E_z], x, fail_0, 0, R(rnorm(Fy))
     end
     if z_prev !== nothing && all(isfinite, y_init) && z != z_prev && max_it >= 1
         x_prev = _scatter_yz_r1(y, z_prev, Y, Z, Val(N))
@@ -1058,10 +1068,10 @@ end
             Fy_p = F_p[E_y]
             fnorm_p = R(rnorm(Fy_p))
             if fnorm_p <= τ_in
-                y_c, Fz_p, x_c, fail_c = _schur_res_corr_r1(
+                y_c, Fz_p, x_c, fail_c, fnorm_c = _schur_res_corr_r1(
                     backend, ls_y, prob_in, y_p, z, x_p, p, Fy_p, F_p[E_z],
                     Y, Z, E_y, E_z, fnorm_p, τ_floor)
-                return y_c, Fz_p, x_c, (fail_p | fail_c), 1
+                return y_c, Fz_p, x_c, (fail_p | fail_c), 1, fnorm_c
             end
         end
     end
@@ -1117,12 +1127,26 @@ end
     if !(fnorm_y <= τ_in)
         failed = true
     end
-    stopped && return y, F_full[E_z], x, failed, iters
-    y_out, Fz_out, x_out, fail_c = _schur_res_corr_r1(
+    stopped && return y, F_full[E_z], x, failed, iters, fnorm_y
+    y_out, Fz_out, x_out, fail_c, fnorm_c = _schur_res_corr_r1(
         backend, ls_y, prob_in, y, z, x, p, Fy, F_full[E_z],
         Y, Z, E_y, E_z, fnorm_y, τ_floor)
-    return y_out, Fz_out, x_out, (failed | fail_c), iters
+    return y_out, Fz_out, x_out, (failed | fail_c), iters, fnorm_c
 end
+
+# Whether a step ends with an inner residual `fnorm_y` above `fnorm_z = ‖F_z‖` and above the inner
+# tolerance that `fnorm_z` sets. No outer stopping test reads `‖F_y‖`, and the tolerance of
+# the elimination at the new `z` comes from the residual before the step: a step that lowers `‖F_z‖`
+# far can leave `y` too loose for it. The step then eliminates again at the same `z`, until this is
+# `false` or a pass fails or gains nothing. At round-off such a pass is no inner failure, so it
+# counts as one only where `_inner_miss` holds: where its inner residual is above `√ε`.
+@inline function _inner_too_loose(
+        elim::BlockEliminated, fnorm_y::R, fnorm_z::R) where {R <: Real}
+    (elim.linear_inner || !isfinite(fnorm_z) || fnorm_y <= fnorm_z) && return false
+    τ_in, _ = _inner_tol_r1(getfield(elim, :inner_options), R, fnorm_y, fnorm_z)
+    return fnorm_y > τ_in
+end
+@inline _inner_miss(fnorm_y::R) where {R <: Real} = !(fnorm_y <= _inner_sqrt_eps(R))
 
 @inline function _schur_jacobian_r1(
         elim::BlockEliminated, x_star::SVector{N, T}, p,
@@ -3180,10 +3204,20 @@ end
         p, st.Y, st.Z, st.E_y, st.E_z)
     z₊, _, outer_state₊, info_outer = step!!(
         st.outer_state, m_r, oprob, st.z_curr, Fx_curr, p)
-    y₊, Fz₊, x₊, step_fail, _ = _eliminate_r1(
+    y₊, Fz₊, x₊, step_fail, _, fnorm_y = _eliminate_r1(
         elim, st.inner_state, y_curr, z₊, p, st.fnorm_z_prev,
         st.Y, st.Z, st.E_y, st.E_z, st.z_curr)
     fnorm₊ = R(rnorm(Fz₊))
+    while _inner_too_loose(elim, fnorm_y, fnorm₊)
+        fnorm_loose = fnorm_y
+        y₊, Fz₊, x₊, pass_fail, _, fnorm_y = _eliminate_r1(
+            elim, st.inner_state, y₊, z₊, p, fnorm₊, st.Y, st.Z, st.E_y, st.E_z)
+        fnorm₊ = R(rnorm(Fz₊))
+        if pass_fail || !(fnorm_y < fnorm_loose)
+            step_fail |= _inner_miss(fnorm_y)
+            break
+        end
+    end
     outer_state₊ = _sync_outer_merit(outer_state₊, st.outer_state, m, Fz₊, fnorm₊)
     extra_fail = st.init_failures +
                  ((pre_fail | jac_fail | step_fail) ? Int32(1) : Int32(0))
@@ -3228,6 +3262,28 @@ end
     return x₊, r₊, st₊, info
 end
 
+# Eliminates again at `ws.z_curr` while `_inner_too_loose` holds for the residual in `ws.F_buf`, as
+# the step on a static iterate does.
+function _tighten_inner_r3!(ws::BlockElimPrep{T, R}, elim::BlockEliminated, p) where {T, R}
+    elim.linear_inner && return nothing
+    _gather_vec!(ws.Fy_buf, ws.F_buf, ws.Ey_h, ws.Ey_d)
+    fnorm_y = R(rnorm(ws.Fy_buf))
+    fnorm_z = R(rnorm(ws.Fz_buf))
+    while _inner_too_loose(elim, fnorm_y, fnorm_z)
+        fnorm_loose, failures = fnorm_y, ws.inner_failures
+        ws.fnorm_z_prev = fnorm_z
+        _eliminate_r3!(ws, elim, ws.z_curr, p)
+        _gather_vec!(ws.Fy_buf, ws.F_buf, ws.Ey_h, ws.Ey_d)
+        fnorm_y = R(rnorm(ws.Fy_buf))
+        fnorm_z = R(rnorm(ws.Fz_buf))
+        if ws.inner_failures > failures || !(fnorm_y < fnorm_loose)
+            ws.inner_failures = failures + Int32(_inner_miss(fnorm_y))
+            break
+        end
+    end
+    return nothing
+end
+
 @inline function step!!(
         st::DenseElimState{OST, <:BlockElimPrep}, m, elim::BlockEliminated,
         x::AbstractVector{T}, Fx::AbstractVector{T}, p) where {OST, T}
@@ -3248,6 +3304,7 @@ end
         st.outer_state, m_r, oprob, ws.z_curr, Fx, p)
     z₊ === ws.z_curr || copyto!(ws.z_curr, z₊)
     _eliminate_r3!(ws, elim, ws.z_curr, p, false)
+    _tighten_inner_r3!(ws, elim, p)
     copyto!(ws.z_prev, ws.z_curr)
     fnorm₊ = R(rnorm(ws.Fz_buf))
     Fx === ws.Fz_buf || copyto!(Fx, ws.Fz_buf)
