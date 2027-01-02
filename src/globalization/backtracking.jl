@@ -275,7 +275,7 @@ function search(ls::Backtracking{R}, lf, step, φ₀::R, d₀::R, τ::R, α::R, 
             if ls.expand && trips == 1 && can_expand(step)
                 αₐ, φₐ, Fₐ, n = lengthen(
                     ls, lf, step, φ₀, d₀, φ_ref, τ_ref, α, φₐ, Fₐ, ceiling, n)
-            elseif αp > α && !isfinite(φp)
+            elseif isfinite(φₐ) && αp > α && !isfinite(φp)
                 # the cut from the trial before can end many decades below the edge
                 αₐ, φₐ, Fₐ, n = approach_edge(
                     ls, lf, step, d₀, φ_ref, τ_ref, α, φₐ, Fₐ, αp, trips, n)

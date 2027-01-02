@@ -584,7 +584,7 @@ true
 **An action returns `NaN` times a sum over its argument, not a constant `NaN`.** A
 [`StationarityProblem`](@ref) differentiates its action, and the derivative of a constant is zero.
 Outside, the residual of an action with a constant `NaN` is then zero, so a point outside looks like
-a stationarity point, and the solve reports `SUCCESS` there. The product `NaN * x` has the
+a stationarity point, and the solve reports `SUCCESS` there. The product `NaN * sum(x)` has the
 derivative `NaN`. The example is the action ``\sum_i (x_i \log x_i - x_i)``, with the stationarity
 point ``x_i = 1``:
 

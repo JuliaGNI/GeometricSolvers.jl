@@ -1,3 +1,4 @@
+using ADTypes: AutoForwardDiff
 using GeometricSolvers
 using StaticArrays
 using Test
@@ -80,6 +81,16 @@ end
             @test at_root(x, status)
             @test x isa typeof(x₀)
         end
+    end
+    # LineFunction merit and slope keep the anchor's real type even where the trial returns `NaN * x`
+    for x₀ in (T(5), SVector{3, T}(5, 4, 6))
+        prob = NonlinearProblem(Guarded(logs, positive, NaN))
+        lf = GeometricSolvers.LineFunction(
+            prob, x₀, logs(x₀), -T(8) * one.(x₀), nothing, AutoForwardDiff())
+        φ_out = @inferred GeometricSolvers.φ(lf, one(T))
+        φ′_out = @inferred GeometricSolvers.φ′(lf, one(T))
+        @test φ_out isa T && isnan(φ_out)
+        @test φ′_out isa T && isnan(φ′_out)
     end
     for g in (Backtracking(), StrongWolfe(), DogLeg(), Steihaug())
         x, status = solve(StationarityProblem(action), T[5, 4, 6],

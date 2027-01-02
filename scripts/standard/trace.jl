@@ -62,7 +62,7 @@ const TRIALS = Any[]
         record(αₐ, φₐ, decision)
     end
     # `approach_edge`, after a step accepted directly after a trial whose merit is not finite
-    if accepted && αp > α && !isfinite(φp)
+    if accepted && isfinite(φₐ) && αp > α && !isfinite(φp)
         αₜ = αₐ
         while trips < ls.maxiter && αₐ < R(0.1) * αp
             trips += 1

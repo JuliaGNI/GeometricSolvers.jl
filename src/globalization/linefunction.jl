@@ -57,7 +57,7 @@ shared_trial_residual(lf::LineFunction) = !(lf.Ft === nothing)
     xα = update_iterate!!(lf.xt, lf.x, α, lf.d)
     Fα = primal_residual!!(lf.Ft, lf.prob, xα, lf.p)
     Jv = jvp!!(lf.Jv, lf.jvpprep, lf.prob, xα, lf.d, lf.p)
-    return 2 * rdot(Fα, Jv)
+    return convert(real(eltype(lf.Fx)), 2 * rdot(Fα, Jv))
 end
 
 """

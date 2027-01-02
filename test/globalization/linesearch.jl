@@ -1169,6 +1169,12 @@ end
         l = Edge(R(10)^R(-2.5), -Inf)
         r = search(Backtracking(), l, R; step = φ′(l, zero(R)))
         @test r.code == LINESEARCH_FAILED && r.evaluations == 1
+        # after a non-finite trial, a merit of -Inf stops without entering approach_edge
+        w = Watched(Line(α -> α ≥ R(1e-5) ? R(NaN) : R(-Inf), α -> -one(R)), R)
+        r = linesearch(inR(R, Backtracking()), w, -one(R), one(R), one(R))
+        @test r.code == LINESEARCH_FAILED
+        @test r.φ == R(-Inf)
+        @test r.evaluations == length(w.atφ) == 4
     end
 end
 
@@ -1819,7 +1825,7 @@ end
 @testset "JET: the searches are optimisable and error-free" begin
     @jet begin
         for R in REAL_ELTYPES, m in METHODS,
-            L in (MoreThuente{R}, IsbitsCombined{MoreThuente{R}}),
+            L in (MoreThuente{R}, IsbitsCombined{MoreThuente{R}}, IsbitsEdge{R}),
             step in (STEPS..., -0.5)
             types = (typeof(inR(R, m)), L, typeof(inR(R, step)), R, R, R)
             JET.test_opt(linesearch, types)
