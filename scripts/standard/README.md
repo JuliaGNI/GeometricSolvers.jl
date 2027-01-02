@@ -48,7 +48,10 @@ direction), and flags it `unstable` where a perturbed run returns another code, 
 that differs by more than 1, or a final iterate farther than `√eps(T) · max(1, ‖x‖)` from the
 unperturbed one. `test/verification/standard.jl` checks an `unstable` cell only for its presence
 and for a code other than `ERROR`, and every other cell for its code and for its iteration count
-to within 1. `diagnose.jl perturb` reports 133 of 1206 cells marked, the 42 CI cells among them.
+to within 1. In the diagnosis run, on the table of 1206 cells at commit c55a5032,
+`diagnose.jl perturb` marked 133 cells, the 42 CI cells among them; the counts of H1 to H4 belong
+to the same table. The present table has more cells, and `update_reference.jl` prints how many of
+them it flags `unstable`.
 The Newton direction is perturbed through the `refinement` of `Newton` (`PerturbedDirection` in
 `test/helpers/standard_cells.jl`), so no file of `src/` changes. A cell that a runner reports as
 different and that the marker leaves is flagged `platform` by hand, with the observed values in
