@@ -734,7 +734,7 @@ if Metal.functional() && !on_virtual_gpu()
         @test st_sing.gradratio == 0.0f0
     end
 
-    # The kernels of `linear/ka/csr.jl`, which the CUDSS extension calls, on a real GPU.
+    # The kernels of `linear/ka/csr.jl`, which the CUDA extension calls, on a real GPU.
     @testset "the shift of a CSR matrix on Metal: $T" for T in METAL_ELTYPES
         J = T[4 1 0 0; 0 5 2 0; 0 0 6 0; 3 0 7 8]
         M = T[2 3 0 0; 0 0 5 0; 0 0 1 0; 7 0 0 1//2]

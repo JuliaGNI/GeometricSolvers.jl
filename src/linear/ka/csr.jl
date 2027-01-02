@@ -1,6 +1,6 @@
 # The shift `J + c M` of a device matrix in compressed sparse row form, on the three arrays of the
 # format: `rowptr`, `colval` and `nzval`. `M` is the identity `I`, the vector of a diagonal, a dense
-# matrix, or the named tuple `(; rowptr, colval, nzval)` of a CSR matrix. The CUDSS extension calls
+# matrix, or the named tuple `(; rowptr, colval, nzval)` of a CSR matrix. The CUDA extension calls
 # these functions for a `CuSparseMatrixCSR`, which has no linear view of its diagonal and no scalar
 # indexing.
 
@@ -34,10 +34,12 @@ function csr_shift!(nzval::AbstractVector{T}, rowptr, colval, c, M) where {T}
     return nzval
 end
 
+# A zero of `M` adds nothing, so that a `c` that is not finite reaches no other entry.
 @kernel function csr_add_kernel!(J, c, M)
     i = @index(Global, Linear)
     @inbounds for k in M.rowptr[i]:(M.rowptr[i + 1] - 1)
-        J[i, M.colval[k]] += c * eltype(J)(M.nzval[k])
+        m = M.nzval[k]
+        iszero(m) || (J[i, M.colval[k]] += c * eltype(J)(m))
     end
 end
 

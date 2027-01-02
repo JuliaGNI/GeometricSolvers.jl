@@ -6,10 +6,11 @@
 module GeometricSolversCUDAExt
 
 using CUDA: CUDA, CuMatrix, CuVector
+using CUDA.cuSPARSE: CuSparseMatrixCSR
 using GeometricSolvers: GeometricSolvers, CholeskyFactorization, DeviceCholesky, DeviceLU,
                         DeviceQR, DeviceSVD, LUFactorization, QRFactorization,
-                        SVDFactorization
-using LinearAlgebra: LinearAlgebra, BlasFloat, adjoint!, diagind
+                        SVDFactorization, csr_add!, csr_holds, csr_shift!
+using LinearAlgebra: LinearAlgebra, BlasFloat, Diagonal, I, adjoint!, diagind
 
 function GeometricSolvers.factorize!!(
         fac::DeviceLU{<:CuMatrix{T}},
@@ -178,6 +179,47 @@ function GeometricSolvers.backsolve!(
     isempty(d) && return d
     CUDA.cuSOLVER.potrs!('L', fac.factors, d)
     return d
+end
+
+# The shift of a `CuSparseMatrixCSR` Jacobian, by `μ I` or by the mass of a `PseudoTransient`, and
+# the shift of a dense one by a `CuSparseMatrixCSR` mass. `csr_mass` gives a mass in the form that
+# the kernels of `linear/ka/csr.jl` read.
+@inline csr_mass(M) = M
+@inline csr_mass(::Nothing) = I
+@inline csr_mass(M::CuSparseMatrixCSR) = (;
+    rowptr = M.rowPtr, colval = M.colVal, nzval = M.nzVal)
+
+function GeometricSolvers.regularize!!(J::CuSparseMatrixCSR, μ)
+    iszero(μ) || csr_shift!(J.nzVal, J.rowPtr, J.colVal, μ, I)
+    return J
+end
+
+for M in (:CuVector, :CuMatrix, :CuSparseMatrixCSR)
+    @eval function GeometricSolvers.add_mass!(J::CuSparseMatrixCSR, c, mass::$M)
+        csr_shift!(J.nzVal, J.rowPtr, J.colVal, c, csr_mass(mass))
+        return J
+    end
+end
+
+function GeometricSolvers.add_mass!(J::CuMatrix, c, mass::CuSparseMatrixCSR)
+    return csr_add!(J, c, csr_mass(mass))
+end
+
+function GeometricSolvers.has_structural_diagonal(P::CuSparseMatrixCSR)
+    return csr_holds(P.rowPtr, P.colVal, I)
+end
+
+function GeometricSolvers.holds_mass(
+        P::CuSparseMatrixCSR, mass::Union{Nothing, CuVector, CuMatrix, CuSparseMatrixCSR})
+    return csr_holds(P.rowPtr, P.colVal, csr_mass(mass))
+end
+function GeometricSolvers.holds_mass(P::CuSparseMatrixCSR, mass::Diagonal)
+    return GeometricSolvers.holds_mass(P, mass.diag)
+end
+
+function GeometricSolvers.check_mass_entries(
+        ::Type{T}, mass::CuSparseMatrixCSR) where {T}
+    return GeometricSolvers.check_mass_entries(T, mass.nzVal)
 end
 
 end # module GeometricSolversCUDAExt

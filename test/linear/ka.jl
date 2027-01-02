@@ -2233,6 +2233,12 @@ end
         D = S(copy(J))
         @test csr_add!(D, c, csr_arrays(S, M)) === D
         @test Array(D) == J .+ c .* M
+        # a stored zero in the CSR mass adds nothing even when `c` is not finite
+        M0 = (;
+            rowptr = S(Int32[1, 3, 4]), colval = S(Int32[1, 2, 2]), nzval = S(T[1, 0, 2]))
+        D0 = S(T[1 2; 3 4])
+        csr_add!(D0, real(T)(Inf), M0)
+        @test .!isfinite.(Array(D0)) == Bool[true false; false true]
     end
     @testset "a pattern that lacks a position" begin
         # the pattern has no diagonal entry in row 2, and no entry (1, 3)

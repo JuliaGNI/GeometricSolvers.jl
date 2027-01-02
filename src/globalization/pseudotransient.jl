@@ -220,7 +220,7 @@ end
 
 # Whether `c M` adds only to positions that the sparse pattern `P` holds. Without a pattern the
 # factor is dense and holds every position; a pattern of a type with no method of its own is not
-# checked. The CUDSS extension has the methods of a `CuSparseMatrixCSR`.
+# checked. The CUDA extension has the methods of a `CuSparseMatrixCSR`.
 @inline holds_mass(P, mass) = true
 @inline holds_mass(P::SparseArrays.SparseMatrixCSC, ::Nothing) = has_structural_diagonal(P)
 @inline holds_mass(P::SparseArrays.SparseMatrixCSC, mass::Diagonal) = holds_mass(P, mass.diag)

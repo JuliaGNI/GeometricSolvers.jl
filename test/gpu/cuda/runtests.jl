@@ -4,8 +4,8 @@
 # `CUDA.functional()`.
 
 using CUDA
+using CUDA.cuSPARSE: CuSparseMatrixCSR
 using CUDSS: CUDSS, CudssSolver
-using CUDSS.cuSPARSE: CuSparseMatrixCSR
 using GPUArraysCore: allowscalar
 using JET: JET
 using LinearAlgebra: BLAS, Diagonal, I, LU, SymTridiagonal, cond, lu!, mul!, norm, opnorm,
@@ -122,6 +122,48 @@ include("../../helpers/jet.jl")
             (DeviceSVD{Mat, VecR, VecI32_D, Vec, Nothing}, SVDFactorization{Nothing})
         )
             @test (which(factorize!!, (Fac, M, Mat)).module === ext_cuda) == expected_ext
+        end
+    end
+
+    # `CuSparseMatrixCSR` shift, pattern-check and mass-entry methods live in
+    # `GeometricSolversCUDAExt` so dense and matrix-free solves do not need `CUDSS`.
+    for Ti in (Int32, Int64), Mem in (CUDA.DeviceMemory, CUDA.UnifiedMemory),
+        T in (Float32, Float64, ComplexF32, ComplexF64)
+        CSR = CuSparseMatrixCSR{T, Ti}
+        Mat = CuArray{T, 2, Mem}
+        Vec = CuArray{T, 1, Mem}
+        Diag = Diagonal{T, Vec}
+        R = real(T)
+
+        @test which(GeometricSolvers.regularize!!, (CSR, R)).module === ext_cuda
+        for M in (Vec, Mat, CSR)
+            @test which(GeometricSolvers.add_mass!, (CSR, R, M)).module === ext_cuda
+        end
+        @test which(GeometricSolvers.add_mass!, (Mat, R, CSR)).module === ext_cuda
+        @test which(GeometricSolvers.has_structural_diagonal, (CSR,)).module === ext_cuda
+        for M in (Nothing, Vec, Mat, CSR, Diag)
+            @test which(GeometricSolvers.holds_mass, (CSR, M)).module === ext_cuda
+        end
+        @test which(GeometricSolvers.check_mass_entries, (Type{T}, CSR)).module ===
+              ext_cuda
+
+        @jet begin
+            JET.test_call(GeometricSolvers.regularize!!, (CSR, R);
+                target_modules = (ext_cuda,))
+            for M in (Vec, Mat, CSR)
+                JET.test_call(GeometricSolvers.add_mass!, (CSR, R, M);
+                    target_modules = (ext_cuda,))
+            end
+            JET.test_call(GeometricSolvers.add_mass!, (Mat, R, CSR);
+                target_modules = (ext_cuda,))
+            JET.test_call(GeometricSolvers.has_structural_diagonal, (CSR,);
+                target_modules = (ext_cuda,))
+            for M in (Nothing, Vec, Mat, CSR, Diag)
+                JET.test_call(GeometricSolvers.holds_mass, (CSR, M);
+                    target_modules = (ext_cuda,))
+            end
+            JET.test_call(GeometricSolvers.check_mass_entries, (Type{T}, CSR);
+                target_modules = (ext_cuda,))
         end
     end
 end
@@ -927,6 +969,23 @@ if CUDA.functional()
         @test batch_solves(NonlinearProblem(dae),
             Newton(; globalization = PseudoTransient(0.1; mass = SVector(1.0, 0.0))),
             [SVector{2, T}(-2 + k / 4, k / 8) for k in 0:15], root)
+
+        # Dense `CuVector` iterate on the R3 buffered Newton path under `allowscalar(false)`.
+        rosen_dense = NonlinearProblem((r, z, p) -> begin
+            z1 = @view z[1:2:end]
+            z2 = @view z[2:2:end]
+            @views r[1:2:end] .= -400 .* z1 .* (z2 .- z1 .^ 2) .- 2 .* (1 .- z1)
+            @views r[2:2:end] .= 200 .* (z2 .- z1 .^ 2)
+            r
+        end)
+        z0_dense = CuArray(T[-1.2, 1.0, -0.8, 1.0])
+        x_dense, st_dense = solve(rosen_dense, z0_dense,
+            Newton(; globalization = Backtracking(; nonmonotone = 0.85));
+            f_abstol = T(1e-4), f_reltol = 0, max_iterations = 200)
+        @test x_dense isa CuVector{T}
+        @test st_dense.code === SUCCESS
+        @test Array(x_dense) != Array(z0_dense)
+        @test maximum(abs, Array(x_dense) .- 1) <= 1e-3
     end
 
     # The linear-solve object on `CuArray`s: square LU, QR and SVD, `m > n` and `m < n` through the
