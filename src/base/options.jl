@@ -192,7 +192,7 @@ rate test also reads no `shortened` step.
 
 A negative or `NaN` tolerance, a negative `min_iterations`, a `max_iterations` below
 `min_iterations`, a `max_stalls` below 1 and a `kappa` outside ``(0, 1)`` in `real(T)` raise an
-`ArgumentError`.
+`ArgumentError`, and so does an integer or a rational `T`.
 
 ```jldoctest
 julia> opt = Options(ComplexF32; f_reltol = 1e-4);
@@ -238,10 +238,20 @@ function Options(::Type{T} = Float64;
         kappa, roundoff, rate_test)
 end
 
+const _NonFloatIterate = Union{Integer, Rational, Complex{<:Union{Integer, Rational}}}
+
+# An integer or a rational type has no `eps`, which the default tolerances read.
+function Options(::Type{T}; kwargs...) where {T <: _NonFloatIterate}
+    throw(ArgumentError(
+        "a solve takes an iterate of a floating-point type, not $T: convert the start iterate, such as with float(x₀)"))
+end
+
 # `nothing` when `options` is an `Options{real(T)}`, the options of an iterate of element type
 # `T`, and an `ArgumentError` otherwise. `R` and `T` are types, so the test is a constant where
 # `solve!!` runs in a kernel.
 @inline function check_options(::Type{T}, ::Options{R}) where {T, R}
+    T <: _NonFloatIterate && throw(ArgumentError(
+        "a solve takes an iterate of a floating-point type, not $T: convert the start iterate, such as with float(x₀)"))
     R === real(T) || throw(ArgumentError(
         "options are Options{$R}, but the iterate has element type $T: pass Options($T; …)"))
     return nothing

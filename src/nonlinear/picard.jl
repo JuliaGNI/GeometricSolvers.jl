@@ -9,7 +9,8 @@ Damped fixed-point (Picard) iteration for a [`NonlinearProblem`](@ref), a
 # Fields
 
 - `damping::D`: positive finite damping factor ``\\omega > 0``, stored in floating-point.
-- `globalization::G`: the globalization method. Any line search uses [`MeasuredSlope`](@ref),
+- `globalization::G`: the globalization method, a [`LineSearch`](@ref). Any other one, such as
+  [`DogLeg`](@ref), raises an `ArgumentError`. Any line search uses [`MeasuredSlope`](@ref),
   and takes its merit at `α = 0` from the state, where [`start!!`](@ref) sets it to
   `norm2(F(x₀))` and each [`step!!`](@ref) to the merit of the residual it returns. A `step!!`
   with a line search therefore takes only the `(x, Fx)` that the last `start!!` or `step!!` on its
@@ -25,6 +26,8 @@ struct Picard{D <: Real, G} <: NonlinearMethod
     function Picard{D, G}(damping::D, globalization::G) where {D <: Real, G}
         damping > zero(D) && isfinite(damping) ||
             throw(ArgumentError("Picard damping must be positive and finite"))
+        G <: LineSearch || throw(ArgumentError(
+            "Picard takes a line search as its globalization: Static, Backtracking, Bisection or StrongWolfe. Any other globalization reads the Jacobian or its factor, which only Newton has"))
         new{D, G}(damping, globalization)
     end
 end
@@ -53,7 +56,7 @@ end
 # The state of `Picard`: the Jacobian-vector preparation of its line search, the residual,
 # direction and globalization workspace, each `nothing` for a value iterate, and the merit
 # `norm2(Fx)` of the current residual for a line search (a `NonMonotoneMerit` with its average for
-# a non-monotone `Backtracking`), `nothing` for any other globalization.
+# a non-monotone `Backtracking`), `nothing` for `Static`, which reads no merit.
 struct PicardState{VP, FX, D, G, PH}
     jvpprep::VP
     Fx::FX

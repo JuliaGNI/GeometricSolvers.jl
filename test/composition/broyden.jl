@@ -1629,6 +1629,22 @@ end
               Options(Float64).f_reltol * rnorm(prob_mv.F(x0_mv, nothing))
     end
 
+    # The trial step leaves the domain of `log`. `NaN * x` of a `Float32` scalar or `SVector` is a
+    # `Float64` value, so the norm of the trial residual is one too.
+    @testset "R1 residual NaN * x outside its domain, $(nameof(typeof(m))), $(typeof(x₀))" for m in (
+            Broyden(), Anderson(2)),
+        x₀ in (5.0f0, 5.0, SVector(5.0f0, 4.0f0), SVector(5.0, 4.0))
+
+        outside = Ref(0)
+        logx(x, p) = all(>(0), x) ? log.(x) : (outside[] += 1; NaN * x)
+        x, st = solve(NonlinearProblem(logx), x₀, m)
+        @test outside[] > 0
+        @test x isa typeof(x₀)
+        @test st isa SolverStatus{eltype(x₀)}
+        @test isconverged(st)
+        @test maximum(abs, x .- 1) <= 10 * sqrt(eps(eltype(x₀))) * maximum(log, x₀)
+    end
+
     @testset "R2 solve_batch! ($T)" for T in ELTYPES
         R = real(T)
         n = 2

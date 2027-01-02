@@ -19,6 +19,15 @@ include("../helpers/matrix.jl")
     @test opt.max_stalls === Int32(2)
 end
 
+@testset "an integer or a rational element type is refused: $T" for T in (
+    Int64, Int32, Bool, BigInt, Rational{Int}, Complex{Int}, Complex{Rational{Int}})
+    @test_throws r"^ArgumentError: a solve takes an iterate of a floating-point type" Options(T)
+    @test_throws r"^ArgumentError: a solve takes an iterate of a floating-point type" Options(
+        T; f_reltol = 1e-3)
+    @test_throws r"^ArgumentError: a solve takes an iterate of a floating-point type" GeometricSolvers.check_options(
+        T, Options(Float64))
+end
+
 @testset "keywords are converted to R and Int32" begin
     opt = Options(Float32; f_abstol = 1e-6, f_reltol = 1 // 1000, max_iterations = 20)
     @test opt.f_abstol === 1.0f-6
