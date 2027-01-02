@@ -22,8 +22,9 @@ using Test
 
 using GeometricSolvers
 using GeometricSolvers: BatchEliminated, BiCGStab, BlockEliminated, CholeskyFactorization,
-                        DQGMRES, Deflated, DepositedMoments, FixedForcing, JVPFunction,
-                        KroneckerFactorization, LeastSquaresProblem, LeftPreconditioned,
+                        DQGMRES, Deflated, DepositedMoments, EisenstatWalkerChoice1,
+                        FixedForcing, JVPFunction, KroneckerFactorization,
+                        LDLTFactorization, LeastSquaresProblem, LeftPreconditioned,
                         NONFINITE, NonlinearProblem, Options, PseudoTransient,
                         PseudoTimeStep, Refinement, Reparametrized, SINGULAR, SolverStatus,
                         StationarityProblem, SUCCESS, ToReal, UMFPACKFactorization,
@@ -489,6 +490,53 @@ array_mass(::Type{T}, w) where {T} = T.(w)
     @test abs(x₊ - reference) <= 1e3 * eps(T) * abs(reference)
 end
 
+# A symmetric positive definite system `F(x) = S₃ x + x³/10 − (1, −2, 3)` and a symmetric mass.
+const S₃ = [4 1 0; 1 5 1; 0 1 3]
+function sym3(x)
+    return (4x[1] + x[2] + x[1]^3 / 10 - 1, x[1] + 5x[2] + x[3] + x[2]^3 / 10 + 2,
+        x[2] + 3x[3] + x[3]^3 / 10 - 3)
+end
+sym3_jacobian(x) = S₃ + Diagonal(3 .* x .^ 2 ./ 10)
+const M₃s = [2 1//2 0; 1//2 3 1//4; 0 1//4 1]
+
+@testset "symmetric factorisations with a symmetric mass: $T, μ = $μ" for T in REAL_ELTYPES,
+    μ in (0, 1 // 2)
+
+    δ = T(1 // 4)
+    c = big(μ) + 4
+    x₀ = T[1 // 2, -1, 2]
+    xb = big.(x₀)
+    masses = (
+        (nothing, Diagonal([1, 1, 1])), (W₃, Diagonal(W₃)), (Diagonal(W₃), Diagonal(W₃)),
+        (M₃s, M₃s))
+    @testset "$(typeof(mass)), $(nameof(typeof(linsolve)))" for (mass, M) in masses,
+        linsolve in (CholeskyFactorization(), LDLTFactorization())
+
+        shifted = sym3_jacobian(xb) + c * big.(M)
+        @test isposdef(Float64.(shifted))
+        reference = xb - shifted \ collect(sym3(xb))
+        for (x, stored) in (
+            (SVector{3, T}(x₀), static_mass(T, mass)), (x₀, array_mass(T, mass)))
+            m = Newton(; linsolve, regularization = T(μ),
+                globalization = PseudoTransient(δ; δ_max = T(1e3), mass = stored))
+            prob = problem_for(sym3, x)
+            x₁, Fx, state = started(m, prob, x)
+            x₊, _, _, info = step!!(state, m, prob, x₁, Fx, nothing)
+            @test info.code == SUCCESS && info.limited
+            @test typeof(x₊) === typeof(x)
+            @test x₊ != x
+            @test relative_error(x₊, reference) <= 1e3 * eps(T)
+        end
+        m = Newton(; linsolve, regularization = T(μ),
+            globalization = PseudoTransient(δ; δ_max = T(1e3), mass = array_mass(T, mass)))
+        x, status = solve(
+            problem_for(sym3, x₀), x₀, m; f_abstol = 1e3 * eps(T), f_reltol = 0)
+        @test status.code == SUCCESS
+        @test status.iterations > 0
+        @test norm(collect(sym3(x))) <= 1e3 * eps(T)
+    end
+end
+
 # The semi-explicit system of index 1 `(x₁ − x₂²/4, s (x₂³ + x₂ − x₁ − 2))` with the consistent
 # start `(−2, 0)`; `s` is the sign of its algebraic equation.
 dae(s) = x -> (x[1] - x[2]^2 / 4, s * (x[2]^3 + x[2] - x[1] - 2))
@@ -654,6 +702,26 @@ end
         x, status = solve(prob, start₆(T), m; f_abstol = 1e3 * eps(T), f_reltol = 0)
         @test status.code == SUCCESS
         @test x isa Vector{T}
+        @test isapprox(x, x_lu; rtol = 1e4 * eps(T))
+    end
+end
+
+@testset "EisenstatWalkerChoice1 forcing: $T" for T in REAL_ELTYPES
+    prob = problem₆(T)
+    x₀ = start₆(T)
+    x_lu, _ = solve(prob, x₀, Newton(); f_abstol = 1e3 * eps(T), f_reltol = 0)
+    ew1 = (GMRES(; maxiter = 100, forcing = EisenstatWalkerChoice1()),
+        BiCGStab(; maxiter = 100, forcing = EisenstatWalkerChoice1()),
+        DQGMRES(; maxiter = 100, forcing = EisenstatWalkerChoice1()))
+    for linsolve in ew1, mass in (nothing, T.(W₆), T.(M₆)), μ in (zero(T), T(0.5))
+        m = Adapt.adapt(ToReal{T}(),
+            Newton(; linsolve, regularization = μ,
+                globalization = PseudoTransient(0.1; mass)))
+        x, status = solve(prob, x₀, m; f_abstol = 1e3 * eps(T), f_reltol = 0)
+        @test status.code == SUCCESS
+        @test status.iterations >= 2
+        @test x isa Vector{T}
+        @test x != x₀
         @test isapprox(x, x_lu; rtol = 1e4 * eps(T))
     end
 end
