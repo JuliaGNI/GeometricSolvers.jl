@@ -23,9 +23,10 @@ the previous inner solution `y_warm` when `linear_inner = false`, with the adapt
 `inner_options` (unbounded when they are `nothing`) and ``\\|F_{E_y}^0\\|_2`` is the inner residual
 at the warm start. The cap stands alone before the first outer residual exists, so the tolerance is
 ``\\max(10\\,\\varepsilon\\max(1, \\|F_{E_y}^0\\|_2), c)`` with `inner_options` and the floor alone
-without them. The stopping tests read ``\\|F_{E_z}\\|_2`` alone. An outer step whose inner residual
-is above the new ``\\|F_{E_z}\\|_2``, and above the tolerance that it sets, therefore eliminates
-again at the same `z` with that tolerance. The inner iteration is Newton's method with step halving
+without them. No stopping test reads the inner residual. An outer step whose inner residual is above
+the new ``\\|F_{E_z}\\|_2``, and above the tolerance that it sets, therefore eliminates again at the
+same `z` with that tolerance, until one of the two bounds holds or an elimination fails or does not
+lower the inner residual. The inner iteration is Newton's method with step halving
 (at most 8 halvings per step) and at most `max_iterations` steps of `inner_options` (50 without
 them). A step that the halvings do not bring below the inner residual it starts from is not taken
 and ends the iteration, with the iterate it starts from kept. A rank-deficient ``J_{yy}`` first projects
@@ -46,7 +47,9 @@ S(z) = J_{zz}(y^*(z), z) - J_{zy}(y^*(z), z)\\, J_{yy}(y^*(z), z)^+\\, J_{yz}(y^
 ```
 
 At return, ``x^*[Y] = y^*(z^*)`` and ``x^*[Z] = z^*``. Any inner solver failure or rank-deficient
-inner Jacobian (`fac_yy.rank < |Y|` under SVD) increments `status.step_failures`. The linear solve
+inner Jacobian (`fac_yy.rank < |Y|` under SVD) increments `status.step_failures`, and the solve goes
+on, so it can return `SUCCESS` where ``F_{E_y} = 0`` does not hold. A repeated elimination at the
+same `z` counts only where it leaves ``\\|F_{E_y}\\|_2`` above ``\\sqrt{\\varepsilon}``. The linear solve
 of `linear_inner = true` solves the inner equations only when they are affine in `y`: an inner
 residual ``\\|F_{E_y}(y^*(z), z)\\|_2`` above ``\\sqrt{\\varepsilon}\\max(1, \\|F_{E_y}(0, z)\\|_2)``
 also counts as an inner failure, and the solve goes on.
@@ -861,7 +864,7 @@ end
 end
 
 # One Newton correction of `y` where its inner residual is above the floor. The last value is the
-# norm of the inner residual at the `y` it returns.
+# norm of the inner residual at the full iterate it returns.
 @inline function _schur_res_corr_r1(
         backend, ls_y, prob_in,
         y::SVector{Ny, T}, z::SVector{Nz, T}, x::SVector{N, T}, p,
@@ -1132,11 +1135,11 @@ end
 end
 
 # Whether a step ends with an inner residual `fnorm_y` above `fnorm_z = ‖F_z‖` and above the inner
-# tolerance that `fnorm_z` sets. The outer stopping tests read `‖F_z‖` alone, and the tolerance of
+# tolerance that `fnorm_z` sets. No outer stopping test reads `‖F_y‖`, and the tolerance of
 # the elimination at the new `z` comes from the residual before the step: a step that lowers `‖F_z‖`
 # far can leave `y` too loose for it. The step then eliminates again at the same `z`, until this is
 # `false` or a pass fails or gains nothing. At round-off such a pass is no inner failure, so it
-# counts as one only above `_inner_miss`.
+# counts as one only where `_inner_miss` holds: where its inner residual is above `√ε`.
 @inline function _inner_too_loose(
         elim::BlockEliminated, fnorm_y::R, fnorm_z::R) where {R <: Real}
     (elim.linear_inner || !isfinite(fnorm_z) || fnorm_y <= fnorm_z) && return false
