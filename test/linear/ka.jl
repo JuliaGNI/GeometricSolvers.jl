@@ -1,7 +1,7 @@
 using ForwardDiff: ForwardDiff
 using GPUArraysCore: AbstractGPUArray, allowscalar
 using JLArrays: JLArray, JLMatrix, JLVector
-using LinearAlgebra: BlasFloat, I
+using LinearAlgebra: BlasFloat, Diagonal, I
 using Random: Xoshiro
 using Test
 
@@ -11,10 +11,12 @@ using GeometricSolvers: DenseLU, DenseQR, DenseSVD, DeviceLU, DeviceQR, DeviceSV
 using GeometricSolvers: JACOBI_MAX_SWEEPS, backsolve!, dense_factor, exact_solve,
                         factor_diagnostics, factor_eltype, factorize!!, jacobi_pair,
                         jacobi_rotation, jacobi_tolerance, ldiv!!, returncode
+using GeometricSolvers: csr_add!, csr_holds, csr_shift!
 
 include("../helpers/matrix.jl")
 include("../helpers/ka_qr.jl")
 include("../helpers/ka_lu.jl")
+include("../helpers/csr.jl")
 
 const PRECISION_PAIRS = (map(T -> (T, Nothing), ELTYPES)...,
     map(T -> (T, Float32), filter(T -> real(T) === Float64, ELTYPES))...)
@@ -2203,4 +2205,58 @@ end
         fac_empty, JLArray(zeros(T, 0)), JLArray(ones(T, 1)), false)
     @test_throws r"^DimensionMismatch: d has length 1, the SVD factor \(0, 0\)" GeometricSolvers.ka_svd_backsolve!(
         fac_empty, JLArray(ones(T, 1)), JLArray(zeros(T, 0)), false)
+end
+
+@testset "the shift of a CSR matrix: $T on $S" for T in ELTYPES, S in (Array, JLArray)
+    # row 3 holds its diagonal entry alone, and `J` is not symmetric, in values and in pattern
+    J = T[4 1 0 0; 0 5 2 0; 0 0 6 0; 3 0 7 8]
+    w = T[2, 0, 3, 1 // 2]
+    # not symmetric, and zero outside the pattern of `J`
+    M = T[2 3 0 0; 0 0 5 0; 0 0 1 0; 7 0 0 1//2]
+    c = real(T)(3) / 4
+    # each mass and its dense form
+    masses = (("I", I, Matrix{T}(I, 4, 4)), ("vector", S(w), Matrix(Diagonal(w))),
+        ("dense", S(M), M), ("CSR", csr_arrays(S, M), M))
+    @testset "$name" for (name, mass, reference) in masses
+        a = csr_arrays(S, J)
+        @test csr_holds(a.rowptr, a.colval, mass)
+        @test csr_shift!(a.nzval, a.rowptr, a.colval, c, mass) === a.nzval
+        # each value is a small dyadic rational, so the sums are exact
+        @test Array(a.nzval) == csr_arrays(Array, J .+ c .* reference).nzval
+        # a shift that is not finite reaches the entries of the mass alone
+        b = csr_arrays(S, J)
+        csr_shift!(b.nzval, b.rowptr, b.colval, real(T)(Inf), mass)
+        touched = [!iszero(reference[i, j]) for i in 1:4 for j in 1:4 if !iszero(J[i, j])]
+        @test .!isfinite.(Array(b.nzval)) == touched
+    end
+    @testset "a dense matrix shifted by a CSR mass" begin
+        D = S(copy(J))
+        @test csr_add!(D, c, csr_arrays(S, M)) === D
+        @test Array(D) == J .+ c .* M
+        # a stored zero in the CSR mass adds nothing even when `c` is not finite
+        M0 = (;
+            rowptr = S(Int32[1, 3, 4]), colval = S(Int32[1, 2, 2]), nzval = S(T[1, 0, 2]))
+        D0 = S(T[1 2; 3 4])
+        csr_add!(D0, real(T)(Inf), M0)
+        @test .!isfinite.(Array(D0)) == Bool[true false; false true]
+    end
+    @testset "a pattern that lacks a position" begin
+        # the pattern has no diagonal entry in row 2, and no entry (1, 3)
+        P = csr_arrays(S, T[1 1 0; 1 0 1; 0 0 1])
+        holds(mass) = csr_holds(P.rowptr, P.colval, mass)
+        @test !holds(I)
+        @test !holds(S(T[1, 1, 1]))
+        @test holds(S(T[1, 0, 1]))
+        for (i, j, held) in ((1, 2, true), (2, 1, true), (1, 3, false), (3, 1, false))
+            E = zeros(T, 3, 3)
+            E[i, j] = 1
+            @test holds(S(E)) == held
+            @test holds(csr_arrays(S, E)) == held
+        end
+    end
+    @testset "0 × 0" begin
+        P = csr_arrays(S, zeros(T, 0, 0))
+        @test csr_holds(P.rowptr, P.colval, I)
+        @test isempty(csr_shift!(P.nzval, P.rowptr, P.colval, c, I))
+    end
 end

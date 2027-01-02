@@ -15,7 +15,7 @@ using GPUArraysCore: AbstractGPUArray
 using KernelAbstractions: CPU, KernelAbstractions, @Const, @index, @kernel, allocate,
                           get_backend, synchronize
 using LinearAlgebra: BLAS, BlasFloat, BlasInt, Diagonal, LAPACK, LU, QR, RowMaximum,
-                     diagind, givens, ldiv!, lu!, mul!, qr!
+                     UniformScaling, diagind, givens, ldiv!, lu!, mul!, qr!
 using LinearAlgebra: cond, eigen
 using SparseArrays: SparseArrays
 using StaticArrays: MMatrix, MVector, SMatrix, SizedMatrix, SizedVector, StaticArray,
@@ -100,6 +100,7 @@ include("linear/ka/ldlt.jl")
 include("linear/ka/cholesky.jl")
 include("linear/ka/qr.jl")
 include("linear/ka/svd.jl")
+include("linear/ka/csr.jl")
 include("linear/mixed.jl")
 include("linear/gmres.jl")
 include("linear/minres.jl")

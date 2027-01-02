@@ -112,8 +112,9 @@ Add `μ * I` to the Jacobian `J` in its storage, and return it — on a rectangu
 `min(M, N)` entries of its leading diagonal. When `iszero(μ)` holds, `J` is returned untouched. On
 a `Matrix` the diagonal is shifted in a loop so bounds-checked runs
 allocate nothing; on any other `AbstractMatrix` the diagonal view `view(J, diagind(J))` is updated
-by broadcast so device arrays perform no scalar indexing. An `SMatrix` has immutable entries, so
-its shifted diagonal is a rebuilt tuple.
+by broadcast so device arrays perform no scalar indexing. A `CuSparseMatrixCSR`, which has no such
+view, is shifted by a kernel in the stored entries of its diagonal. An `SMatrix` has immutable
+entries, so its shifted diagonal is a rebuilt tuple.
 """
 function regularize!!(J::SMatrix{M, N, T, L}, μ) where {M, N, T, L}
     iszero(μ) && return J

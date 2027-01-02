@@ -181,6 +181,30 @@ end
     end
 end
 
+@testset "an explicit prototype holds the shift of regularization > 0: T = $T" for T in UMFPACK_ELTYPES
+    F_swap!(r, x, p) = (r[1] = x[2]^2 - 1; r[2] = x[1]^2 - 4; r)
+    function J_swap!(J, x, p)
+        nonzeros(J) .= 0
+        J[1, 2] = 2 * x[2]
+        J[2, 1] = 2 * x[1]
+        return J
+    end
+    solver(P, regularization; globalization = Static()) = init(
+        NonlinearProblem(F_swap!, J_swap!; jacobian_prototype = P), T[3, 2],
+        Newton(; linsolve = UMFPACKFactorization(), globalization, regularization), nothing;
+        f_abstol = 1e-10, f_reltol = 0.0)
+    swapped = sparse(T[0 1; 1 0])
+    msg = r"^ArgumentError: the jacobian_prototype lacks a position of the diagonal"
+    for globalization in (Static(), DogLeg())
+        @test_throws msg solver(swapped, 1e-3; globalization)
+    end
+    for (P, μ) in ((swapped, 0), (sparse(ones(T, 2, 2)), 1e-3))
+        x, st = solve!(solver(P, μ))
+        @test st.code === SUCCESS
+        @test x ≈ T[2, 1]
+    end
+end
+
 @testset "UMFPACKFactorization reuses the symbolic analysis: T = $T" for T in UMFPACK_ELTYPES
     prob, _, z0, p_val, z_star = sparse_bracket_problem(125, T)
     m = UMFPACKFactorization()

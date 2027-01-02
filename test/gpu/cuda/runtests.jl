@@ -4,14 +4,15 @@
 # `CUDA.functional()`.
 
 using CUDA
+using CUDA.cuSPARSE: CuSparseMatrixCSR
 using CUDSS: CUDSS, CudssSolver
-using CUDSS.cuSPARSE: CuSparseMatrixCSR
 using GPUArraysCore: allowscalar
 using JET: JET
 using LinearAlgebra: BLAS, Diagonal, I, LU, SymTridiagonal, cond, lu!, mul!, norm, opnorm,
                      qr, qr!, svd!
 using Random: Xoshiro
 using SparseArrays: SparseArrays, SparseMatrixCSC, nonzeros, nzrange, rowvals, sparse
+using StaticArrays: SVector
 using Test
 
 using GeometricSolvers
@@ -121,6 +122,48 @@ include("../../helpers/jet.jl")
             (DeviceSVD{Mat, VecR, VecI32_D, Vec, Nothing}, SVDFactorization{Nothing})
         )
             @test (which(factorize!!, (Fac, M, Mat)).module === ext_cuda) == expected_ext
+        end
+    end
+
+    # `CuSparseMatrixCSR` shift, pattern-check and mass-entry methods live in
+    # `GeometricSolversCUDAExt` so dense and matrix-free solves do not need `CUDSS`.
+    for Ti in (Int32, Int64), Mem in (CUDA.DeviceMemory, CUDA.UnifiedMemory),
+        T in (Float32, Float64, ComplexF32, ComplexF64)
+        CSR = CuSparseMatrixCSR{T, Ti}
+        Mat = CuArray{T, 2, Mem}
+        Vec = CuArray{T, 1, Mem}
+        Diag = Diagonal{T, Vec}
+        R = real(T)
+
+        @test which(GeometricSolvers.regularize!!, (CSR, R)).module === ext_cuda
+        for M in (Vec, Mat, CSR)
+            @test which(GeometricSolvers.add_mass!, (CSR, R, M)).module === ext_cuda
+        end
+        @test which(GeometricSolvers.add_mass!, (Mat, R, CSR)).module === ext_cuda
+        @test which(GeometricSolvers.has_structural_diagonal, (CSR,)).module === ext_cuda
+        for M in (Nothing, Vec, Mat, CSR, Diag)
+            @test which(GeometricSolvers.holds_mass, (CSR, M)).module === ext_cuda
+        end
+        @test which(GeometricSolvers.check_mass_entries, (Type{T}, CSR)).module ===
+              ext_cuda
+
+        @jet begin
+            JET.test_call(GeometricSolvers.regularize!!, (CSR, R);
+                target_modules = (ext_cuda,))
+            for M in (Vec, Mat, CSR)
+                JET.test_call(GeometricSolvers.add_mass!, (CSR, R, M);
+                    target_modules = (ext_cuda,))
+            end
+            JET.test_call(GeometricSolvers.add_mass!, (Mat, R, CSR);
+                target_modules = (ext_cuda,))
+            JET.test_call(GeometricSolvers.has_structural_diagonal, (CSR,);
+                target_modules = (ext_cuda,))
+            for M in (Nothing, Vec, Mat, CSR, Diag)
+                JET.test_call(GeometricSolvers.holds_mass, (CSR, M);
+                    target_modules = (ext_cuda,))
+            end
+            JET.test_call(GeometricSolvers.check_mass_entries, (Type{T}, CSR);
+                target_modules = (ext_cuda,))
         end
     end
 end
@@ -804,6 +847,145 @@ if CUDA.functional()
             CUDA.ones(T, n), (n, n))
         @test_throws r"^ArgumentError: sparse Jacobian sparsity pattern differs" factorize!!(
             solver.state.fac, LUFactorization(), Ad2)
+    end
+
+    # A shift of the `CuSparseMatrixCSR` Jacobian, by `regularization` and by `PseudoTransient` with
+    # each form of mass. `A` is not symmetric, so a swap of row and column changes the result.
+    @testset "the shift of a CuSparseMatrixCSR Jacobian: $T" for T in CUDA_BLAS_ELTYPES
+        R = real(T)
+        n = 50
+        function device(A)
+            At = sparse(transpose(A))
+            return CuSparseMatrixCSR{T, Int32}(CuArray{Int32}(At.colptr),
+                CuArray{Int32}(rowvals(At)), CuArray(nonzeros(At)), size(A))
+        end
+        tridiagonal(l, d, u) = SparseMatrixCSC{T, Int}(
+            sparse([2:n; 1:n; 1:(n - 1)], [1:(n - 1); 1:n; 2:n],
+            T[fill(l, n - 1); fill(d, n); fill(u, n - 1)], n, n))
+        A = tridiagonal(-1, 4, -2)
+        M = tridiagonal(1 // 2, 2, 1 // 4)
+        w = T[isodd(i) ? 2 : 0 for i in 1:n]
+        _, _, nzA, diagpos = csr_arrays(A)
+        b = A * ones(T, n) .+ one(R) / 5
+        Ad = device(A)
+        prob = cubic_sparse_problem(Ad, CuArray(nzA), CuArray(diagpos), CuArray(b))
+        z0 = CuArray(fill(T(2), n))
+        masses = (nothing, CuArray(w), Diagonal(CuArray(w)), CuArray(Matrix(M)), device(M))
+
+        # the shifted entries against the host
+        c = R(3) / 4
+        for mass in masses[2:end]
+            J = copy(Ad)
+            @test GeometricSolvers.add_mass!(J, c, mass) === J
+            Mh = mass isa CuVector || mass isa Diagonal ? Matrix(Diagonal(w)) : Matrix(M)
+            J_host = Matrix(A) .+ c .* Mh
+            Jt = SparseMatrixCSC(n, n, Array(J.rowPtr), Array(J.colVal), Array(J.nzVal))
+            @test Matrix(transpose(Jt)) ≈ J_host
+        end
+        D = CuArray(Matrix(A))
+        GeometricSolvers.add_mass!(D, c, device(M))
+        @test Array(D) ≈ Matrix(A) .+ c .* Matrix(M)
+
+        solves(prob, m) = begin
+            x, st = solve(prob, z0, m, one(R); f_abstol = R === Float32 ? 1.0f-4 : 1e-10,
+                f_reltol = 0, max_iterations = 200)
+            st.code === SUCCESS &&
+                maximum(abs, Array(x) .- 1) <= (R === Float32 ? 1e-3 : 1e-9)
+        end
+        for globalization in (Static(), DogLeg())
+            @test solves(prob, Newton(; globalization, regularization = 0.01))
+        end
+        A_dense = CuArray(Matrix(A))
+        dense = NonlinearProblem(prob.F, (J, z, p) -> begin
+            J .= A_dense
+            view(J, 1:(n + 1):(n * n)) .+= (3 * p / 5) .* z .^ 2
+            J
+        end)
+        # the same residual in broadcasts, which `ForwardDiff` takes for the product of `GMRES`
+        b_d = CuArray(b)
+        broadcasts = NonlinearProblem((r, z, p) -> begin
+            r .= 4 .* z .+ p .* z .^ 3 ./ 5 .- b_d
+            @views r[2:n] .-= z[1:(n - 1)]
+            @views r[1:(n - 1)] .-= 2 .* z[2:n]
+            r
+        end)
+        for mass in masses, μ in (0, 0.01)
+
+            globalization = PseudoTransient(1.0; mass)
+            @test solves(prob, Newton(; globalization, regularization = μ))
+            @test solves(dense, Newton(; globalization, regularization = μ))
+            T <: Real && @test solves(
+                broadcasts, Newton(; globalization, regularization = μ, linsolve = GMRES()))
+        end
+
+        # a prototype that lacks a position of the shift raises at `init`
+        P = copy(A)
+        P[3, 3] = 0
+        SparseArrays.dropzeros!(P)
+        lacking = NonlinearProblem(prob.F, prob.J; jacobian_prototype = device(P))
+        @test_throws r"^ArgumentError: the jacobian_prototype lacks a position of the diagonal" init(
+            lacking, z0, Newton(; regularization = 0.01), one(R))
+        for mass in masses
+            @test_throws r"^ArgumentError: the jacobian_prototype lacks the position" init(
+                lacking, z0, Newton(; globalization = PseudoTransient(1.0; mass)), one(R))
+        end
+        # the mass of the even rows has a zero in row 3
+        @test init(lacking, z0,
+            Newton(;
+                globalization = PseudoTransient(1.0; mass = CuArray(T.(iseven.(1:n))))),
+            one(R)).state.fac isa Base.get_extension(
+            GeometricSolvers, :GeometricSolversCUDSSExt).CUDSSLU
+        # a mass with an entry that is not finite
+        bad = device(M)
+        CUDA.@allowscalar bad.nzVal[1] = T(Inf)
+        @test_throws r"^ArgumentError: the mass of a PseudoTransient needs entries that are finite" init(
+            prob, z0, Newton(; globalization = PseudoTransient(1.0; mass = bad)), one(R))
+    end
+
+    # The globalisation methods that run in one kernel, each on a batch of two equations.
+    @testset "Backtracking(; nonmonotone) and PseudoTransient in a batch on CUDA: $T" for T in (
+        Float32, Float64)
+        function batch_solves(prob, m, starts, root)
+            X, S = CuArray(starts), CuArray(Vector{SolverStatus{T}}(undef, length(starts)))
+            solve_batch!(
+                X, S, prob, m; f_abstol = T(1e-4), f_reltol = 0, max_iterations = 1000)
+            return all(s -> s.code == SUCCESS, Array(S)) &&
+                   all(x -> maximum(abs, x - root) <= 1e-3, Array(X))
+        end
+        rosen(x, p) = SVector(
+            -400 * x[1] * (x[2] - x[1]^2) - 2 * (1 - x[1]), 200 * (x[2] - x[1]^2))
+        @test batch_solves(NonlinearProblem(rosen),
+            Newton(; globalization = Backtracking(; nonmonotone = 0.85)),
+            [SVector{2, T}(-1.2 + k / 20, 1) for k in 1:16], SVector{2, T}(1, 1))
+        # `ẋ₁ = x₂²/4 - x₁` with the algebraic equation `x₂³ + x₂ = x₁ + 2`; at the root
+        # `x₁ = x₂²/4` and `x₂³ - x₂²/4 + x₂ = 2`
+        dae(x, p) = SVector(x[1] - x[2]^2 / 4, x[2]^3 + x[2] - x[1] - 2)
+        root = let y = 1.0
+            for _ in 1:50
+                y -= (y^3 - y^2 / 4 + y - 2) / (3y^2 - y / 2 + 1)
+            end
+            SVector{2, T}(y^2 / 4, y)
+        end
+        @test batch_solves(NonlinearProblem(dae),
+            Newton(; globalization = PseudoTransient(0.1; mass = SVector(1.0, 0.0))),
+            [SVector{2, T}(-2 + k / 4, k / 8) for k in 0:15], root)
+
+        # Dense `CuVector` iterate on the R3 buffered Newton path under `allowscalar(false)`.
+        rosen_dense = NonlinearProblem((r, z, p) -> begin
+            z1 = @view z[1:2:end]
+            z2 = @view z[2:2:end]
+            @views r[1:2:end] .= -400 .* z1 .* (z2 .- z1 .^ 2) .- 2 .* (1 .- z1)
+            @views r[2:2:end] .= 200 .* (z2 .- z1 .^ 2)
+            r
+        end)
+        z0_dense = CuArray(T[-1.2, 1.0, -0.8, 1.0])
+        x_dense, st_dense = solve(rosen_dense, z0_dense,
+            Newton(; globalization = Backtracking(; nonmonotone = 0.85));
+            f_abstol = T(1e-4), f_reltol = 0, max_iterations = 200)
+        @test x_dense isa CuVector{T}
+        @test st_dense.code === SUCCESS
+        @test Array(x_dense) != Array(z0_dense)
+        @test maximum(abs, Array(x_dense) .- 1) <= 1e-3
     end
 
     # The linear-solve object on `CuArray`s: square LU, QR and SVD, `m > n` and `m < n` through the
